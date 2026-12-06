@@ -229,7 +229,7 @@ def get_product(product_id:str,user:User=Depends(current_user),db:Session=Depend
     return product_dict(p,db)
 
 @router.put('/products/{product_id}')
-def update_product(product_id:str,data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
     sku=data.sku.strip()
@@ -296,7 +296,7 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
     require(user,db,'product.approve');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
     if data.decision=='reject' and not (data.reason or '').strip(): raise HTTPException(400,'Rejection reason is required')
-    if data.decision=='approve' and data.initial_stock is not None:
+    if data.decision=='approve' and data.initial_stock is not None and data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Stock confirmed during product approval')
     p.status='approved' if data.decision=='approve' else 'rejected';p.is_published=data.decision=='approve';p.updated_by=user.id
     db.add(ProductApproval(product_id=p.id,actor_user_id=user.id,decision=data.decision,reason=data.reason))
