@@ -147,7 +147,7 @@ async def create_job(
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today).with_for_update())
     used=usage.successful_count if usage else 0
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
-    pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
+    pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
     is_super_admin=user.role.code=="super_admin"
     free_remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
     free_units=min(free_remaining,len(views))
@@ -190,7 +190,7 @@ async def create_job(
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
         raise HTTPException(503,"Try-On queue is unavailable; no quota or service credits were consumed")
-    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":pending+len(views),"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
+    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":pending+free_units,"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
 @router.get("/jobs/{job_id}")
 def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
