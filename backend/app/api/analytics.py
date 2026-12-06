@@ -5,12 +5,17 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.api.deps import allow_roles
+from app.api.deps import allow_roles, current_user, has_permission
 from app.services.payment_accounts import menmozhi_credentials, save_retailer_credentials, retailer_credentials
 from app.models import BusinessSetting, User, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
 router=APIRouter(tags=['Analytics, GST & AI Billing'])
 STAFF=('admin','super_admin','manager','staff')
 def d(v): return float(v or 0)
+
+def report_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code in STAFF or has_permission(db,user,"report.view"):
+        return user
+    raise HTTPException(403,"Missing permission: report.view")
 def bounds(start,end):
     try: a=datetime.fromisoformat(start).replace(tzinfo=timezone.utc) if start else datetime.now(timezone.utc)-timedelta(days=30); b=datetime.fromisoformat(end).replace(tzinfo=timezone.utc)+timedelta(days=1) if end else datetime.now(timezone.utc)+timedelta(seconds=1)
     except ValueError: raise HTTPException(400,'Dates must be ISO format YYYY-MM-DD')
@@ -18,7 +23,7 @@ def bounds(start,end):
     return a,b
 
 @router.get('/analytics/overview')
-def overview(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+def overview(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
     a,b=bounds(start,end); paid=RetailOrder.payment_status=='paid'
     orders=db.scalars(select(RetailOrder).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)).all()
     paid_orders=[o for o in orders if o.payment_status=='paid']
