@@ -149,7 +149,7 @@ async def create_job(
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
     pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
     is_super_admin=user.role.code=="super_admin"
-    free_remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
+    free_pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)\n    remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
     free_units=min(free_remaining,len(views))
     paid_units=len(views)-free_units
     charge=Decimal(str(cfg.service_charge or 0))*paid_units
