@@ -32,17 +32,17 @@ def overview(start:str|None=None,end:str|None=None,user:User=Depends(report_acce
     return {'period':{'start':a.isoformat(),'end':b.isoformat()},'orders':len(orders),'paid_orders':len(paid_orders),'pending_orders':sum(1 for o in orders if o.payment_status!='paid'),'sales_gross':round(sum(d(o.total) for o in paid_orders),2),'refunds':round(d(refunds),2),'sales_net':round(sum(d(o.total) for o in paid_orders)-d(refunds),2),'customers':customers,'tryon_success':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='succeeded',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0,'tryon_failed':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='failed',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0}
 
 @router.get('/reports/gst-summary')
-def gst_summary(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+def gst_summary(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
     a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.tax_rate,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.tax_amount),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.tax_rate).order_by(RetailOrderItem.tax_rate)).all()
     return {'period':{'start':a.isoformat(),'end':b.isoformat()},'basis':'Paid orders; tax values are taken from stored order-item snapshots. Validate statutory GST reporting against GSTIN, place-of-supply and credit-note records.','slabs':[{'tax_rate':float(r[0]),'quantity':int(r[1] or 0),'tax_amount':round(d(r[2]),2),'line_total':round(d(r[3]),2)} for r in rows]}
 
 @router.get('/reports/products')
-def product_report(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+def product_report(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
     a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.product_id,RetailOrderItem.product_name,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.product_id,RetailOrderItem.product_name).order_by(func.sum(RetailOrderItem.quantity).desc()).limit(100)).all()
     return {'items':[{'product_id':r[0],'name':r[1],'units':int(r[2] or 0),'sales':round(d(r[3]),2)} for r in rows]}
 
 @router.get('/billing/wallet')
-def wallet(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+def wallet(user:User=Depends(report_access),db:Session=Depends(get_db)):
     w=db.scalar(select(ClientServiceWallet).order_by(ClientServiceWallet.updated_at.desc()))
     if not w:return {'wallet':None,'transactions':[]}
     tx=db.scalars(select(ClientCreditTransaction).where(ClientCreditTransaction.wallet_id==w.id).order_by(ClientCreditTransaction.created_at.desc()).limit(100)).all()
