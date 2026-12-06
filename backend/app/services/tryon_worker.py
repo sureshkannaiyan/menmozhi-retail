@@ -8,6 +8,7 @@ from openai import OpenAI
 from app.core.database import SessionLocal
 from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
+from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
 
 VIEW_PROMPTS = {
     "front": "Show the customer from the FRONT, preserving the front-facing camera pose and applying the garment naturally.",
@@ -17,10 +18,17 @@ VIEW_PROMPTS = {
 }
 
 def _resolve_upload(value: str) -> Path:
-    p=Path(value)
-    if not p.is_absolute(): p=Path("/app")/value.lstrip("/")
-    if not p.is_file(): raise RuntimeError("An uploaded try-on image is unavailable")
-    return p
+    raw=str(value or "")
+    if raw.startswith("/uploads/"):
+        path=UPLOADS_ROOT / raw.removeprefix("/uploads/")
+    else:
+        candidate=Path(raw)
+        path=candidate if candidate.is_absolute() else UPLOADS_ROOT / candidate
+    path=path.resolve()
+    root=UPLOADS_ROOT.resolve()
+    if root not in path.parents or not path.is_file():
+        raise RuntimeError("An uploaded try-on image is unavailable")
+    return path
 
 def process_tryon(job_id:str):
     db:Session=SessionLocal(); job=db.get(TryOnJob,job_id)
@@ -42,7 +50,7 @@ def process_tryon(job_id:str):
         views=job.selected_views or list(customer_images.keys()) or ["front"]
         if len(views)!=len(customer_images): raise RuntimeError("Customer capture is missing for one or more selected views")
         client=OpenAI(api_key=settings.OPENAI_API_KEY,timeout=settings.OPENAI_TIMEOUT_SECONDS,max_retries=settings.OPENAI_MAX_RETRIES)
-        out=Path("/app/uploads/tryon/results"); out.mkdir(parents=True,exist_ok=True)
+        out=TRYON_RESULTS; out.mkdir(parents=True,exist_ok=True)
         result_map={}
         for view in views:
             if view not in VIEW_PROMPTS or view not in customer_images: raise RuntimeError(f"Missing {view} customer capture")
@@ -59,14 +67,18 @@ def process_tryon(job_id:str):
             db.refresh(job)
             if job.status!="processing": raise RuntimeError("Try-On cancelled because customer withdrew photo-processing consent")
             output=out/f"{job.id}-{view}.png"; output.write_bytes(raw); generated.append(output); result_map[view]=str(output)
-        wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
-        charge=Decimal(str(job.charge_amount))
-        if not wallet or Decimal(str(wallet.balance))<charge: raise RuntimeError("Retailer service-credit balance is insufficient at settlement")
-        wallet.balance=Decimal(str(wallet.balance))-charge
+        charge=Decimal(str(job.charge_amount or 0))
+        wallet=None
+        if charge > 0:
+            wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
+            if not wallet or Decimal(str(wallet.balance))<charge:
+                raise RuntimeError("Retailer service-credit balance is insufficient at settlement")
+            wallet.balance=Decimal(str(wallet.balance))-charge
         usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==job.shopper_id,TryOnDailyUsage.usage_date==job.quota_date).with_for_update())
         if not usage: usage=TryOnDailyUsage(shopper_id=job.shopper_id,usage_date=job.quota_date,successful_count=0); db.add(usage); db.flush()
         usage.successful_count+=len(views)
-        db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
+        if charge > 0 and wallet:
+            db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
         job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"model":settings.OPENAI_IMAGE_MODEL,"views":views,"image_count":len(views)}
         db.commit()
@@ -88,7 +100,7 @@ def process_tryon(job_id:str):
         try:
             current=db.get(TryOnJob,job_id)
             if current and not current.photo_storage_consent:
-                upload_root=Path("/app/uploads/tryon").resolve()
+                upload_root=TRYON_UPLOADS.resolve()
                 source_paths=set([current.customer_image_path] + list((current.customer_images or {}).values()))
                 if current.garment_image_path: source_paths.add(current.garment_image_path)
                 for source_name in source_paths:
