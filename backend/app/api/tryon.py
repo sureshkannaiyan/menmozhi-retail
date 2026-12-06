@@ -246,6 +246,7 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     is_super_admin=user.role.code=="super_admin"
     remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
     available_views=int(wallet.balance) if is_super_admin else remaining+int(wallet.balance)
+    db.commit()
     return {"date":str(today),"daily_limit":None if is_super_admin else cfg.daily_limit,"used":used,"pending":pending,
             "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
             "is_unlimited_daily":is_super_admin}
