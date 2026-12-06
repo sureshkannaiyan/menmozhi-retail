@@ -145,7 +145,11 @@ async def create_job(
         raise
     today=date.today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today).with_for_update())
-    used=usage.successful_count if usage else 0
+    if usage is None:
+        usage=TryOnDailyUsage(shopper_id=user.id,usage_date=today,successful_count=0)
+        db.add(usage)
+        db.flush()
+    used=usage.successful_count
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
     pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
     is_super_admin=user.role.code=="super_admin"
