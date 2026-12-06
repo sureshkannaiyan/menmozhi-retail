@@ -11,6 +11,7 @@ from app.models import User, Branch, UserBranchAccess, AuditLog
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
 from app.schemas.catalog import CategoryIn, ProductIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
+from app.core.storage import PRODUCT_UPLOADS
 
 router=APIRouter()
 
@@ -159,7 +160,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
     try:
         im=Image.open(io.BytesIO(content));im.verify()
     except Exception: raise HTTPException(400,'Invalid image file')
-    base=Path('/app/uploads/products');base.mkdir(parents=True,exist_ok=True)
+    base=PRODUCT_UPLOADS;base.mkdir(parents=True,exist_ok=True)
     name=f'{uuid.uuid4().hex}.{allowed[file.content_type]}';(base/name).write_bytes(content)
     return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(content)}
 
