@@ -78,15 +78,24 @@ def templates(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  return {"items":[{"id":x.id,"code":x.code,"name":x.name,"channel":x.channel,"subject":x.subject,"body":x.body,"category":x.category,"is_active":x.is_active} for x in db.scalars(select(CommunicationTemplate).order_by(CommunicationTemplate.name)).all()]}
 @router.post("/templates")
 def create_template(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
- channel=payload.get("channel")
- if channel not in ("email","sms","whatsapp"): raise HTTPException(400,"Unsupported channel")
- code=str(payload.get("code") or "").strip()
- name=str(payload.get("name") or "").strip()
- body=str(payload.get("body") or "").strip()
- if not code or not name or not body: raise HTTPException(400,"Template code, name and message body are required")
- if db.scalar(select(CommunicationTemplate).where(CommunicationTemplate.code==code)): raise HTTPException(409,"Template code already exists")
- x=CommunicationTemplate(code=code,name=name,channel=channel,subject=(str(payload.get("subject") or "").strip() or None),body=body,category=payload.get("category","transactional"))
- db.add(x);db.commit();db.refresh(x);return {"id":x.id,"code":x.code,"name":x.name}
+    channel=str(payload.get("channel") or "").strip().lower()
+    code=str(payload.get("code") or "").strip()
+    name=str(payload.get("name") or "").strip()
+    body=str(payload.get("body") or "").strip()
+    category=str(payload.get("category") or "transactional").strip().lower()
+    subject=str(payload.get("subject") or "").strip() or None
+    if channel not in ("email","sms","whatsapp"):
+        raise HTTPException(400,"Choose email, SMS or WhatsApp")
+    if not code or not name or not body:
+        raise HTTPException(400,"Template code, name and message body are required")
+    if len(code)>80 or len(name)>160 or (subject and len(subject)>240):
+        raise HTTPException(400,"Template code, name or subject is too long")
+    if db.scalar(select(CommunicationTemplate).where(CommunicationTemplate.code==code)):
+        raise HTTPException(409,"A template with this code already exists")
+    x=CommunicationTemplate(code=code,name=name,channel=channel,subject=subject,body=body,category=category)
+    db.add(x);db.commit();db.refresh(x)
+    return {"id":x.id,"code":x.code,"name":x.name,"channel":x.channel,"category":x.category}
+
 @router.get("/automations")
 def list_automations(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  rows=db.scalars(select(AutomationRule).order_by(AutomationRule.created_at.desc())).all()
