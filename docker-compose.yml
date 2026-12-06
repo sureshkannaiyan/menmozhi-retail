@@ -1,0 +1,92 @@
+services:
+  db:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: menmozhi_retail
+      POSTGRES_USER: menmozhi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-menmozhi_dev_password}
+    volumes: [postgres_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U menmozhi -d menmozhi_retail"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  valkey:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    command: ["valkey-server", "--appendonly", "yes", "--appendfsync", "everysec", "--save", "60", "1000"]
+    volumes: [valkey_data:/data]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    build: ./backend
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://menmozhi:menmozhi_dev_password@db:5432/menmozhi_retail}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379/0}
+    ports: ["127.0.0.1:8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    volumes: [product_uploads:/app/uploads]
+    depends_on:
+      db: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+
+  worker:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    build: ./backend
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://menmozhi:menmozhi_dev_password@db:5432/menmozhi_retail}
+      VALKEY_URL: ${VALKEY_URL:-redis://valkey:6379/0}
+    depends_on:
+      db: {condition: service_healthy}
+      valkey: {condition: service_healthy}
+
+  frontend:
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    build: ./frontend
+    restart: unless-stopped
+    ports: ["127.0.0.1:5173:80"]
+    depends_on: [api]
+
+volumes:
+  postgres_data:
+  valkey_data:
+  product_uploads:

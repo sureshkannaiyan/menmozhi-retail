@@ -1,0 +1,89 @@
+from datetime import datetime, timezone
+from pathlib import Path
+from decimal import Decimal
+import base64
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+from openai import OpenAI
+from app.core.database import SessionLocal
+from app.core.config import settings
+from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction
+
+VIEW_PROMPTS = {
+    "front": "Show the customer from the FRONT, preserving the front-facing camera pose and applying the garment naturally.",
+    "back": "Show the customer from the BACK. Use the supplied back-facing customer photo as the pose and body reference. Apply the garment's back design faithfully.",
+    "left": "Show the customer from the LEFT SIDE. Use the supplied left-profile customer photo as the pose and body reference. Apply the garment naturally.",
+    "right": "Show the customer from the RIGHT SIDE. Use the supplied right-profile customer photo as the pose and body reference. Apply the garment naturally.",
+}
+
+def _resolve_upload(value: str) -> Path:
+    p=Path(value)
+    if not p.is_absolute(): p=Path("/app")/value.lstrip("/")
+    if not p.is_file(): raise RuntimeError("An uploaded try-on image is unavailable")
+    return p
+
+def process_tryon(job_id:str):
+    db:Session=SessionLocal(); job=db.get(TryOnJob,job_id)
+    if not job or job.status in ("succeeded","failed"): db.close(); return
+    generated=[]
+    try:
+        job.status="processing"; job.started_at=datetime.now(timezone.utc); db.commit()
+        if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
+        if job.garment_image_path:
+            garment_path=_resolve_upload(job.garment_image_path)
+        else:
+            product=db.get(Product,job.product_id) if job.product_id else None
+            if not product: raise RuntimeError("Selected catalogue product is unavailable")
+            img=db.scalar(select(ProductImage).where(ProductImage.product_id==product.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order))
+            if not img: raise RuntimeError("Product has no image configured for Virtual Try-On")
+            garment_path=_resolve_upload(img.image_url)
+        customer_images=job.customer_images or {"front":job.customer_image_path}
+        views=job.selected_views or list(customer_images.keys()) or ["front"]
+        if len(views)!=len(customer_images): raise RuntimeError("Customer capture is missing for one or more selected views")
+        client=OpenAI(api_key=settings.OPENAI_API_KEY,timeout=settings.OPENAI_TIMEOUT_SECONDS,max_retries=settings.OPENAI_MAX_RETRIES)
+        out=Path("/app/uploads/tryon/results"); out.mkdir(parents=True,exist_ok=True)
+        result_map={}
+        for view in views:
+            if view not in VIEW_PROMPTS or view not in customer_images: raise RuntimeError(f"Missing {view} customer capture")
+            person_path=_resolve_upload(customer_images[view])
+            with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
+                result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
+                    prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
+                            + VIEW_PROMPTS[view] + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
+                    size="1024x1024",quality="high")
+            item=result.data[0]
+            if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
+            raw=base64.b64decode(item.b64_json)
+            db.refresh(job)
+            if job.status!="processing": raise RuntimeError("Try-On cancelled because customer withdrew photo-processing consent")
+            output=out/f"{job.id}-{view}.png"; output.write_bytes(raw); generated.append(output); result_map[view]=str(output)
+        wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
+        charge=Decimal(str(job.charge_amount))
+        if not wallet or Decimal(str(wallet.balance))<charge: raise RuntimeError("Retailer service-credit balance is insufficient at settlement")
+        wallet.balance=Decimal(str(wallet.balance))-charge
+        usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==job.shopper_id,TryOnDailyUsage.usage_date==job.quota_date).with_for_update())
+        if not usage: usage=TryOnDailyUsage(shopper_id=job.shopper_id,usage_date=job.quota_date,successful_count=0); db.add(usage); db.flush()
+        usage.successful_count+=len(views)
+        db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
+        job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
+        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"model":settings.OPENAI_IMAGE_MODEL,"views":views,"image_count":len(views)}
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        for f in generated: f.unlink(missing_ok=True)
+        job=db.get(TryOnJob,job_id)
+        if job: job.status="failed"; job.error_message=str(exc)[:500]; job.completed_at=datetime.now(timezone.utc); db.commit()
+    finally:
+        try:
+            current=db.get(TryOnJob,job_id)
+            if current and not current.photo_storage_consent:
+                upload_root=Path("/app/uploads/tryon").resolve()
+                source_paths=set([current.customer_image_path] + list((current.customer_images or {}).values()))
+                if current.garment_image_path: source_paths.add(current.garment_image_path)
+                for source_name in source_paths:
+                    try:
+                        source=Path(source_name).resolve()
+                        if source.parent==upload_root and source.is_file(): source.unlink(missing_ok=True)
+                    except Exception: pass
+        except Exception: pass
+        db.close()

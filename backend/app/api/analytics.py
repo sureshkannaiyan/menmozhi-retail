@@ -1,0 +1,180 @@
+from datetime import datetime, timezone, timedelta
+import hmac, hashlib, requests
+from decimal import Decimal
+from fastapi import APIRouter, Depends, HTTPException, Request, Header
+from sqlalchemy import select, func
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.api.deps import allow_roles
+from app.services.payment_accounts import menmozhi_credentials, save_retailer_credentials, retailer_credentials
+from app.models import BusinessSetting, User, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
+router=APIRouter(tags=['Analytics, GST & AI Billing'])
+STAFF=('admin','super_admin','manager','staff')
+def d(v): return float(v or 0)
+def bounds(start,end):
+    try: a=datetime.fromisoformat(start).replace(tzinfo=timezone.utc) if start else datetime.now(timezone.utc)-timedelta(days=30); b=datetime.fromisoformat(end).replace(tzinfo=timezone.utc)+timedelta(days=1) if end else datetime.now(timezone.utc)+timedelta(seconds=1)
+    except ValueError: raise HTTPException(400,'Dates must be ISO format YYYY-MM-DD')
+    if b<=a: raise HTTPException(400,'End date must be after start date')
+    return a,b
+
+@router.get('/analytics/overview')
+def overview(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    a,b=bounds(start,end); paid=RetailOrder.payment_status=='paid'
+    orders=db.scalars(select(RetailOrder).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)).all()
+    paid_orders=[o for o in orders if o.payment_status=='paid']
+    refunds=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).join(RetailPayment,RetailRefund.payment_id==RetailPayment.id).join(RetailOrder,RetailPayment.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailRefund.status=='processed')) or 0
+    customers=db.scalar(select(func.count(func.distinct(RetailOrder.user_id))).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)) or 0
+    return {'period':{'start':a.isoformat(),'end':b.isoformat()},'orders':len(orders),'paid_orders':len(paid_orders),'pending_orders':sum(1 for o in orders if o.payment_status!='paid'),'sales_gross':round(sum(d(o.total) for o in paid_orders),2),'refunds':round(d(refunds),2),'sales_net':round(sum(d(o.total) for o in paid_orders)-d(refunds),2),'customers':customers,'tryon_success':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='succeeded',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0,'tryon_failed':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='failed',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0}
+
+@router.get('/reports/gst-summary')
+def gst_summary(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.tax_rate,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.tax_amount),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.tax_rate).order_by(RetailOrderItem.tax_rate)).all()
+    return {'period':{'start':a.isoformat(),'end':b.isoformat()},'basis':'Paid orders; tax values are taken from stored order-item snapshots. Validate statutory GST reporting against GSTIN, place-of-supply and credit-note records.','slabs':[{'tax_rate':float(r[0]),'quantity':int(r[1] or 0),'tax_amount':round(d(r[2]),2),'line_total':round(d(r[3]),2)} for r in rows]}
+
+@router.get('/reports/products')
+def product_report(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.product_id,RetailOrderItem.product_name,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.product_id,RetailOrderItem.product_name).order_by(func.sum(RetailOrderItem.quantity).desc()).limit(100)).all()
+    return {'items':[{'product_id':r[0],'name':r[1],'units':int(r[2] or 0),'sales':round(d(r[3]),2)} for r in rows]}
+
+@router.get('/billing/wallet')
+def wallet(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    w=db.scalar(select(ClientServiceWallet).order_by(ClientServiceWallet.updated_at.desc()))
+    if not w:return {'wallet':None,'transactions':[]}
+    tx=db.scalars(select(ClientCreditTransaction).where(ClientCreditTransaction.wallet_id==w.id).order_by(ClientCreditTransaction.created_at.desc()).limit(100)).all()
+    return {'wallet':{'id':w.id,'balance':d(w.balance),'monthly_allocation':d(w.monthly_allocation),'spending_limit':d(w.spending_limit),'currency':w.currency},'transactions':[{'id':t.id,'amount':d(t.amount),'balance_after':d(t.balance_after),'kind':t.kind,'reference':t.reference,'description':t.description,'created_at':t.created_at} for t in tx]}
+
+@router.post('/billing/packages')
+def create_package(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    credits=Decimal(str(payload.get('credits',0))); price=Decimal(str(payload.get('price',0))); code=str(payload.get('code','')).strip().upper()
+    if not code or credits<=0 or price<0: raise HTTPException(400,'Package code, positive credits and non-negative price are required')
+    if db.scalar(select(ClientCreditPackage).where(ClientCreditPackage.code==code)): raise HTTPException(409,'Package code already exists')
+    x=ClientCreditPackage(code=code,name=str(payload.get('name',code)),credits=credits,price=price,currency='INR',validity_days=payload.get('validity_days'));db.add(x);db.commit();return {'id':x.id,'code':x.code,'credits':d(x.credits),'price':d(x.price)}
+
+@router.get('/billing/packages')
+def list_packages(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    return {'items':[{'id':x.id,'code':x.code,'name':x.name,'credits':d(x.credits),'price':d(x.price),'currency':x.currency,'validity_days':x.validity_days,'is_active':x.is_active} for x in db.scalars(select(ClientCreditPackage).order_by(ClientCreditPackage.price)).all()]}
+
+
+
+@router.get('/billing/razorpay/config')
+def get_retailer_gateway(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='retailer_razorpay'))
+    v=row.value if row else {}
+    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
+
+@router.put('/billing/razorpay/config')
+def set_retailer_gateway(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    save_retailer_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')))
+    return {'saved':True,'message':'Retailer Razorpay credentials encrypted and saved'}
+
+@router.post('/billing/credits/checkout')
+def buy_client_credits(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    package=db.scalar(select(ClientCreditPackage).where(ClientCreditPackage.id==payload.get('package_id'),ClientCreditPackage.is_active.is_(True)))
+    if not package: raise HTTPException(404,'Active credit package not found')
+    if Decimal(str(package.price))<=0: raise HTTPException(400,'Paid credit packages must have a positive price')
+    creds=menmozhi_credentials()
+    wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
+    if not wallet: wallet=ClientServiceWallet(balance=0); db.add(wallet); db.flush()
+    receipt='MMZHIT-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+__import__('uuid').uuid4().hex[:10]
+    try:
+        response=requests.post('https://api.razorpay.com/v1/orders',auth=(creds['key_id'],creds['key_secret']),json={'amount':int(Decimal(str(package.price))*100),'currency':package.currency,'receipt':receipt,'notes':{'purpose':'menmozhi_hit_credit_purchase','package_id':package.id}},timeout=20); response.raise_for_status(); gateway=response.json()
+    except Exception: raise HTTPException(502,'Unable to create Menmozhi payment order')
+    purchase=ClientCreditPurchase(package_id=package.id,wallet_id=wallet.id,gateway_order_id=gateway['id'],amount=package.price,credits=package.credits,status='created'); db.add(purchase); db.commit()
+    return {'purchase_id':purchase.id,'razorpay':{'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'name':'Menmozhi Technologies Pvt Ltd','description':f'{package.name} - usage hits'}}
+
+@router.post('/billing/credits/verify')
+def verify_client_credit_purchase(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    purchase=db.scalar(select(ClientCreditPurchase).where(ClientCreditPurchase.id==payload.get('purchase_id')).with_for_update())
+    if not purchase: raise HTTPException(404,'Credit purchase not found')
+    if purchase.status=='paid': return {'verified':True,'already_credited':True,'credits_added':d(purchase.credits)}
+    creds=menmozhi_credentials(); payment_id=str(payload.get('razorpay_payment_id',''))
+    signature=hmac.new(creds['key_secret'].encode(),f"{purchase.gateway_order_id}|{payment_id}".encode(),hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature,str(payload.get('razorpay_signature',''))): raise HTTPException(400,'Menmozhi payment signature verification failed')
+    try:
+        response=requests.get(f'https://api.razorpay.com/v1/payments/{payment_id}',auth=(creds['key_id'],creds['key_secret']),timeout=15); response.raise_for_status(); gp=response.json()
+    except Exception: raise HTTPException(502,'Unable to reconcile Menmozhi payment; credits were not added')
+    if gp.get('order_id')!=purchase.gateway_order_id or int(gp.get('amount',-1))!=int(Decimal(str(purchase.amount))*100) or gp.get('currency')!='INR' or gp.get('status')!='captured': raise HTTPException(409,'Payment is not captured or does not match the credit purchase')
+    wallet=db.scalar(select(ClientServiceWallet).where(ClientServiceWallet.id==purchase.wallet_id).with_for_update())
+    wallet.balance=Decimal(str(wallet.balance))+Decimal(str(purchase.credits)); purchase.gateway_payment_id=payment_id; purchase.status='paid'
+    db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=purchase.credits,balance_after=wallet.balance,kind='purchase',reference=payment_id,description='Razorpay hit-credit purchase from Menmozhi Technologies'))
+    db.commit(); return {'verified':True,'credits_added':d(purchase.credits),'wallet_balance':d(wallet.balance)}
+
+
+
+@router.post('/billing/credits/webhook')
+async def menmozhi_credit_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
+    """Idempotently credit hit purchases from Menmozhi Razorpay captured-payment webhooks."""
+    creds=menmozhi_credentials()
+    secret=creds.get('webhook_secret')
+    if not secret or not signature:
+        raise HTTPException(400,'Menmozhi Razorpay webhook secret/signature is not configured')
+    body=await request.body()
+    expected=hmac.new(secret.encode(),body,hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected,signature):
+        raise HTTPException(400,'Invalid Menmozhi Razorpay webhook signature')
+    try:
+        event=__import__('json').loads(body.decode('utf-8'))
+    except Exception:
+        raise HTTPException(400,'Invalid webhook payload')
+    if event.get('event') != 'payment.captured':
+        return {'received':True,'ignored':True}
+    entity=(event.get('payload',{}).get('payment',{}).get('entity') or event.get('payload',{}).get('order',{}).get('entity') or {})
+    order_id=entity.get('order_id')
+    if not order_id:
+        return {'received':True,'ignored':True,'reason':'No payment order ID'}
+    purchase=db.scalar(select(ClientCreditPurchase).where(ClientCreditPurchase.gateway_order_id==order_id).with_for_update())
+    if not purchase:
+        return {'received':True,'ignored':True,'reason':'Not a Menmozhi hit-credit purchase'}
+    if purchase.status=='paid':
+        return {'received':True,'already_credited':True}
+    payment_id=entity.get('id')
+    if not payment_id or entity.get('status')!='captured':
+        return {'received':True,'ignored':True,'reason':'Payment is not captured'}
+    expected_amount=int(Decimal(str(purchase.amount))*100)
+    if int(entity.get('amount',-1))!=expected_amount or entity.get('currency')!='INR':
+        raise HTTPException(409,'Webhook payment amount or currency does not match the hit purchase')
+    wallet=db.scalar(select(ClientServiceWallet).where(ClientServiceWallet.id==purchase.wallet_id).with_for_update())
+    if not wallet:
+        raise HTTPException(409,'Hit-credit wallet not found')
+    # The unique gateway_payment_id constraint prevents one payment being applied twice.
+    wallet.balance=Decimal(str(wallet.balance))+Decimal(str(purchase.credits))
+    purchase.gateway_payment_id=payment_id; purchase.status='paid'
+    db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=purchase.credits,balance_after=wallet.balance,kind='purchase',reference=payment_id,description='Razorpay hit-credit purchase from Menmozhi Technologies'))
+    db.commit()
+    return {'received':True,'credited':True,'credits_added':d(purchase.credits)}
+
+@router.post('/billing/subscriptions')
+def set_subscription(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    x=ClientSubscription(plan_name=str(payload.get('plan_name','')).strip(),monthly_fee=Decimal(str(payload.get('monthly_fee',0))),monthly_credits=Decimal(str(payload.get('monthly_credits',0))),billing_day=int(payload.get('billing_day',1)),auto_renew_authorised=False)
+    if not x.plan_name or x.monthly_fee<0 or x.monthly_credits<0 or not 1<=x.billing_day<=28: raise HTTPException(400,'Invalid plan details')
+    db.add(x);db.commit();return {'id':x.id,'plan_name':x.plan_name,'monthly_fee':d(x.monthly_fee),'monthly_credits':d(x.monthly_credits),'status':x.status,'auto_renew_authorised':False}
+
+@router.get('/billing/subscriptions')
+def subscriptions(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    return {'items':[{'id':x.id,'plan_name':x.plan_name,'monthly_fee':d(x.monthly_fee),'monthly_credits':d(x.monthly_credits),'status':x.status,'next_renewal_at':x.next_renewal_at,'auto_renew_authorised':x.auto_renew_authorised} for x in db.scalars(select(ClientSubscription).order_by(ClientSubscription.created_at.desc())).all()]}
+
+@router.post('/ai-usage/records')
+def record_ai_usage(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    job_id=payload.get('job_id')
+    if job_id and db.scalar(select(AIUsageRecord).where(AIUsageRecord.job_id==job_id)): return {'status':'already_recorded'}
+    usd=Decimal(str(payload.get('provider_cost_usd',0))); fx=Decimal(str(payload.get('usd_inr_rate',0))); markup=Decimal(str(payload.get('markup_percent',0)))
+    if min(usd,fx,markup)<0: raise HTTPException(400,'Costs, exchange rate and markup cannot be negative')
+    inr=usd*fx; charge=(inr*(Decimal(1)+markup/Decimal(100))).quantize(Decimal('0.01'))
+    x=AIUsageRecord(job_id=job_id,provider=payload.get('provider','openai'),project_code=payload.get('project_code'),model=payload.get('model','unknown'),modality=payload.get('modality','image'),input_units=payload.get('input_units'),output_units=payload.get('output_units'),provider_cost_usd=usd,usd_inr_rate=fx,provider_cost_inr=inr,customer_charge_inr=charge,markup_percent=markup,pricing_version=payload.get('pricing_version','v1'),status=payload.get('status','recorded'),latency_ms=payload.get('latency_ms'),usage_metadata=payload.get('usage_metadata'))
+    db.add(x);db.commit();return {'id':x.id,'provider_cost_inr':str(inr),'customer_charge_inr':str(charge)}
+
+@router.get('/ai-usage/summary')
+def ai_summary(start:str|None=None,end:str|None=None,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    a,b=bounds(start,end); rows=db.scalars(select(AIUsageRecord).where(AIUsageRecord.occurred_at>=a,AIUsageRecord.occurred_at<b)).all()
+    cost=sum(d(x.provider_cost_inr) for x in rows); revenue=sum(d(x.customer_charge_inr) for x in rows)
+    return {'period':{'start':a.isoformat(),'end':b.isoformat()},'requests':len(rows),'provider_cost_usd':round(sum(d(x.provider_cost_usd) for x in rows),6),'provider_cost_inr':round(cost,4),'customer_charge_inr':round(revenue,2),'gross_margin_inr':round(revenue-cost,2),'by_model':[{ 'model':m,'requests':sum(1 for x in rows if x.model==m),'provider_cost_inr':round(sum(d(x.provider_cost_inr) for x in rows if x.model==m),4),'customer_charge_inr':round(sum(d(x.customer_charge_inr) for x in rows if x.model==m),2)} for m in sorted({x.model for x in rows})]}
+
+@router.get('/ai-pricing')
+def list_pricing(user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    return {'items':[{'id':x.id,'provider':x.provider,'model':x.model,'modality':x.modality,'input_rate_per_million_usd':d(x.input_rate_per_million_usd),'output_rate_per_million_usd':d(x.output_rate_per_million_usd),'markup_percent':d(x.markup_percent),'usd_inr_rate':d(x.usd_inr_rate),'version':x.version,'effective_from':x.effective_from,'is_active':x.is_active} for x in db.scalars(select(AIPricingRule).order_by(AIPricingRule.effective_from.desc())).all()]}
+
+@router.post('/ai-pricing')
+def create_pricing(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    x=AIPricingRule(provider=payload.get('provider','openai'),model=str(payload.get('model','')).strip(),modality=payload.get('modality','image'),input_rate_per_million_usd=payload.get('input_rate_per_million_usd',0),output_rate_per_million_usd=payload.get('output_rate_per_million_usd',0),markup_percent=payload.get('markup_percent',0),usd_inr_rate=payload.get('usd_inr_rate',0),version=payload.get('version','v1'))
+    if not x.model: raise HTTPException(400,'Model is required')
+    db.add(x);db.commit();return {'id':x.id,'model':x.model,'version':x.version}
