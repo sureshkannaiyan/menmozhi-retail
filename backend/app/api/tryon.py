@@ -13,8 +13,9 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
 from app.api.deps import current_user, allow_roles, has_permission
+from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
-UPLOAD=Path("/app/uploads/tryon")
+UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
 
@@ -63,7 +64,7 @@ def delete_my_tryon_data(user:User=Depends(current_user),db:Session=Depends(get_
         consent.ai_photo_processing=False; consent.photo_server_storage=False
         consent.withdrawn_at=now; consent.updated_at=now; consent.source="privacy_delete_request"
     jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id)).all()
-    upload_root=Path("/app/uploads/tryon").resolve(); result_root=(upload_root/"results").resolve()
+    upload_root=TRYON_UPLOADS.resolve(); result_root=TRYON_RESULTS.resolve()
     deleted_originals=0; deleted_previews=0
     for job in jobs:
         if job.status in ("queued", "processing"):
@@ -199,7 +200,7 @@ def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Sessi
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     path=(job.result_images or {}).get(view)
     if not path: raise HTTPException(404,"Try-On view is not available")
-    result=Path(path).resolve(); allowed=Path("/app/uploads/tryon/results").resolve()
+    result=Path(path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}-{view}.png")
 
@@ -208,7 +209,7 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     if job.status!="succeeded" or not job.result_image_path: raise HTTPException(404,"Try-On result is not available")
-    result=Path(job.result_image_path).resolve(); allowed=Path("/app/uploads/tryon/results").resolve()
+    result=Path(job.result_image_path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
 
