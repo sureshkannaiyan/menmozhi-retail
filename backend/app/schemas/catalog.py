@@ -67,6 +67,8 @@ class StockAdjustmentIn(BaseModel):
 class ApprovalIn(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
     reason: str | None = None
+    initial_stock: int | None = Field(default=None, ge=0)
+    branch_id: str | None = None
 
 
 class ProductOut(BaseModel):
