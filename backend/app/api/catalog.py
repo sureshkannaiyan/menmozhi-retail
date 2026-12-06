@@ -270,11 +270,13 @@ def archive_product(product_id:str,request:Request,user:User=Depends(current_use
 @router.post('/products/{product_id}/variants')
 def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
-    if not p: raise HTTPException(404,'Product not found')
-    validate_unique_sku(db,data.sku.strip())
+    if not p or p.is_archived: raise HTTPException(404,'Active product not found')
+    sku=data.sku.strip()
+    if not sku: raise HTTPException(400,'Variant SKU is required')
+    validate_unique_sku(db,sku)
     barcode=(data.barcode or '').strip() or None
     validate_unique_barcode(db,barcode)
-    values=data.model_dump(); values['sku']=data.sku.strip(); values['barcode']=barcode
+    values=data.model_dump(); values['sku']=sku; values['barcode']=barcode; values['name']=data.name.strip()
     v=ProductVariant(product_id=product_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
 
 @router.post('/products/{product_id}/images')
