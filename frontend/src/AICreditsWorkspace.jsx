@@ -52,8 +52,9 @@ export default function AICreditsWorkspace(){
   </div>
   <div className="panel-card mb-3">
    <h5>How Virtual Try-On credits work</h5>
-   <p className="mb-2">Each customer account receives <b>9 included image views per day</b>. Those views do not need a wallet balance.</p>
-   <p className="mb-0">After the included daily views are used, additional generated views consume AI credits allocated to that customer. Failed generations are refunded automatically. Super Admin has no daily cap, but each generated view still requires an allocated AI credit.</p>
+   <p className="mb-2">Each shopper/customer account receives <b>9 included image views per day</b>. Those first nine views do not need a wallet balance.</p>
+   <p className="mb-2">After the nine included views, additional customer views consume AI credits allocated by the retailer Admin or authorised staff.</p>
+   <p className="mb-0">Retailer Admin and staff testing views are wallet-funded from the first image. Super Admin has no daily cap, but also uses allocated credits for every generated view. Failed generations are refunded automatically.</p>
   </div>
   <div className="panel-card mb-3">
    <h5>{isSuper?'Allocate platform credits to retailer accounts':'Allocate credits to customers'}</h5>
