@@ -132,6 +132,72 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
     rows=db.scalars(query.order_by(Product.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     return {'items':[product_dict(p,db) for p in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
 
+def barcode_in_use(db:Session, barcode:str|None, *, exclude_product_id:str|None=None, exclude_variant_id:str|None=None) -> bool:
+    value=(barcode or '').strip()
+    if not value:
+        return False
+    product_query=select(Product.id).where(Product.barcode==value)
+    if exclude_product_id:
+        product_query=product_query.where(Product.id!=exclude_product_id)
+    if db.scalar(product_query):
+        return True
+    variant_query=select(ProductVariant.id).where(ProductVariant.barcode==value)
+    if exclude_variant_id:
+        variant_query=variant_query.where(ProductVariant.id!=exclude_variant_id)
+    return db.scalar(variant_query) is not None
+
+@router.put('/inventory/set-quantity')
+def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require(user,db,'inventory.update')
+    product_id=str(data.get('product_id') or '')
+    branch_id=str(data.get('branch_id') or '')
+    variant_id=data.get('variant_id') or None
+    try:
+        quantity=int(data.get('quantity'))
+    except (TypeError,ValueError):
+        raise HTTPException(400,'Stock quantity must be a whole number')
+    if quantity<0:
+        raise HTTPException(400,'Stock quantity cannot be negative')
+    if not product_id or not branch_id:
+        raise HTTPException(400,'Product and branch are required')
+    scope=allowed_branch_ids(db,user)
+    if scope is not None and branch_id not in scope:
+        raise HTTPException(403,'Branch access denied')
+    if not db.get(Branch,branch_id):
+        raise HTTPException(400,'Branch not found')
+    product=db.get(Product,product_id)
+    if not product or product.is_archived:
+        raise HTTPException(404,'Product not found')
+    if variant_id:
+        variant=db.get(ProductVariant,variant_id)
+        if not variant or variant.product_id!=product.id:
+            raise HTTPException(400,'Variant does not belong to product')
+    inventory=db.scalar(select(Inventory).where(
+        Inventory.product_id==product.id,
+        Inventory.variant_id==variant_id,
+        Inventory.branch_id==branch_id
+    ).with_for_update())
+    if not inventory:
+        inventory=Inventory(product_id=product.id,variant_id=variant_id,branch_id=branch_id,quantity=0,reserved_quantity=0)
+        db.add(inventory)
+        db.flush()
+    if quantity<inventory.reserved_quantity:
+        raise HTTPException(409,f'Quantity cannot be lower than {inventory.reserved_quantity} reserved units')
+    delta=quantity-inventory.quantity
+    if delta:
+        inventory.quantity=quantity
+        movement=StockMovement(product_id=product.id,variant_id=variant_id,branch_id=branch_id,
+            movement_type='opening' if inventory.quantity==delta else 'adjustment',
+            quantity_delta=delta,balance_after=quantity,reason=str(data.get('reason') or 'Stock quantity set from product dashboard'),
+            actor_user_id=user.id)
+        db.add(movement)
+        db.add(AuditLog(actor_user_id=user.id,action='inventory.set_quantity',resource_type='inventory',
+            resource_id=inventory.id,after_data={'quantity':quantity,'delta':delta,'branch_id':branch_id},
+            ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {'inventory_id':inventory.id,'quantity':inventory.quantity,
+            'reserved_quantity':inventory.reserved_quantity,'available':inventory.quantity-inventory.reserved_quantity}
+
 @router.post('/products')
 def create_product(data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.create')
