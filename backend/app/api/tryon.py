@@ -144,46 +144,51 @@ async def create_job(
         for f in saved: f.unlink(missing_ok=True)
         raise
     today=date.today()
-    usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
+    usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today).with_for_update())
     used=usage.successful_count if usage else 0
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
     pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
-    remaining=max(0,cfg.daily_limit-used-pending)
-    if remaining < len(views):
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(429,detail={"message":f"This request needs {len(views)} image credits; only {remaining} remain today","used":used,"pending":pending,"limit":cfg.daily_limit,"remaining":remaining})
-    wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
-    charge=Decimal(str(cfg.service_charge))*len(views)
-    if not wallet or Decimal(str(wallet.balance))<charge:
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+    free_remaining=max(0,cfg.daily_limit-used-pending)
+    free_units=min(free_remaining,len(views))
+    paid_units=len(views)-free_units
+    charge=Decimal(str(cfg.service_charge or 0))*len(views)
+    service_wallet=None
+    if charge > 0:
+        service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
+        if not service_wallet or Decimal(str(service_wallet.balance))<charge:
+            for f in saved: f.unlink(missing_ok=True)
+            raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+    ai_wallet=None
+    required_credits=Decimal(paid_units)
+    if paid_units:
+        ai_wallet=_ai_wallet(db,user.id,lock=True)
+        if Decimal(str(ai_wallet.balance)) < required_credits:
+            for f in saved: f.unlink(missing_ok=True)
+            raise HTTPException(402,detail={"message":"Your nine daily included images are used. Please contact the store to allocate additional AI credits.","required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
     first_path=uploads[views[0]]
-    ai_wallet=_ai_wallet(db,user.id,lock=True)
-    required_credits=Decimal(len(views))
-    if Decimal(str(ai_wallet.balance)) < required_credits:
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(402,detail={"message":"Insufficient Virtual Try-On AI credits. Please contact the store.","required":str(required_credits),"available":str(ai_wallet.balance)})
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
-        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=len(views),quota_date=today)
+        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,quota_date=today)
     db.add(job); db.flush()
-    ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
-    db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {len(views)} Virtual Try-On credit(s)"))
+    if paid_units and ai_wallet:
+        ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {paid_units} paid Virtual Try-On credit(s) beyond the daily allowance"))
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
         q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
     except Exception:
         job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
-        refund_wallet=_ai_wallet(db,user.id,lock=True)
         refund=Decimal(job.credit_units or 0)
-        refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
-        db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        if refund > 0:
+            refund_wallet=_ai_wallet(db,user.id,lock=True)
+            refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
         db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
         raise HTTPException(503,"Try-On queue is unavailable; no quota or service credits were consumed")
-    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":len(views),"used":used,"pending":pending+1,"limit":cfg.daily_limit,"remaining":max(0,cfg.daily_limit-used-pending-len(views))}
+    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":pending+len(views),"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
 @router.get("/jobs/{job_id}")
 def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
