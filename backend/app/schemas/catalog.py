@@ -29,6 +29,10 @@ class ProductIn(BaseModel):
     initial_stock: int = Field(default=0, ge=0)
     branch_id: str | None = None
 
+class ProductCreateIn(ProductIn):
+    initial_stock: int = Field(default=0, ge=0)
+    initial_stock_branch_id: str | None = None
+
 class VariantIn(BaseModel):
     sku: str
     barcode: str | None = None
