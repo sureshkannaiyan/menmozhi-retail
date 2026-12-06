@@ -9,7 +9,7 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models import User, Branch, UserBranchAccess, AuditLog
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
-from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
+from app.schemas.catalog import CategoryIn, ProductIn, ProductIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
 from app.core.storage import PRODUCT_UPLOADS
 
@@ -132,20 +132,6 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
     rows=db.scalars(query.order_by(Product.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     return {'items':[product_dict(p,db) for p in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
 
-def barcode_in_use(db:Session, barcode:str|None, *, exclude_product_id:str|None=None, exclude_variant_id:str|None=None) -> bool:
-    value=(barcode or '').strip()
-    if not value:
-        return False
-    product_query=select(Product.id).where(Product.barcode==value)
-    if exclude_product_id:
-        product_query=product_query.where(Product.id!=exclude_product_id)
-    if db.scalar(product_query):
-        return True
-    variant_query=select(ProductVariant.id).where(ProductVariant.barcode==value)
-    if exclude_variant_id:
-        variant_query=variant_query.where(ProductVariant.id!=exclude_variant_id)
-    return db.scalar(variant_query) is not None
-
 @router.put('/inventory/set-quantity')
 def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'inventory.update')
@@ -183,11 +169,12 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
         db.flush()
     if quantity<inventory.reserved_quantity:
         raise HTTPException(409,f'Quantity cannot be lower than {inventory.reserved_quantity} reserved units')
-    delta=quantity-inventory.quantity
+    previous_quantity=inventory.quantity
+    delta=quantity-previous_quantity
     if delta:
         inventory.quantity=quantity
         movement=StockMovement(product_id=product.id,variant_id=variant_id,branch_id=branch_id,
-            movement_type='opening' if inventory.quantity==delta else 'adjustment',
+            movement_type='opening' if previous_quantity==0 else 'adjustment',
             quantity_delta=delta,balance_after=quantity,reason=str(data.get('reason') or 'Stock quantity set from product dashboard'),
             actor_user_id=user.id)
         db.add(movement)
@@ -199,7 +186,7 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
             'reserved_quantity':inventory.reserved_quantity,'available':inventory.quantity-inventory.reserved_quantity}
 
 @router.post('/products')
-def create_product(data:ProductCreateIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def create_product(data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.create')
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
