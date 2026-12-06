@@ -13,7 +13,7 @@ import NotificationCenter from './NotificationCenter';
 import ReviewsWorkspace from './ReviewsWorkspace';
 import AICreditsWorkspace from './AICreditsWorkspace';
 import Pagination from './Pagination';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck} from 'lucide-react';
 import {api,useAuth} from './store/auth';
 const nav=[['Overview',LayoutDashboard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Products',Package],['Inventory',Boxes],['Orders',ShoppingBag],['Billing',CreditCard],['CRM',Users],['Live Operations',Activity],['Reports',ChartNoAxesCombined],['AI Credits',CreditCard],['Settings',Settings]];
@@ -68,13 +68,41 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 
 function ProductWorkspace({branches,mode,notify}){
  const [products,setProducts]=useState([]),[categories,setCategories]=useState([]),[inventory,setInventory]=useState([]),[query,setQuery]=useState(''),[branchId,setBranchId]=useState(branches[0]?.id||''),[busy,setBusy]=useState(false);
+ const catalogueRequest=useRef(0);
  const [form,setForm]=useState({sku:'',name:'',category_id:'',brand:'',description:'',selling_price:'',purchase_price:'',barcode:'',hsn_sac:'',tax_rate:'0',currency:'INR',low_stock_threshold:5,vto_eligible:true,initial_stock:0,branch_id:branches[0]?.id||'',attributes:{}});const [imageFiles,setImageFiles]=useState([]);const [imageUrl,setImageUrl]=useState('');const [variantSku,setVariantSku]=useState('');const [variantName,setVariantName]=useState('');const [colorOptions,setColorOptions]=useState('');
  const [manageProduct,setManageProduct]=useState(null),[manageFiles,setManageFiles]=useState([]),[manageColour,setManageColour]=useState(''),[manageColourImage,setManageColourImage]=useState('');const [cat,setCat]=useState({name:'',slug:'',description:''}),[editingCategory,setEditingCategory]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20),[total,setTotal]=useState(0);
  const [stock,setStock]=useState({product_id:'',variant_id:'',branch_id:'',quantity_delta:1,movement_type:'opening',reason:'Opening stock'});const [stockEdit,setStockEdit]=useState({}),[stockSaving,setStockSaving]=useState(false);const [productStockEdit,setProductStockEdit]=useState(null);const [approvalStock,setApprovalStock]=useState({});const [approvalBranch,setApprovalBranch]=useState({});
- async function load(){setBusy(true);try{const [p,c,s]=await Promise.all([api.get('/products',{params:{q:query||undefined,page,page_size:pageSize}}),api.get('/categories'),api.get('/inventory',{params:{branch_id:branchId||undefined,page:1,page_size:100}})]);setProducts(p.data.items||[]);setTotal(p.data.total||0);setCategories(c.data||[]);setInventory(s.data.items||[])}catch(e){notify(e.response?.data?.detail||'Unable to load catalogue and stock')}finally{setBusy(false)}}
- async function loadInventory(){setBusy(true);try{const [r,p]=await Promise.all([api.get('/inventory',{params:{branch_id:branchId||undefined,page,page_size:pageSize}}),api.get('/products',{params:{page_size:100}})]);setInventory(r.data.items);setTotal(r.data.total||0);setProducts(p.data.items)}catch(e){notify(e.response?.data?.detail||'Unable to load inventory')}finally{setBusy(false)}}
+ async function load(requestId){
+  const id=requestId??++catalogueRequest.current;setBusy(true);
+  try{
+   const [p,c,s]=await Promise.all([
+    api.get('/products',{params:{q:query.trim()||undefined,page,page_size:pageSize}}),
+    api.get('/categories'),
+    api.get('/inventory',{params:{branch_id:branchId||undefined,page:1,page_size:100}})
+   ]);
+   if(id!==catalogueRequest.current)return;
+   setProducts(p.data.items||[]);setTotal(p.data.total||0);setCategories(c.data||[]);setInventory(s.data.items||[]);
+  }catch(e){if(id===catalogueRequest.current)notify(e.response?.data?.detail||'Unable to load catalogue and stock')}
+  finally{if(id===catalogueRequest.current)setBusy(false)}
+ }
+ async function loadInventory(requestId){
+  const id=requestId??++catalogueRequest.current;setBusy(true);
+  try{
+   const [r,p]=await Promise.all([
+    api.get('/inventory',{params:{branch_id:branchId||undefined,page,page_size:pageSize}}),
+    api.get('/products',{params:{page_size:100}})
+   ]);
+   if(id!==catalogueRequest.current)return;
+   setInventory(r.data.items||[]);setTotal(r.data.total||0);setProducts(p.data.items||[]);
+  }catch(e){if(id===catalogueRequest.current)notify(e.response?.data?.detail||'Unable to load inventory')}
+  finally{if(id===catalogueRequest.current)setBusy(false)}
+ }
  useEffect(()=>{setPage(1)},[mode,branchId,query,pageSize]);
- useEffect(()=>{if(mode==='products')load();else loadInventory()},[mode,branchId,page,pageSize,query]);
+ useEffect(()=>{
+  const requestId=++catalogueRequest.current;
+  const timer=setTimeout(()=>{if(mode==='products')load(requestId);else loadInventory(requestId)},220);
+  return()=>clearTimeout(timer);
+ },[mode,branchId,page,pageSize,query]);
  async function createCategory(e){e.preventDefault();try{const payload={...cat,slug:cat.slug||cat.name.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-'),is_active:true,sort_order:0};if(editingCategory)await api.patch(`/categories/${editingCategory}`,payload);else await api.post('/categories',payload);setCat({name:'',slug:'',description:''});setEditingCategory('');await load();notify(editingCategory?'Category updated':'Category created')}catch(e){notify(e.response?.data?.detail||'Category could not be saved')}}
  async function createProduct(e){e.preventDefault();try{const {data:p}=await api.post('/products',{...form,selling_price:Number(form.selling_price),purchase_price:form.purchase_price===''?null:Number(form.purchase_price),tax_rate:Number(form.tax_rate),low_stock_threshold:Number(form.low_stock_threshold),initial_stock:Number(form.initial_stock||0),branch_id:form.initial_stock>0?form.branch_id||branchId||null:null,category_id:form.category_id||null});let order=0;for(const file of imageFiles){const fd=new FormData();fd.append('file',file);const up=await api.post('/products/images/upload',fd,{headers:{'Content-Type':'multipart/form-data'}});await api.post(`/products/${p.id}/images`,{image_url:up.data.image_url,alt_text:form.name,is_primary:order===0,sort_order:order++})}if(!imageFiles.length&&imageUrl.trim())await api.post(`/products/${p.id}/images`,{image_url:imageUrl.trim(),alt_text:form.name,is_primary:true,sort_order:0});if(variantSku.trim()&&variantName.trim())await api.post(`/products/${p.id}/variants`,{sku:variantSku.trim(),name:variantName.trim(),attributes:{}});const colors=[...new Set(colorOptions.split(',').map(x=>x.trim()).filter(Boolean))];for(const [i,entry] of colors.entries()){const [color,...urlParts]=entry.split('|').map(x=>x.trim());const image_url=urlParts.join('|')||null;const suffix=color.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,18)||String(i+1);await api.post(`/products/${p.id}/variants`,{sku:`${form.sku}-${suffix}`.slice(0,80),name:color,attributes:{color,color_label:color},image_url})}setForm({sku:'',name:'',category_id:'',brand:'',description:'',selling_price:'',purchase_price:'',barcode:'',hsn_sac:'',tax_rate:'0',currency:'INR',low_stock_threshold:5,vto_eligible:true,initial_stock:0,branch_id:branches[0]?.id||'',attributes:{}});setImageFiles([]);setImageUrl('');setVariantSku('');setVariantName('');setColorOptions('');await load();notify('Product saved with gallery and configured colour options for approval')}catch(e){notify(e.response?.data?.detail||'Product could not be saved')}}
  async function saveProductMedia(){if(!manageProduct)return;try{let order=manageProduct.images?.length||0;for(const file of manageFiles){const fd=new FormData();fd.append('file',file);const up=await api.post('/products/images/upload',fd,{headers:{'Content-Type':'multipart/form-data'}});await api.post(`/products/${manageProduct.id}/images`,{image_url:up.data.image_url,alt_text:manageProduct.name,is_primary:order===0,sort_order:order++})}if(manageColour.trim()){const color=manageColour.trim(),suffix=color.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,18)||'colour';await api.post(`/products/${manageProduct.id}/variants`,{sku:`${manageProduct.sku}-${suffix}`.slice(0,80),name:color,attributes:{color,color_label:color},image_url:manageColourImage.trim()||null})}setManageFiles([]);setManageColour('');setManageColourImage('');setManageProduct(null);await load();notify('Product gallery and colour options updated')}catch(e){notify(e.response?.data?.detail||'Unable to update product media/options')}}
