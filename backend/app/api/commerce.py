@@ -9,7 +9,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import current_user, allow_roles
+from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
 from app.services.order_notifications import notify_new_order
 from app.models import OrderNotification
