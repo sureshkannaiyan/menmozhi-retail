@@ -3,7 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
@@ -112,7 +112,16 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
     if user.role.code=='customer': query=query.where(Product.is_published.is_(True),Product.status=='approved')
-    if q: query=query.where(or_(Product.name.ilike(f'%{q}%'),Product.sku.ilike(f'%{q}%'),Product.barcode.ilike(f'%{q}%'),Product.id==q))
+    if q:
+        term=q.strip()
+        if term:
+            variant_match=exists(select(ProductVariant.id).where(
+                ProductVariant.product_id==Product.id,
+                or_(ProductVariant.sku.ilike(f'%{term}%'),ProductVariant.barcode.ilike(f'%{term}%'),ProductVariant.name.ilike(f'%{term}%'))
+            ))
+            query=query.where(or_(Product.name.ilike(f'%{term}%'),Product.sku.ilike(f'%{term}%'),
+                                  Product.barcode.ilike(f'%{term}%'),Product.brand.ilike(f'%{term}%'),
+                                  Product.id==term,variant_match))
     if category_id: query=query.where(Product.category_id==category_id)
     if status and user.role.code!='customer': query=query.where(Product.status==status)
     if brand: query=query.where(Product.brand.ilike(f'%{brand}%'))
