@@ -24,8 +24,10 @@ class ProductIn(BaseModel):
     currency: str = Field(default='INR', min_length=3, max_length=3)
     hsn_sac: str | None = None
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
-    vto_eligible: bool = False
+    vto_eligible: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
+    initial_stock: int = Field(default=0, ge=0)
+    branch_id: str | None = None
 
 class VariantIn(BaseModel):
     sku: str
@@ -51,8 +53,21 @@ class StockAdjustmentIn(BaseModel):
     reason: str | None = None
 
 class ApprovalIn(BaseModel):
-    decision: str = Field(pattern='^(approve|reject)$')
+    decision: str = Field(pattern='^(approve|reject)
+
+class ProductOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    sku: str
+    name: str
+    status: str
+    selling_price: Decimal
+    currency: str
+    is_published: bool
+)
     reason: str | None = None
+    initial_stock: int | None = Field(default=None, ge=0)
+    branch_id: str | None = None
 
 class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
