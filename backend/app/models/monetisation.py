@@ -78,3 +78,24 @@ class ClientCreditPurchase(Base):
     credits: Mapped[float]=mapped_column(Numeric(14,2))
     status: Mapped[str]=mapped_column(String(30),default='created',index=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class AICreditWallet(Base):
+    __tablename__ = "ai_credit_wallets"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    balance: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class AICreditTransaction(Base):
+    __tablename__ = "ai_credit_transactions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    wallet_id: Mapped[str] = mapped_column(ForeignKey("ai_credit_wallets.id", ondelete="CASCADE"), index=True)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    balance_after: Mapped[float] = mapped_column(Numeric(14, 2))
+    kind: Mapped[str] = mapped_column(String(30))
+    reference: Mapped[str | None] = mapped_column(String(100), index=True)
+    description: Mapped[str] = mapped_column(String(255), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

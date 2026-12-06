@@ -6,7 +6,7 @@ const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
 
 export default function VirtualTryOn(){
- const [products,setProducts]=useState([]),[source,setSource]=useState('catalogue'),[product,setProduct]=useState(''),[garment,setGarment]=useState(null),[photos,setPhotos]=useState({}),[views,setViews]=useState(['front']);
+ const [products,setProducts]=useState([]),[source,setSource]=useState(new URLSearchParams(window.location.search).get('product_id')?'catalogue':'physical'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[garment,setGarment]=useState(null),[photos,setPhotos]=useState({}),[views,setViews]=useState(['front']);
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
 

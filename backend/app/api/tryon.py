@@ -11,8 +11,8 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent
-from app.api.deps import current_user, allow_roles
+from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
+from app.api.deps import current_user, allow_roles, has_permission
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=Path("/app/uploads/tryon")
 UPLOAD.mkdir(parents=True,exist_ok=True)
@@ -100,7 +100,7 @@ async def create_job(
     idempotency_key:str=Header(...,alias="Idempotency-Key"),
     user:User=Depends(current_user),db:Session=Depends(get_db)
 ):
-    if user.role.code!="customer": raise HTTPException(403,"Only customer accounts can request shopper Virtual Try-On")
+    if user.role.code not in ("customer","admin","super_admin","end_user"): raise HTTPException(403,"Your account role is not permitted to use Virtual Try-On")
     consent=db.scalar(select(UserPrivacyConsent).where(UserPrivacyConsent.user_id==user.id))
     if not consent or not consent.ai_photo_processing:
         raise HTTPException(403,"AI photo-processing consent is required. Please review and accept the photo-processing terms before using Virtual Try-On.")
@@ -157,15 +157,28 @@ async def create_job(
         for f in saved: f.unlink(missing_ok=True)
         raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
     first_path=uploads[views[0]]
+    ai_wallet=_ai_wallet(db,user.id,lock=True)
+    required_credits=Decimal(len(views))
+    if Decimal(str(ai_wallet.balance)) < required_credits:
+        for f in saved: f.unlink(missing_ok=True)
+        raise HTTPException(402,detail={"message":"Insufficient Virtual Try-On AI credits. Please contact the store.","required":str(required_credits),"available":str(ai_wallet.balance)})
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
-        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,quota_date=today)
-    db.add(job); db.commit(); db.refresh(job)
+        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=len(views),quota_date=today)
+    db.add(job); db.flush()
+    ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
+    db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {len(views)} Virtual Try-On credit(s)"))
+    db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
         q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
     except Exception:
-        job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc); db.commit()
+        job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
+        refund_wallet=_ai_wallet(db,user.id,lock=True)
+        refund=Decimal(job.credit_units or 0)
+        refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
+        db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
         raise HTTPException(503,"Try-On queue is unavailable; no quota or service credits were consumed")
@@ -204,7 +217,84 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     cfg=quota_config(db); today=date.today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
-    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"remaining":max(0,cfg.daily_limit-used)}
+    wallet=_ai_wallet(db,user.id)
+    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"remaining":max(0,cfg.daily_limit-used),"ai_credits":str(wallet.balance)}
+
+
+
+def _ai_wallet(db, owner_id, lock=False):
+    q=select(AICreditWallet).where(AICreditWallet.owner_user_id==owner_id)
+    if lock: q=q.with_for_update()
+    wallet=db.scalar(q)
+    if not wallet:
+        wallet=AICreditWallet(owner_user_id=owner_id,balance=Decimal("0.00"))
+        db.add(wallet); db.flush()
+    return wallet
+
+@router.get("/credits/me")
+def my_ai_credits(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    wallet=_ai_wallet(db,user.id)
+    db.commit()
+    txs=db.scalars(select(AICreditTransaction).where(AICreditTransaction.wallet_id==wallet.id).order_by(AICreditTransaction.created_at.desc()).limit(30)).all()
+    return {"balance":str(wallet.balance),"transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]}
+
+@router.get("/admin/credits/wallets")
+def list_ai_credit_wallets(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code not in ("admin","super_admin","end_user"):
+        raise HTTPException(403,"Insufficient role permissions")
+    if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
+        raise HTTPException(403,"Missing permission: tryon.credits.allocate")
+    candidates=db.scalars(select(User).order_by(User.created_at.desc())).all()
+    if user.role.code=="super_admin":
+        users=[u for u in candidates if u.role.code in ("admin","end_user") or (u.role.code=="super_admin" and u.id==user.id)]
+    else:
+        users=[u for u in candidates if u.role.code=="customer"]
+    rows=[]
+    for target in users:
+        wallet=_ai_wallet(db,target.id)
+        rows.append({"user_id":target.id,"name":target.full_name,"email":target.email,"role":target.role.code,"balance":str(wallet.balance)})
+    own=_ai_wallet(db,user.id)
+    db.commit()
+    return {"own_balance":str(own.balance),"users":rows}
+
+@router.post("/admin/credits/allocate")
+def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    target_id=str(payload.get("user_id") or "")
+    try: amount=Decimal(str(payload.get("credits")))
+    except Exception: raise HTTPException(400,"Enter a valid credit amount")
+    if amount<=0 or amount>Decimal("1000000"): raise HTTPException(400,"Credits must be greater than zero and within the allocation limit")
+    target=db.get(User,target_id)
+    if not target or not target.is_active: raise HTTPException(404,"Target account not found or inactive")
+    if user.role.code=="super_admin":
+        if target.role.code not in ("admin","end_user") and not (target.role.code=="super_admin" and target.id==user.id):
+            raise HTTPException(403,"Super Admin can allocate credits to self, Admin or authorised staff accounts")
+        kind="super_admin_self_allocation" if target.id==user.id else "super_admin_allocation"
+    elif user.role.code in ("admin","end_user"):
+        if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
+            raise HTTPException(403,"Missing permission: tryon.credits.allocate")
+        if target.role.code!="customer": raise HTTPException(403,"Admins and authorised staff can allocate credits only to customers")
+        kind="customer_allocation"
+    else:
+        raise HTTPException(403,"Insufficient role permissions")
+    dest=_ai_wallet(db,target.id,lock=True)
+    if user.role.code!="super_admin":
+        source=_ai_wallet(db,user.id,lock=True)
+        if Decimal(str(source.balance))<amount: raise HTTPException(402,"Insufficient AI credits in your account")
+        source.balance=Decimal(str(source.balance))-amount
+        db.add(AICreditTransaction(wallet_id=source.id,actor_user_id=user.id,amount=-amount,balance_after=source.balance,kind="allocation_debit",reference=target.id,description=f"Allocated {amount} credits to {target.email}"))
+    dest.balance=Decimal(str(dest.balance))+amount
+    db.add(AICreditTransaction(wallet_id=dest.id,actor_user_id=user.id,amount=amount,balance_after=dest.balance,kind=kind,reference=user.id,description=f"Credits allocated by {user.email}"))
+    db.commit()
+    return {"allocated":str(amount),"recipient":target.email,"recipient_balance":str(dest.balance),"remaining_balance":str(_ai_wallet(db,user.id).balance)}
+
+@router.get("/admin/credits/transactions")
+def ai_credit_transactions(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code not in ("admin","super_admin","end_user"):
+        raise HTTPException(403,"Insufficient role permissions")
+    wallet=_ai_wallet(db,user.id)
+    db.commit()
+    txs=db.scalars(select(AICreditTransaction).where(AICreditTransaction.wallet_id==wallet.id).order_by(AICreditTransaction.created_at.desc()).limit(100)).all()
+    return [{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]
 
 @router.get("/admin/overview")
 def admin_overview(user:User=Depends(allow_roles("admin","super_admin")),db:Session=Depends(get_db)):

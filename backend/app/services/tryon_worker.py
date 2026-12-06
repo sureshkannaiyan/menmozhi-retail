@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from openai import OpenAI
 from app.core.database import SessionLocal
 from app.core.config import settings
-from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction
+from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 
 VIEW_PROMPTS = {
     "front": "Show the customer from the FRONT, preserving the front-facing camera pose and applying the garment naturally.",
@@ -29,7 +29,8 @@ def process_tryon(job_id:str):
     try:
         job.status="processing"; job.started_at=datetime.now(timezone.utc); db.commit()
         if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
-        if job.garment_image_path:
+        is_physical_garment=bool(job.garment_image_path)
+        if is_physical_garment:
             garment_path=_resolve_upload(job.garment_image_path)
         else:
             product=db.get(Product,job.product_id) if job.product_id else None
@@ -49,7 +50,8 @@ def process_tryon(job_id:str):
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
                 result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
                     prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
-                            + VIEW_PROMPTS[view] + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
+                            + VIEW_PROMPTS[view] + (" The physical-garment reference is a single in-store snapshot; the garment may be held in a hand, against the shoulder, or near the head. Identify the actual garment in that image, ignore the person's hand/body/background, and transfer only the visible garment onto the customer. " if is_physical_garment else "")
+                            + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
                     size="1024x1024",quality="high")
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
@@ -72,7 +74,16 @@ def process_tryon(job_id:str):
         db.rollback()
         for f in generated: f.unlink(missing_ok=True)
         job=db.get(TryOnJob,job_id)
-        if job: job.status="failed"; job.error_message=str(exc)[:500]; job.completed_at=datetime.now(timezone.utc); db.commit()
+        if job:
+            job.status="failed"; job.error_message=str(exc)[:500]; job.completed_at=datetime.now(timezone.utc)
+            reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_reservation"))
+            refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_refund"))
+            if reserved and not refunded and int(job.credit_units or 0)>0:
+                wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.owner_user_id==job.shopper_id).with_for_update())
+                if wallet:
+                    refund=Decimal(int(job.credit_units)); wallet.balance=Decimal(str(wallet.balance))+refund
+                    db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=job.shopper_id,amount=refund,balance_after=wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for failed Virtual Try-On job"))
+            db.commit()
     finally:
         try:
             current=db.get(TryOnJob,job_id)

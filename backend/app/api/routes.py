@@ -128,12 +128,13 @@ def me(user:User=Depends(current_user)): return user_out(user)
 def get_profile(user:User=Depends(current_user)):
     return {"id":user.id,"email":user.email,"full_name":user.full_name,"phone":user.phone,
             "address_line1":user.address_line1,"address_line2":user.address_line2,
+            "door_number":user.door_number,"building_name":user.building_name,"street_name":user.street_name,
             "city":user.city,"state":user.state,"pincode":user.pincode,
             "country":user.country or "India","role":user.role.code}
 
 @router.put('/profile')
 def update_profile(data:dict, user:User=Depends(current_user), db:Session=Depends(get_db)):
-    allowed={"full_name","phone","address_line1","address_line2","city","state","pincode","country"}
+    allowed={"full_name","phone","address_line1","address_line2","door_number","building_name","street_name","city","state","pincode","country"}
     for key in allowed:
         if key in data:
             value=data[key]

@@ -51,6 +51,7 @@ class TryOnJob(Base):
     result_images: Mapped[dict|None]=mapped_column(JSON,nullable=True)
     error_message: Mapped[str|None]=mapped_column(Text)
     charge_amount: Mapped[float]=mapped_column(Numeric(12,2),default=0)
+    credit_units: Mapped[int]=mapped_column(Integer,default=0)
     quota_date: Mapped[date]=mapped_column(Date,index=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     started_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)

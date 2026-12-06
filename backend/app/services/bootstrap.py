@@ -15,10 +15,11 @@ PERMISSIONS = {
     'category.manage':'Manage product categories', 'product.image':'Upload product images',
     'inventory.update':'Update inventory', 'inventory.transfer':'Transfer inventory',
     'invoice.create':'Create invoices', 'crm.manage':'Manage CRM', 'billing.configure':'Configure billing',
+    'tryon.credits.allocate':'Allocate Virtual Try-On AI credits to customers',
 }
 DEFAULT_ROLE_PERMISSIONS = {
     'admin': list(PERMISSIONS),
-    'end_user': ['branch.view','product.create','product.edit','inventory.update'],
+    'end_user': ['branch.view','product.create','product.edit','inventory.update','tryon.credits.allocate'],
     'customer': [], 'super_admin': list(PERMISSIONS),
 }
 def bootstrap():
