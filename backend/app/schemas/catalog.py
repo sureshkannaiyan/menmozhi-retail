@@ -28,11 +28,12 @@ class ProductIn(BaseModel):
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
     vto_eligible: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
+    initial_stock: int = Field(default=0, ge=0)
+    branch_id: str | None = None
 
 
 class ProductCreateIn(ProductIn):
-    initial_stock: int = Field(default=0, ge=0)
-    branch_id: str | None = None
+    pass
 
 
 class VariantIn(BaseModel):
@@ -67,6 +68,8 @@ class StockAdjustmentIn(BaseModel):
 class ApprovalIn(BaseModel):
     decision: str = Field(pattern="^(approve|reject)$")
     reason: str | None = None
+    initial_stock: int | None = Field(default=None, ge=0)
+    branch_id: str | None = None
     initial_stock: int | None = Field(default=None, ge=0)
     branch_id: str | None = None
 
