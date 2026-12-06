@@ -144,32 +144,43 @@ async def create_job(
         for f in saved: f.unlink(missing_ok=True)
         raise
     today=date.today()
-    usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today).with_for_update())
+    usage=db.scalar(select(TryOnDailyUsage).where(
+        TryOnDailyUsage.shopper_id==user.id,
+        TryOnDailyUsage.usage_date==today
+    ).with_for_update())
     if usage is None:
         usage=TryOnDailyUsage(shopper_id=user.id,usage_date=today,successful_count=0)
         db.add(usage)
         db.flush()
-    used=usage.successful_count
-    pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
-    pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
+    used=int(usage.successful_count or 0)
+
+    pending_jobs=db.scalars(select(TryOnJob).where(
+        TryOnJob.shopper_id==user.id,
+        TryOnJob.quota_date==today,
+        TryOnJob.status.in_(["queued","processing"])
+    )).all()
+    free_pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
+
     is_super_admin=user.role.code=="super_admin"
-    free_pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)\n    remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
-    free_units=min(free_remaining,len(views))
+    free_remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-free_pending)
+    free_units=0 if is_super_admin else min(free_remaining,len(views))
     paid_units=len(views)-free_units
-    charge=Decimal(str(cfg.service_charge or 0))*paid_units
-    service_wallet=None
-    if charge > 0:
+
+    # Retailer service credits apply only when a non-zero per-view charge is configured.
+    charge=Decimal(str(cfg.service_charge or 0))*len(views)
+    if charge>0:
         service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
         if not service_wallet or Decimal(str(service_wallet.balance))<charge:
             for f in saved: f.unlink(missing_ok=True)
             raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+
     ai_wallet=None
     required_credits=Decimal(paid_units)
-    if paid_units:
+    if paid_units>0:
         ai_wallet=_ai_wallet(db,user.id,lock=True)
-        if Decimal(str(ai_wallet.balance)) < required_credits:
+        if Decimal(str(ai_wallet.balance))<required_credits:
             for f in saved: f.unlink(missing_ok=True)
-            reason=("Super Admin has no daily cap, but this account needs allocated AI credits for every view." if is_super_admin else "Your nine daily included images are used. Ask the retailer or administrator to allocate additional AI credits.")
+            reason=("Super Admin usage is wallet-funded and has no daily cap." if is_super_admin else "Your nine daily included images are used. Ask the retailer or administrator to allocate additional AI credits.")
             raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
     first_path=uploads[views[0]]
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
