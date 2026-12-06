@@ -72,7 +72,7 @@ def process_tryon(job_id:str):
         if charge > 0:
             wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
             if not wallet or Decimal(str(wallet.balance))<charge:
-                raise RuntimeError("Retailer service-credit balance is insufficient at settlement")
+                raise RuntimeError("Retailer service-hit balance is insufficient at settlement")
             wallet.balance=Decimal(str(wallet.balance))-charge
         usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==job.shopper_id,TryOnDailyUsage.usage_date==job.quota_date).with_for_update())
         if not usage: usage=TryOnDailyUsage(shopper_id=job.shopper_id,usage_date=job.quota_date,successful_count=0); db.add(usage); db.flush()
