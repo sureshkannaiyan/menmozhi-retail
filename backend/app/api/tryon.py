@@ -223,8 +223,12 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     cfg=quota_config(db); today=date.today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
+    pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
+    pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
     wallet=_ai_wallet(db,user.id)
-    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"remaining":max(0,cfg.daily_limit-used),"ai_credits":str(wallet.balance)}
+    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"pending":pending,
+            "remaining":max(0,cfg.daily_limit-used-pending),"ai_credits":str(wallet.balance),
+            "available_views":max(0,cfg.daily_limit-used-pending)+int(wallet.balance)}
 
 
 
