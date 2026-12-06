@@ -39,12 +39,25 @@ def create_lead(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get
 def update_lead(lead_id:str,payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  x=db.get(CRMLead,lead_id)
  if not x: raise HTTPException(404,"Lead not found")
- for k in ("name","email","phone","notes","assigned_to"):
-  if k in payload: setattr(x,k,payload[k])
+ if "name" in payload:
+  name=str(payload.get("name") or "").strip()
+  if not name: raise HTTPException(400,"Lead name cannot be empty")
+  x.name=name
+ if "email" in payload: x.email=str(payload.get("email") or "").strip().lower() or None
+ if "phone" in payload: x.phone=str(payload.get("phone") or "").strip() or None
+ if "notes" in payload: x.notes=str(payload.get("notes") or "").strip() or None
+ if "assigned_to" in payload:
+  assigned_to=payload.get("assigned_to") or None
+  if assigned_to and not db.get(User,assigned_to): raise HTTPException(400,"Assigned staff account does not exist")
+  x.assigned_to=assigned_to
  if "stage" in payload:
   if payload["stage"] not in STAGES: raise HTTPException(400,"Invalid lead stage")
   x.stage=payload["stage"]
- if "next_followup_at" in payload: x.next_followup_at=datetime.fromisoformat(payload["next_followup_at"]) if payload["next_followup_at"] else None
+ if "next_followup_at" in payload:
+  if payload["next_followup_at"]:
+   try: x.next_followup_at=datetime.fromisoformat(str(payload["next_followup_at"]).replace("Z","+00:00"))
+   except ValueError: raise HTTPException(400,"Invalid follow-up date; send an ISO date and time")
+  else: x.next_followup_at=None
  db.add(CRMActivity(lead_id=x.id,actor_id=user.id,activity_type="lead_updated",title="Lead updated",details=payload));db.commit();db.refresh(x);return lead_out(x)
 @router.get("/follow-ups/overdue")
 def overdue(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
