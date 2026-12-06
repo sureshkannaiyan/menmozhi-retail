@@ -169,8 +169,9 @@ async def create_job(
     free_pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
 
     is_super_admin=user.role.code=="super_admin"
-    free_remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-free_pending)
-    free_units=0 if is_super_admin else min(free_remaining,len(views))
+    has_daily_allowance=user.role.code=="customer"
+    free_remaining=max(0,cfg.daily_limit-used-free_pending) if has_daily_allowance else 0
+    free_units=min(free_remaining,len(views)) if has_daily_allowance else 0
     paid_units=len(views)-free_units
 
     # Retailer service credits apply only when a non-zero per-view charge is configured.
@@ -187,7 +188,7 @@ async def create_job(
         ai_wallet=_ai_wallet(db,user.id,lock=True)
         if Decimal(str(ai_wallet.balance))<required_credits:
             for f in saved: f.unlink(missing_ok=True)
-            reason=("Super Admin usage is wallet-funded and has no daily cap." if is_super_admin else "Your nine daily included images are used. Ask the retailer or administrator to allocate additional AI credits.")
+            reason=("Super Admin has no daily cap, but each generated image requires an allocated AI credit." if is_super_admin else ("Retailer Admin and staff accounts use allocated AI credits for every image. Ask the Super Admin to top up this account." if not has_daily_allowance else "Your nine included daily images are used. Ask the retailer to allocate additional AI credits."))
             raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
     first_path=uploads[views[0]]
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
@@ -251,12 +252,15 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
     wallet=_ai_wallet(db,user.id)
     is_super_admin=user.role.code=="super_admin"
-    remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
-    available_views=int(wallet.balance) if is_super_admin else remaining+int(wallet.balance)
+    has_daily_allowance=user.role.code=="customer"
+    is_wallet_only=not has_daily_allowance and not is_super_admin
+    remaining=max(0,cfg.daily_limit-used-pending) if has_daily_allowance else 0
+    available_views=remaining+int(wallet.balance) if has_daily_allowance else int(wallet.balance)
     db.commit()
-    return {"date":str(today),"daily_limit":None if is_super_admin else cfg.daily_limit,"used":used,"pending":pending,
+    return {"date":str(today),"daily_limit":cfg.daily_limit if has_daily_allowance else None,
+            "used":used if has_daily_allowance else 0,"pending":pending if has_daily_allowance else 0,
             "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
-            "is_unlimited_daily":is_super_admin}
+            "is_unlimited_daily":is_super_admin,"is_wallet_only":is_wallet_only}
 
 
 
