@@ -61,7 +61,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='Inventory'&&<ProductWorkspace branches={branches} mode="inventory" notify={setNotice}/>}
 {active==='Orders'&&<OrdersWorkspace/>}
 {active==='Billing'&&<BillingWorkspace/>} 
-{!['Overview','Business Profile','Branches','Users & Roles','Live Operations','Products','Inventory','Orders','Billing','Reviews'].includes(active)&&<div className="panel-card coming-soon"><div className="brand-mark">M</div><h4>{active}</h4><p>This module is included in the implementation roadmap. Its backend and screens will be built in the next development phase.</p><span className="status-chip">Scheduled for implementation</span></div>}
+{!['Overview','Business Profile','Branches','Users & Roles','Products','Inventory','Orders','Billing','CRM','Live Operations','Reports','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card coming-soon"><div className="brand-mark">M</div><h4>{active}</h4><p>This module is included in the implementation roadmap. Its backend and screens will be built in the next development phase.</p><span className="status-chip">Scheduled for implementation</span></div>}
 </div></main></div>}
 
 function ProductWorkspace({branches,mode,notify}){
