@@ -180,7 +180,7 @@ async def create_job(
         service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
         if not service_wallet or Decimal(str(service_wallet.balance))<charge:
             for f in saved: f.unlink(missing_ok=True)
-            raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+            raise HTTPException(402,"The retailer service-hit balance is insufficient. Purchase service hits in Billing or contact the Super Admin.")
 
     ai_wallet=None
     required_credits=Decimal(paid_units)
@@ -321,7 +321,7 @@ def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=
     dest=_ai_wallet(db,target.id,lock=True)
     if user.role.code!="super_admin":
         source=_ai_wallet(db,user.id,lock=True)
-        if Decimal(str(source.balance))<amount: raise HTTPException(402,"Insufficient AI credits in your account")
+        if Decimal(str(source.balance))<amount: raise HTTPException(402,"Your AI credit wallet is insufficient. Ask the Super Admin to allocate credits to your retailer Admin/Staff account first.")
         source.balance=Decimal(str(source.balance))-amount
         db.add(AICreditTransaction(wallet_id=source.id,actor_user_id=user.id,amount=-amount,balance_after=source.balance,kind="allocation_debit",reference=target.id,description=f"Allocated {amount} credits to {target.email}"))
     dest.balance=Decimal(str(dest.balance))+amount
