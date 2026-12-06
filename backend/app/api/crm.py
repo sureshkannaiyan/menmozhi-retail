@@ -26,8 +26,14 @@ def create_lead(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get
  if not name: raise HTTPException(400,"Lead name is required")
  source=payload.get("source","website"); stage=payload.get("stage","New")
  if source not in SOURCES or stage not in STAGES: raise HTTPException(400,"Invalid lead source or stage")
- x=CRMLead(name=name,email=payload.get("email"),phone=payload.get("phone"),source=source,stage=stage,assigned_to=payload.get("assigned_to") or user.id,notes=payload.get("notes"))
- if payload.get("next_followup_at"): x.next_followup_at=datetime.fromisoformat(payload["next_followup_at"])
+ email=str(payload.get("email") or "").strip().lower() or None
+ phone=str(payload.get("phone") or "").strip() or None
+ assigned_to=payload.get("assigned_to") or user.id
+ if assigned_to and not db.get(User,assigned_to): raise HTTPException(400,"Assigned staff account does not exist")
+ x=CRMLead(name=name,email=email,phone=phone,source=source,stage=stage,assigned_to=assigned_to,notes=str(payload.get("notes") or "").strip() or None)
+ if payload.get("next_followup_at"):
+  try: x.next_followup_at=datetime.fromisoformat(str(payload["next_followup_at"]).replace("Z","+00:00"))
+  except ValueError: raise HTTPException(400,"Invalid follow-up date; send an ISO date and time")
  db.add(x);db.flush();db.add(CRMActivity(lead_id=x.id,actor_id=user.id,activity_type="lead_created",title="Lead created",details={"source":source}));db.commit();db.refresh(x);return lead_out(x)
 @router.patch("/leads/{lead_id}")
 def update_lead(lead_id:str,payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
@@ -105,7 +111,17 @@ def list_automations(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
 def create_automation(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  t=db.get(CommunicationTemplate,payload.get("template_id"))
  if not t: raise HTTPException(404,"Template not found")
- x=AutomationRule(name=payload["name"],trigger_event=payload["trigger_event"],channel=t.channel,template_id=t.id,delay_minutes=int(payload.get("delay_minutes",0)),max_attempts=int(payload.get("max_attempts",1)),working_hours_only=bool(payload.get("working_hours_only",True)),requires_approval=True,is_active=False,stop_condition=payload.get("stop_condition"));db.add(x);db.commit();return {"id":x.id,"status":"draft_requires_approval"}
+ name=str(payload.get("name") or "").strip()
+ trigger=str(payload.get("trigger_event") or "").strip()
+ if not name or not trigger: raise HTTPException(400,"Automation name and trigger event are required")
+ try:
+  delay=int(payload.get("delay_minutes",0)); attempts=int(payload.get("max_attempts",1))
+ except (TypeError,ValueError):
+  raise HTTPException(400,"Delay and retry count must be whole numbers")
+ if delay<0 or delay>525600 or attempts<1 or attempts>10:
+  raise HTTPException(400,"Delay must be 0–525600 minutes and retries 1–10")
+ x=AutomationRule(name=name,trigger_event=trigger,channel=t.channel,template_id=t.id,delay_minutes=delay,max_attempts=attempts,working_hours_only=bool(payload.get("working_hours_only",True)),requires_approval=True,is_active=False,stop_condition=str(payload.get("stop_condition") or "").strip() or None)
+ db.add(x);db.commit();db.refresh(x);return {"id":x.id,"status":"draft_requires_approval"}
 @router.get("/communications")
 def communications(limit:int=20,offset:int=0,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  limit=min(100,max(1,limit));offset=max(0,offset)
