@@ -84,7 +84,7 @@ def storefront_admin_config(user=Depends(storefront_manage_access),db:Session=De
     return {'branding':values.get('business_branding',{}),'homepage':values.get('homepage_settings',{})}
 
 @router.put('/admin/config')
-def storefront_admin_update(data:dict,user=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def storefront_admin_update(data:dict,user=Depends(storefront_manage_access),db:Session=Depends(get_db)):
     allowed={'business_branding','homepage_settings'}
     if set(data)-allowed: raise HTTPException(400,'Only branding and homepage settings can be updated here')
     for key,value in data.items():
