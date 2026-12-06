@@ -70,10 +70,6 @@ class ApprovalIn(BaseModel):
     reason: str | None = None
     initial_stock: int | None = Field(default=None, ge=0)
     branch_id: str | None = None
-    initial_stock: int | None = Field(default=None, ge=0)
-    branch_id: str | None = None
-    initial_stock: int | None = Field(default=None, ge=0)
-    branch_id: str | None = None
 
 
 class ProductOut(BaseModel):
