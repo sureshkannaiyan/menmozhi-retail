@@ -383,7 +383,7 @@ def download_invoice(order_id:str,user:User=Depends(shopper_user),db:Session=Dep
  return FileResponse(path,media_type='application/pdf',filename=f'{invoice.invoice_number}.pdf')
 
 @router.get('/admin/orders')
-def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(commerce_settings_access),db:Session=Depends(get_db)):
+def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(notification_access),db:Session=Depends(get_db)):
  page=max(1,page);page_size=min(100,max(1,page_size))
  q=select(RetailOrder)
  if status: q=q.where(RetailOrder.status==status)
