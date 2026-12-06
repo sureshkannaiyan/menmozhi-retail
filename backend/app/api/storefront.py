@@ -97,12 +97,12 @@ def storefront_admin_update(data:dict,user=Depends(storefront_manage_access),db:
 
 
 @router.get('/admin/settings')
-def commerce_admin_settings(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def commerce_admin_settings(user:User=Depends(storefront_manage_access),db:Session=Depends(get_db)):
  row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=row.value if row else {}
  return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)))}
 
 @router.put('/admin/settings')
-def commerce_admin_update_settings(data:dict,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def commerce_admin_update_settings(data:dict,user:User=Depends(storefront_manage_access),db:Session=Depends(get_db)):
  if set(data)-{'cod_enabled','shipping_fee'}: raise HTTPException(400,'Unsupported commerce setting')
  row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=dict(row.value or {}) if row else {}
  if 'cod_enabled' in data:
