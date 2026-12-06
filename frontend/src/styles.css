@@ -160,3 +160,37 @@ body { overflow-x: hidden; }
  .tryon-camera-product-reference img{width:54px;height:68px;flex-basis:54px}
  .tryon-camera-product-reference span{font-size:12px}
 }
+
+
+/* CRM workspaces */
+.crm-workspace .panel-card{height:100%;border:1px solid #e6edf7;border-radius:16px;background:#fff;padding:1.15rem;box-shadow:0 8px 28px rgba(31,79,137,.06)}
+.crm-workspace .metric-card{border:1px solid #e2ebf7;border-radius:15px;padding:1rem 1.1rem;background:linear-gradient(145deg,#fff,#f4f8ff);box-shadow:0 5px 20px rgba(31,79,137,.05)}
+.crm-workspace .metric-title{font-size:.78rem;color:#71839b;font-weight:700}
+.crm-workspace .metric-value{font-size:1.7rem;font-weight:800;color:#174a89;line-height:1.25;margin:.25rem 0}
+.crm-workspace .metric-sub{font-size:.76rem;color:#8392a7}
+.crm-workspace .table td,.crm-workspace .table th{vertical-align:middle}
+.crm-workspace .table input[type="datetime-local"]{min-width:185px}
+.crm-workspace .form-control:focus,.crm-workspace .form-select:focus{border-color:#65a8e8;box-shadow:0 0 0 .2rem rgba(43,126,207,.13)}
+.tryon-selected-product{display:flex;align-items:center;gap:13px;margin-top:12px;padding:10px;border:1px solid #dce8f7;border-radius:14px;background:#f4f8ff}
+.tryon-selected-product img{width:76px;height:88px;object-fit:contain;border-radius:10px;background:#fff}
+.tryon-selected-product b{display:block;color:#174a89}
+.tryon-selected-product span{display:block;font-size:.82rem;color:#73849a;margin-top:3px}
+.tryon-camera-stage{position:relative;overflow:hidden}
+.tryon-camera-product-reference{position:absolute;right:14px;top:14px;z-index:3;width:94px;padding:6px;border-radius:12px;background:rgba(255,255,255,.94);box-shadow:0 4px 18px rgba(0,0,0,.18);display:flex;flex-direction:column;gap:4px}
+.tryon-camera-product-reference img{width:100%;height:112px;object-fit:contain;border-radius:7px;background:#f3f7fc}
+.tryon-camera-product-reference span{font-size:.68rem;line-height:1.25;font-weight:700;color:#174a89;overflow-wrap:anywhere}
+.tryon-wallet-credit-line{display:flex;justify-content:space-between;gap:10px;margin-top:10px;padding-top:9px;border-top:1px solid #e6edf7;font-size:.82rem;color:#71839b}
+.tryon-wallet-credit-line b{color:#174a89}
+@media(max-width:767px){
+ .crm-workspace .panel-card{padding:.9rem}
+ .crm-workspace .metric-value{font-size:1.4rem}
+ .crm-workspace .table-responsive{font-size:.86rem}
+ .tryon-camera-product-reference{width:74px;right:8px;top:8px;padding:4px}
+ .tryon-camera-product-reference img{height:82px}
+ .tryon-camera-product-reference span{font-size:.62rem}
+}
+@media(min-width:768px) and (max-width:1100px){
+ .crm-workspace .table input[type="datetime-local"]{min-width:160px}
+ .tryon-camera-product-reference{width:84px}
+ .tryon-camera-product-reference img{height:96px}
+}
