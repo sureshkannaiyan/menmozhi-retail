@@ -63,9 +63,10 @@ def set_initial_stock(db, user, product, branch_id, quantity, *, reason):
         inv=Inventory(product_id=product.id,variant_id=None,branch_id=branch_id,quantity=0,reserved_quantity=0)
         db.add(inv); db.flush()
     previous=inv.quantity
-    new_qty=int(quantity)
-    if new_qty < inv.reserved_quantity:
-        raise HTTPException(409, 'Stock cannot be set below the quantity already reserved')
+    available_quantity=int(quantity)
+    if available_quantity < 0:
+        raise HTTPException(400, 'Available stock cannot be negative')
+    new_qty=inv.reserved_quantity+available_quantity
     delta=new_qty-previous
     if delta:
         inv.quantity=new_qty
@@ -121,6 +122,8 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
             ))
             query=query.where(or_(Product.name.ilike(f'%{term}%'),Product.sku.ilike(f'%{term}%'),
                                   Product.barcode.ilike(f'%{term}%'),Product.brand.ilike(f'%{term}%'),
+                                  Product.description.ilike(f'%{term}%'),
+                                  exists(select(Category.id).where(Category.id==Product.category_id,Category.name.ilike(f'%{term}%'))),
                                   Product.id==term,variant_match))
     if category_id: query=query.where(Product.category_id==category_id)
     if status and user.role.code!='customer': query=query.where(Product.status==status)
@@ -307,7 +310,7 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
     require(user,db,'product.approve');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
     if data.decision=='reject' and not (data.reason or '').strip(): raise HTTPException(400,'Rejection reason is required')
-    if data.decision=='approve' and data.initial_stock is not None and data.initial_stock>0:
+    if data.decision=='approve' and data.initial_stock is not None:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Stock confirmed during product approval')
     p.status='approved' if data.decision=='approve' else 'rejected';p.is_published=data.decision=='approve';p.updated_by=user.id
     db.add(ProductApproval(product_id=p.id,actor_user_id=user.id,decision=data.decision,reason=data.reason))
@@ -315,13 +318,14 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
     return {'id':p.id,'status':p.status,'is_published':p.is_published}
 
 @router.get('/inventory')
-def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def list_inventory(branch_id:str|None=None,product_id:str|None=None,q:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);query=select(Inventory,Product).join(Product,Inventory.product_id==Product.id)
     if scope is not None: query=query.where(Inventory.branch_id.in_(scope))
     if branch_id:
         if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
         query=query.where(Inventory.branch_id==branch_id)
-    if q: query=query.where(or_(Product.name.ilike(f'%{q}%'),Product.sku.ilike(f'%{q}%')))
+    if product_id: query=query.where(Inventory.product_id==product_id)
+    if q: query=query.where(or_(Product.name.ilike(f'%{q.strip()}%'),Product.sku.ilike(f'%{q.strip()}%'),Product.barcode.ilike(f'%{q.strip()}%'),Product.brand.ilike(f'%{q.strip()}%')))
     total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
     rows=db.execute(query.order_by(Product.name).offset((max(page,1)-1)*min(max(page_size,1),100)).limit(min(max(page_size,1),100))).all()
     return {'items':[{'id':i.id,'product_id':p.id,'sku':p.sku,'product_name':p.name,'branch_id':i.branch_id,'variant_id':i.variant_id,'quantity':i.quantity,'reserved_quantity':i.reserved_quantity,'available':i.quantity-i.reserved_quantity,'low_stock':i.quantity-i.reserved_quantity<=p.low_stock_threshold} for i,p in rows],'total':total}
