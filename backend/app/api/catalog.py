@@ -80,7 +80,9 @@ def product_dict(p, db):
     imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id,ProductVariant.is_active.is_(True))).all()
     category=db.get(Category,p.category_id) if p.category_id else None
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
+    stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
 def categories(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -138,12 +140,6 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
     product_id=str(data.get('product_id') or '')
     branch_id=str(data.get('branch_id') or '')
     variant_id=data.get('variant_id') or None
-    try:
-        quantity=int(data.get('quantity'))
-    except (TypeError,ValueError):
-        raise HTTPException(400,'Stock quantity must be a whole number')
-    if quantity<0:
-        raise HTTPException(400,'Stock quantity cannot be negative')
     if not product_id or not branch_id:
         raise HTTPException(400,'Product and branch are required')
     scope=allowed_branch_ids(db,user)
@@ -167,8 +163,14 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
         inventory=Inventory(product_id=product.id,variant_id=variant_id,branch_id=branch_id,quantity=0,reserved_quantity=0)
         db.add(inventory)
         db.flush()
-    if quantity<inventory.reserved_quantity:
-        raise HTTPException(409,f'Quantity cannot be lower than {inventory.reserved_quantity} reserved units')
+    try:
+        available_quantity=int(data.get('available_quantity'))
+    except (TypeError,ValueError):
+        raise HTTPException(400,'Available stock must be a whole number')
+    if available_quantity<0:
+        raise HTTPException(400,'Available stock cannot be negative')
+    # Preserve already reserved units and set the unreserved quantity requested by the retailer.
+    quantity=inventory.reserved_quantity+available_quantity
     previous_quantity=inventory.quantity
     delta=quantity-previous_quantity
     if delta:
@@ -179,7 +181,7 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
             actor_user_id=user.id)
         db.add(movement)
         db.add(AuditLog(actor_user_id=user.id,action='inventory.set_quantity',resource_type='inventory',
-            resource_id=inventory.id,after_data={'quantity':quantity,'delta':delta,'branch_id':branch_id},
+            resource_id=inventory.id,after_data={'available_quantity':available_quantity,'on_hand':quantity,'delta':delta,'branch_id':branch_id},
             ip_address=request.client.host if request.client else None))
     db.commit()
     return {'inventory_id':inventory.id,'quantity':inventory.quantity,
