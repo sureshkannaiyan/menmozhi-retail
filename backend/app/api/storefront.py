@@ -5,12 +5,18 @@ from decimal import Decimal
 from app.core.database import get_db
 from app.models.catalog import Product, ProductImage, ProductVariant, Category, Inventory
 from app.models.core import BusinessSetting, Branch
-from app.api.deps import allow_roles
+from app.api.deps import allow_roles, current_user, has_permission
 from app.models.core import User
 from app.core.config import settings
 from app.api.commerce import money
 
 router = APIRouter(prefix="/storefront", tags=["storefront"])
+
+def storefront_manage_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code in ("admin","super_admin") or has_permission(db,user,"storefront.manage"):
+        return user
+    raise HTTPException(403,"Missing permission: storefront.manage")
+
 
 def product_payload(p, db, branch_id=None):
     images=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order, ProductImage.created_at)).all()
@@ -72,7 +78,7 @@ def storefront_product(product_id:str,branch_id:str|None=None,db:Session=Depends
     return product_payload(p,db,branch_id)
 
 @router.get('/admin/config')
-def storefront_admin_config(user=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def storefront_admin_config(user=Depends(storefront_manage_access),db:Session=Depends(get_db)):
     rows=db.scalars(select(BusinessSetting).where(BusinessSetting.key.in_(['business_branding','homepage_settings']))).all()
     values={r.key:r.value for r in rows}
     return {'branding':values.get('business_branding',{}),'homepage':values.get('homepage_settings',{})}
