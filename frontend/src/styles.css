@@ -130,3 +130,33 @@ body { overflow-x: hidden; }
 .view-more-btn{border:1px solid #dce5f0;background:#fff;color:#2456a6;border-radius:12px;padding:10px 14px;font-weight:650}
 .detail-buy-now{width:100%;border:0;border-radius:12px;padding:13px 18px;margin-top:9px;background:#173f83;color:#fff;font-weight:700}
 @media(max-width:640px){.product-card-actions{grid-template-columns:1fr}.view-more-btn{width:100%}.permission-list{max-height:240px}}
+
+
+/* Selected catalogue garment and camera reference preview */
+.tryon-selected-product{display:flex;align-items:center;gap:12px;margin-top:12px;padding:10px 12px;border:1px solid #dce9f7;border-radius:13px;background:#f7fbff;min-width:0}
+.tryon-selected-product img{width:62px;height:78px;flex:0 0 62px;object-fit:cover;border-radius:9px;background:#eaf1f8}
+.tryon-selected-product>div{display:grid;gap:4px;min-width:0}
+.tryon-selected-product b{font-size:12px;color:#214a78;overflow-wrap:anywhere}
+.tryon-selected-product span{font-size:10px;color:#7890aa}
+.tryon-camera-product-reference{position:absolute;z-index:3;top:10px;right:10px;display:flex;align-items:center;gap:8px;max-width:min(48%,220px);padding:7px 9px;border:1px solid rgba(255,255,255,.55);border-radius:12px;background:rgba(8,30,56,.83);color:#fff;box-shadow:0 5px 20px rgba(0,0,0,.22);pointer-events:none}
+.tryon-camera-product-reference img{width:42px;height:54px;flex:0 0 42px;object-fit:cover;border-radius:7px;background:#fff}
+.tryon-camera-product-reference span{font-size:10px;line-height:1.25;font-weight:750;overflow-wrap:anywhere}
+.tryon-camera-stage video{position:relative;z-index:1}
+.tryon-camera-guide{z-index:2}
+@media(max-width:575px){
+ .tryon-selected-product{padding:8px}
+ .tryon-selected-product img{width:54px;height:68px;flex-basis:54px}
+ .tryon-camera-product-reference{top:7px;right:7px;max-width:55%;padding:5px 6px;gap:6px}
+ .tryon-camera-product-reference img{width:34px;height:44px;flex-basis:34px}
+ .tryon-camera-product-reference span{font-size:9px}
+}
+@media(orientation:portrait) and (min-width:700px){
+ .tryon-camera-dialog{width:min(92vw,720px)}
+ .tryon-camera-stage{max-height:58dvh}
+}
+@media(min-width:1600px){
+ .tryon-camera-dialog{width:min(720px,76vw)}
+ .tryon-selected-product img{width:76px;height:94px;flex-basis:76px}
+ .tryon-camera-product-reference img{width:54px;height:68px;flex-basis:54px}
+ .tryon-camera-product-reference span{font-size:12px}
+}
