@@ -167,7 +167,7 @@ async def create_job(
     paid_units=len(views)-free_units
 
     # Retailer service credits apply only when a non-zero per-view charge is configured.
-    charge=Decimal(str(cfg.service_charge or 0))*len(views)
+    charge=Decimal(str(cfg.service_charge or 0))*paid_units
     if charge>0:
         service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
         if not service_wallet or Decimal(str(service_wallet.balance))<charge:
