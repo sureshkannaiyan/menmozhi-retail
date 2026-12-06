@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, date
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from decimal import Decimal
 import uuid, hashlib
@@ -18,6 +19,12 @@ router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
+
+def business_today():
+    try:
+        return datetime.now(ZoneInfo(settings.DISPLAY_TZ)).date()
+    except Exception:
+        return datetime.now(timezone.utc).date()
 
 def quota_config(db):
     row=db.scalar(select(TryOnQuotaSetting).order_by(TryOnQuotaSetting.updated_at.desc()))
@@ -143,7 +150,7 @@ async def create_job(
     except Exception:
         for f in saved: f.unlink(missing_ok=True)
         raise
-    today=date.today()
+    today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(
         TryOnDailyUsage.shopper_id==user.id,
         TryOnDailyUsage.usage_date==today
@@ -237,7 +244,7 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
 
 @router.get("/me/usage")
 def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    cfg=quota_config(db); today=date.today()
+    cfg=quota_config(db); today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
