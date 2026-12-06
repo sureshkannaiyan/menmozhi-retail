@@ -21,6 +21,7 @@ from app.api.crm import router as crm_router
 from app.api.analytics import router as analytics_router
 from app.api.reviews import router as reviews_router
 from app.services.bootstrap import bootstrap
+from app.core.storage import PRODUCT_UPLOADS
 
 logging.basicConfig(level=getattr(logging, settings.LOG_LEVEL.upper(), logging.INFO),
                     format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -79,8 +80,8 @@ app.include_router(crm_router, prefix=settings.API_V1_PREFIX)
 app.include_router(analytics_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reviews_router, prefix=settings.API_V1_PREFIX)
 
-Path("/app/uploads/products").mkdir(parents=True, exist_ok=True)
-app.mount("/uploads/products", StaticFiles(directory="/app/uploads/products"), name="product-uploads")
+PRODUCT_UPLOADS.mkdir(parents=True, exist_ok=True)
+app.mount("/uploads/products", StaticFiles(directory=str(PRODUCT_UPLOADS)), name="product-uploads")
 
 @app.get("/healthz", include_in_schema=False)
 def healthz():
