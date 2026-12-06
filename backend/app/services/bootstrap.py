@@ -20,7 +20,7 @@ PERMISSIONS = {
 }
 DEFAULT_ROLE_PERMISSIONS = {
     'admin': list(PERMISSIONS),
-    'end_user': ['branch.view','product.create','product.edit','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','storefront.manage'],
+    'end_user': ['branch.view','product.create','product.edit','product.approve','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','storefront.manage'],
     'customer': [], 'super_admin': list(PERMISSIONS),
 }
 def bootstrap():
