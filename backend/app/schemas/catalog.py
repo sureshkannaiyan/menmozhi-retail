@@ -2,6 +2,7 @@ from pydantic import BaseModel, Field, ConfigDict
 from typing import Any
 from decimal import Decimal
 
+
 class CategoryIn(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     slug: str = Field(min_length=1, max_length=140)
@@ -10,49 +11,66 @@ class CategoryIn(BaseModel):
     sort_order: int = 0
     is_active: bool = True
 
+
 class ProductIn(BaseModel):
     sku: str = Field(min_length=1, max_length=80)
-    barcode: str | None = None
+    barcode: str | None = Field(default=None, max_length=100)
     name: str = Field(min_length=1, max_length=220)
     category_id: str | None = None
-    brand: str | None = None
+    brand: str | None = Field(default=None, max_length=120)
     description: str | None = None
     attributes: dict[str, Any] = Field(default_factory=dict)
     purchase_price: Decimal | None = Field(default=None, ge=0)
     selling_price: Decimal = Field(ge=0)
     discount_price: Decimal | None = Field(default=None, ge=0)
-    currency: str = Field(default='INR', min_length=3, max_length=3)
-    hsn_sac: str | None = None
+    currency: str = Field(default="INR", min_length=3, max_length=3)
+    hsn_sac: str | None = Field(default=None, max_length=20)
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
-    vto_eligible: bool = False
+    vto_eligible: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
+    initial_stock: int = Field(default=0, ge=0)
+    branch_id: str | None = None
+
+
+class ProductCreateIn(ProductIn):
+    pass
+
 
 class VariantIn(BaseModel):
-    sku: str
-    barcode: str | None = None
-    name: str
+    sku: str = Field(min_length=1, max_length=80)
+    barcode: str | None = Field(default=None, max_length=100)
+    name: str = Field(min_length=1, max_length=160)
     attributes: dict[str, Any] = Field(default_factory=dict)
     selling_price: Decimal | None = Field(default=None, ge=0)
     image_url: str | None = Field(default=None, max_length=1000)
 
+
 class ImageIn(BaseModel):
     image_url: str = Field(min_length=1, max_length=1000)
-    alt_text: str | None = None
+    alt_text: str | None = Field(default=None, max_length=255)
     sort_order: int = 0
     is_primary: bool = False
+
 
 class StockAdjustmentIn(BaseModel):
     product_id: str
     variant_id: str | None = None
     branch_id: str
     quantity_delta: int
-    movement_type: str = Field(default='adjustment', pattern='^(opening|purchase|sale|adjustment|return|damage|transfer_in|transfer_out)$')
+    movement_type: str = Field(
+        default="adjustment",
+        pattern="^(opening|purchase|sale|adjustment|return|damage|transfer_in|transfer_out)$",
+    )
     reference: str | None = None
     reason: str | None = None
 
+
 class ApprovalIn(BaseModel):
-    decision: str = Field(pattern='^(approve|reject)$')
+    decision: str = Field(pattern="^(approve|reject)$")
     reason: str | None = None
+    initial_stock: int | None = Field(default=None, ge=0)
+    branch_id: str | None = None
+
 
 class ProductOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)

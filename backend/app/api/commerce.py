@@ -9,7 +9,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import current_user, allow_roles
+from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
 from app.services.order_notifications import notify_new_order
 from app.models import OrderNotification
@@ -17,6 +17,12 @@ from app.models import (User, Role, Product, ProductVariant, Inventory, Customer
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
+
+def commerce_settings_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+ if user.role.code in ('admin','super_admin') or has_permission(db,user,'storefront.manage'):
+  return user
+ raise HTTPException(403,'Missing permission: storefront.manage')
+
 def shopper_user(user:User=Depends(current_user)):
  if user.role.code!='customer': raise HTTPException(403,'Customer account required')
  return user
@@ -332,8 +338,13 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
    r.status='released'
  db.commit(); return {'received':True,'matched':True}
 
+def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+ if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+  return user
+ raise HTTPException(403,'Missing permission: orders.view')
+
 @router.get('/admin/notifications')
-def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
  q=select(OrderNotification)
  if unread_only: q=q.where(OrderNotification.is_read.is_(False))
  rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
@@ -341,14 +352,14 @@ def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(al
  return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
-def mark_notification_read(notification_id:str,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
  n=db.get(OrderNotification,notification_id)
  if not n: raise HTTPException(404,'Notification not found')
  n.is_read=True; db.commit()
  return {'id':n.id,'is_read':True}
 
 @router.post('/admin/notifications/read-all')
-def mark_all_notifications_read(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
  db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
  db.commit(); return {'ok':True}
 
@@ -372,7 +383,7 @@ def download_invoice(order_id:str,user:User=Depends(shopper_user),db:Session=Dep
  return FileResponse(path,media_type='application/pdf',filename=f'{invoice.invoice_number}.pdf')
 
 @router.get('/admin/orders')
-def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(notification_access),db:Session=Depends(get_db)):
  page=max(1,page);page_size=min(100,max(1,page_size))
  q=select(RetailOrder)
  if status: q=q.where(RetailOrder.status==status)

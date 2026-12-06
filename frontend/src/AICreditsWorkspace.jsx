@@ -1,11 +1,76 @@
 import {useEffect,useState} from 'react';
 import {api,useAuth} from './store/auth';
 
+function detailOf(error,fallback){
+ const detail=error?.response?.data?.detail;
+ if(typeof detail==='string')return detail;
+ if(detail&&typeof detail==='object')return detail.message||JSON.stringify(detail);
+ return fallback;
+}
+
 export default function AICreditsWorkspace(){
  const user=useAuth(s=>s.user);
- const [data,setData]=useState({own_balance:'0',users:[]}),[target,setTarget]=useState(''),[amount,setAmount]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
- async function load(){try{const {data}=await api.get('/tryon/admin/credits/wallets');setData(data);if(!target&&data.users?.length)setTarget(data.users[0].user_id)}catch(e){setError(e.response?.data?.detail||'Unable to load AI credit wallets')}}
+ const isSuper=user?.role==='super_admin';
+ const [data,setData]=useState({own_balance:'0',users:[]});
+ const [target,setTarget]=useState('');
+ const [amount,setAmount]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [loading,setLoading]=useState(false);
+ const [message,setMessage]=useState('');
+ const [error,setError]=useState('');
+
+ async function load(){
+  setLoading(true);setError('');
+  try{
+   const {data:wallets}=await api.get('/tryon/admin/credits/wallets');
+   setData(wallets);
+   setTarget(current=>current&&wallets.users?.some(x=>x.user_id===current)?current:(wallets.users?.[0]?.user_id||''));
+  }catch(e){setError(detailOf(e,'Unable to load AI credit wallets.'));}
+  finally{setLoading(false);}
+ }
  useEffect(()=>{load()},[]);
- async function allocate(e){e.preventDefault();setBusy(true);setError('');setMessage('');try{const {data:r}=await api.post('/tryon/admin/credits/allocate',{user_id:target,credits:amount});setMessage(`${r.allocated} credits allocated to ${r.recipient}. New balance: ${r.recipient_balance}`);setAmount('');await load()}catch(e){setError(e.response?.data?.detail||'Credit allocation failed')}finally{setBusy(false)}}
- return <div className="content-area"><div className="welcome-row"><div><h3>Virtual Try-On AI Credits</h3><p>{user?.role==='super_admin'?'Allocate platform credits to Admin and authorised staff accounts.':'Allocate your available credits to customers.'}</p></div><button className="btn btn-outline-primary" onClick={load}>Refresh</button></div>{error&&<div className="alert alert-danger">{error}</div>}{message&&<div className="alert alert-success">{message}</div>}<div className="panel-card mb-3"><small className="text-muted">Your available AI credits</small><div className="display-5 fw-bold">{Number(data.own_balance||0).toLocaleString('en-IN')}</div><small className="text-muted">One credit is reserved for each generated view. Failed jobs are refunded automatically.</small></div><div className="panel-card mb-3"><h5>Allocate credits</h5><form onSubmit={allocate} className="row g-3"><div className="col-md-7"><label className="form-label">{user?.role==='super_admin'?'Admin / Staff account':'Customer account'}</label><select className="form-select" required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Select account</option>{(data.users||[]).filter(x=>user?.role==='super_admin'?(['admin','end_user'].includes(x.role)||(x.role==='super_admin'&&x.email===user?.email)):x.role==='customer').map(x=><option key={x.user_id} value={x.user_id}>{x.name} · {x.email} · {x.role}</option>)}</select></div><div className="col-md-3"><label className="form-label">Credits</label><input className="form-control" type="number" min="1" step="1" required value={amount} onChange={e=>setAmount(e.target.value)}/></div><div className="col-md-2 d-flex align-items-end"><button className="btn btn-primary w-100" disabled={busy||!target||!amount}>{busy?'Allocating…':'Allocate'}</button></div></form></div><div className="panel-card"><h5>{user?.role==='super_admin'?'Admin and staff balances':'Customer balances'}</h5><div className="table-responsive"><table className="table align-middle"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th className="text-end">Available credits</th></tr></thead><tbody>{(data.users||[]).filter(x=>user?.role==='super_admin'?(['admin','end_user'].includes(x.role)||(x.role==='super_admin'&&x.email===user?.email)):x.role==='customer').map(x=><tr key={x.user_id}><td>{x.name}</td><td>{x.email}</td><td>{x.role}</td><td className="text-end fw-semibold">{Number(x.balance).toLocaleString('en-IN')}</td></tr>)}</tbody></table></div></div></div>
+
+ async function allocate(event){
+  event.preventDefault();setBusy(true);setError('');setMessage('');
+  try{
+   const {data:result}=await api.post('/tryon/admin/credits/allocate',{user_id:target,credits:amount});
+   setMessage(`${result.allocated} AI credit(s) allocated to ${result.recipient}. New recipient balance: ${result.recipient_balance}.`);
+   setAmount('');await load();
+  }catch(e){setError(detailOf(e,'Credit allocation failed.'));}
+  finally{setBusy(false);}
+ }
+
+ const eligible=(data.users||[]).filter(x=>isSuper?(['admin','end_user'].includes(x.role)||(x.role==='super_admin'&&x.email===user?.email)):x.role==='customer');
+ return <div className="content-area">
+  <div className="welcome-row"><div><h3>Virtual Try-On AI Credits</h3><p>{isSuper?'Provision platform credits to retailer admin and staff accounts.':'Transfer available retailer credits to customer accounts.'}</p></div><button className="btn btn-outline-primary" onClick={load} disabled={loading}>{loading?'Refreshing…':'Refresh balances'}</button></div>
+  {error&&<div className="alert alert-danger" role="alert">{error}</div>}
+  {message&&<div className="alert alert-success" role="status">{message}</div>}
+  <div className="panel-card mb-3">
+   <small className="text-muted">Your available AI credit balance</small>
+   <div className="display-5 fw-bold">{Number(data.own_balance||0).toLocaleString('en-IN')}</div>
+   <small className="text-muted">{isSuper?'Super Admin platform allocations are not deducted from this wallet. You can allocate credits to your own account when using Super Admin Virtual Try-On.':'Your wallet is the source for customer allocations. A transfer reduces this balance and increases the selected customer balance.'}</small>
+  </div>
+  <div className="panel-card mb-3">
+   <h5>How Virtual Try-On credits work</h5>
+   <p className="mb-2">Each shopper/customer account receives <b>9 included image views per day</b>. Those first nine views do not need a wallet balance.</p>
+   <p className="mb-2">After the nine included views, additional customer views consume AI credits allocated by the retailer Admin or authorised staff.</p>
+   <p className="mb-0">Retailer Admin and staff testing views are wallet-funded from the first image. Super Admin has no daily cap, but also uses allocated credits for every generated view. Failed generations are refunded automatically.</p>
+  </div>
+  <div className="panel-card mb-3">
+   <h5>{isSuper?'Allocate platform credits to retailer accounts':'Allocate credits to customers'}</h5>
+   {isSuper?<p className="text-muted small">Choose the retailer Admin or authorised staff account that will manage customer credit allocation. You can also allocate credits to your own Super Admin account.</p>:<p className="text-muted small">This transfer uses your own retailer wallet. When your balance is insufficient, ask the Super Admin to allocate credits to your Admin/Staff account first; then return here to distribute them to customers.</p>}
+   <form onSubmit={allocate} className="row g-3 align-items-end">
+    <div className="col-12 col-lg-7"><label className="form-label">{isSuper?'Admin / Staff account':'Customer account'}</label><select className="form-select" required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Select account</option>{eligible.map(x=><option key={x.user_id} value={x.user_id}>{x.name} · {x.email} · {x.role}</option>)}</select></div>
+    <div className="col-12 col-sm-6 col-lg-3"><label className="form-label">Credits to allocate</label><input className="form-control" type="number" min="1" max="1000000" step="1" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="e.g. 100"/></div>
+    <div className="col-12 col-sm-6 col-lg-2"><button className="btn btn-primary w-100" disabled={busy||!target||!amount}>{busy?'Allocating…':'Allocate'}</button></div>
+   </form>
+  </div>
+  <div className="panel-card">
+   <h5>{isSuper?'Retailer and staff balances':'Customer balances'}</h5>
+   <div className="table-responsive"><table className="table align-middle"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th className="text-end">Available AI credits</th></tr></thead><tbody>
+    {eligible.map(x=><tr key={x.user_id}><td>{x.name||'—'}</td><td>{x.email}</td><td>{x.role}</td><td className="text-end fw-semibold">{Number(x.balance||0).toLocaleString('en-IN')}</td></tr>)}
+    {!eligible.length&&<tr><td colSpan="4" className="text-center text-muted py-4">No eligible accounts are available for your role.</td></tr>}
+   </tbody></table></div>
+  </div>
+ </div>;
 }

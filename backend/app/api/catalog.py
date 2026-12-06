@@ -3,14 +3,15 @@ from decimal import Decimal
 from pathlib import Path
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
-from sqlalchemy import select, or_, func
+from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
 from app.models import User, Branch, UserBranchAccess, AuditLog
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
-from app.schemas.catalog import CategoryIn, ProductIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
+from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
+from app.core.storage import PRODUCT_UPLOADS
 
 router=APIRouter()
 
@@ -22,11 +23,66 @@ def require_product_media(user, db):
     if user.role.code not in ('admin','super_admin') and not (has_permission(db,user,'product.edit') or has_permission(db,user,'product.create')):
         raise HTTPException(403, 'Missing permission: product.edit or product.create')
 
+def validate_unique_sku(db, sku, *, product_id=None, variant_id=None):
+    product_q=select(Product).where(Product.sku==sku)
+    variant_q=select(ProductVariant).where(ProductVariant.sku==sku)
+    if product_id: product_q=product_q.where(Product.id!=product_id)
+    if variant_id: variant_q=variant_q.where(ProductVariant.id!=variant_id)
+    if db.scalar(product_q) or db.scalar(variant_q):
+        raise HTTPException(409, 'SKU already exists')
+
+def validate_unique_barcode(db, barcode, *, product_id=None, variant_id=None):
+    if not barcode:
+        return
+    product_q=select(Product).where(Product.barcode==barcode)
+    variant_q=select(ProductVariant).where(ProductVariant.barcode==barcode)
+    if product_id: product_q=product_q.where(Product.id!=product_id)
+    if variant_id: variant_q=variant_q.where(ProductVariant.id!=variant_id)
+    if db.scalar(product_q) or db.scalar(variant_q):
+        raise HTTPException(409, 'Barcode already exists')
+
+def check_branch_access(db, user, branch_id):
+    if not branch_id:
+        raise HTTPException(400, 'Select a branch for opening stock')
+    branch=db.get(Branch, branch_id)
+    if not branch or not branch.is_active:
+        raise HTTPException(400, 'Selected branch is not active or does not exist')
+    scope=allowed_branch_ids(db,user)
+    if scope is not None and branch_id not in scope:
+        raise HTTPException(403, 'Branch access denied')
+
+def set_initial_stock(db, user, product, branch_id, quantity, *, reason):
+    require(user,db,'inventory.update')
+    check_branch_access(db,user,branch_id)
+    inv=db.scalar(select(Inventory).where(
+        Inventory.product_id==product.id,
+        Inventory.variant_id.is_(None),
+        Inventory.branch_id==branch_id
+    ).with_for_update())
+    if inv is None:
+        inv=Inventory(product_id=product.id,variant_id=None,branch_id=branch_id,quantity=0,reserved_quantity=0)
+        db.add(inv); db.flush()
+    previous=inv.quantity
+    new_qty=int(quantity)
+    if new_qty < inv.reserved_quantity:
+        raise HTTPException(409, 'Stock cannot be set below the quantity already reserved')
+    delta=new_qty-previous
+    if delta:
+        inv.quantity=new_qty
+        db.add(StockMovement(
+            product_id=product.id,variant_id=None,branch_id=branch_id,
+            movement_type='opening' if previous==0 else 'adjustment',
+            quantity_delta=delta,balance_after=new_qty,
+            reason=reason,actor_user_id=user.id
+        ))
+
 def product_dict(p, db):
     imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id,ProductVariant.is_active.is_(True))).all()
     category=db.get(Category,p.category_id) if p.category_id else None
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
+    stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
 def categories(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -56,7 +112,18 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
     if user.role.code=='customer': query=query.where(Product.is_published.is_(True),Product.status=='approved')
-    if q: query=query.where(or_(Product.name.ilike(f'%{q}%'),Product.sku.ilike(f'%{q}%'),Product.barcode.ilike(f'%{q}%'),Product.id==q))
+    if q:
+        term=q.strip()
+        if term:
+            variant_match=exists(select(ProductVariant.id).where(
+                ProductVariant.product_id==Product.id,
+                or_(ProductVariant.sku.ilike(f'%{term}%'),ProductVariant.barcode.ilike(f'%{term}%'),ProductVariant.name.ilike(f'%{term}%'))
+            ))
+            category_match=exists(select(Category.id).where(Category.id==Product.category_id,Category.name.ilike(f'%{term}%')))
+            query=query.where(or_(Product.name.ilike(f'%{term}%'),Product.sku.ilike(f'%{term}%'),
+                                  Product.barcode.ilike(f'%{term}%'),Product.brand.ilike(f'%{term}%'),
+                                  Product.description.ilike(f'%{term}%'),category_match,
+                                  Product.id==term,variant_match))
     if category_id: query=query.where(Product.category_id==category_id)
     if status and user.role.code!='customer': query=query.where(Product.status==status)
     if brand: query=query.where(Product.brand.ilike(f'%{brand}%'))
@@ -78,14 +145,75 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
     rows=db.scalars(query.order_by(Product.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     return {'items':[product_dict(p,db) for p in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
 
+@router.put('/inventory/set-quantity')
+def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require(user,db,'inventory.update')
+    product_id=str(data.get('product_id') or '')
+    branch_id=str(data.get('branch_id') or '')
+    variant_id=data.get('variant_id') or None
+    if not product_id or not branch_id:
+        raise HTTPException(400,'Product and branch are required')
+    scope=allowed_branch_ids(db,user)
+    if scope is not None and branch_id not in scope:
+        raise HTTPException(403,'Branch access denied')
+    if not db.get(Branch,branch_id):
+        raise HTTPException(400,'Branch not found')
+    product=db.get(Product,product_id)
+    if not product or product.is_archived:
+        raise HTTPException(404,'Product not found')
+    if variant_id:
+        variant=db.get(ProductVariant,variant_id)
+        if not variant or variant.product_id!=product.id:
+            raise HTTPException(400,'Variant does not belong to product')
+    inventory=db.scalar(select(Inventory).where(
+        Inventory.product_id==product.id,
+        Inventory.variant_id==variant_id,
+        Inventory.branch_id==branch_id
+    ).with_for_update())
+    if not inventory:
+        inventory=Inventory(product_id=product.id,variant_id=variant_id,branch_id=branch_id,quantity=0,reserved_quantity=0)
+        db.add(inventory)
+        db.flush()
+    try:
+        available_quantity=int(data.get('available_quantity'))
+    except (TypeError,ValueError):
+        raise HTTPException(400,'Available stock must be a whole number')
+    if available_quantity<0:
+        raise HTTPException(400,'Available stock cannot be negative')
+    # Preserve already reserved units and set the unreserved quantity requested by the retailer.
+    quantity=inventory.reserved_quantity+available_quantity
+    previous_quantity=inventory.quantity
+    delta=quantity-previous_quantity
+    if delta:
+        inventory.quantity=quantity
+        movement=StockMovement(product_id=product.id,variant_id=variant_id,branch_id=branch_id,
+            movement_type='opening' if previous_quantity==0 else 'adjustment',
+            quantity_delta=delta,balance_after=quantity,reason=str(data.get('reason') or 'Stock quantity set from product dashboard'),
+            actor_user_id=user.id)
+        db.add(movement)
+        db.add(AuditLog(actor_user_id=user.id,action='inventory.set_quantity',resource_type='inventory',
+            resource_id=inventory.id,after_data={'available_quantity':available_quantity,'on_hand':quantity,'delta':delta,'branch_id':branch_id},
+            ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {'inventory_id':inventory.id,'quantity':inventory.quantity,
+            'reserved_quantity':inventory.reserved_quantity,'available':inventory.quantity-inventory.reserved_quantity}
+
 @router.post('/products')
 def create_product(data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.create')
-    if db.scalar(select(Product).where(Product.sku==data.sku)): raise HTTPException(409,'SKU already exists')
-    if data.barcode and db.scalar(select(Product).where(Product.barcode==data.barcode)): raise HTTPException(409,'Barcode already exists')
+    sku=data.sku.strip()
+    barcode=(data.barcode or '').strip() or None
+    validate_unique_sku(db,sku)
+    validate_unique_barcode(db,barcode)
     if data.category_id and not db.get(Category,data.category_id): raise HTTPException(400,'Category not found')
-    p=Product(**data.model_dump(),status='pending_approval',is_published=False,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
-    db.add(AuditLog(actor_user_id=user.id,action='product.create',resource_type='product',resource_id=p.id,after_data={'sku':p.sku,'name':p.name},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
+    if data.initial_stock>0:
+        check_branch_access(db,user,data.branch_id)
+    values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['sku']=sku; values['barcode']=barcode
+    p=Product(**values,status='pending_approval',is_published=False,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
+    if data.initial_stock>0:
+        set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Opening stock entered during product creation')
+    db.add(AuditLog(actor_user_id=user.id,action='product.create',resource_type='product',resource_id=p.id,after_data={'sku':p.sku,'name':p.name,'initial_stock':data.initial_stock,'branch_id':data.branch_id},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
     return product_dict(p,db)
 
 @router.post('/products/bulk-archive')
@@ -114,12 +242,22 @@ def get_product(product_id:str,user:User=Depends(current_user),db:Session=Depend
     return product_dict(p,db)
 
 @router.put('/products/{product_id}')
-def update_product(product_id:str,data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
-    if db.scalar(select(Product).where(Product.sku==data.sku,Product.id!=p.id)): raise HTTPException(409,'SKU already exists')
+    sku=data.sku.strip()
+    barcode=(data.barcode or '').strip() or None
+    validate_unique_sku(db,sku,product_id=p.id)
+    validate_unique_barcode(db,barcode,product_id=p.id)
+    if data.category_id and not db.get(Category,data.category_id): raise HTTPException(400,'Category not found')
+    if data.initial_stock>0:
+        check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
-    for k,v in data.model_dump().items(): setattr(p,k,v)
+    values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['sku']=sku; values['barcode']=barcode
+    for k,v in values.items(): setattr(p,k,v)
+    if data.initial_stock>0:
+        set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Opening stock entered during product update')
     p.status='pending_approval';p.is_published=False;p.updated_by=user.id
     db.add(AuditLog(actor_user_id=user.id,action='product.update',resource_type='product',resource_id=p.id,before_data=before,after_data={'sku':p.sku,'name':p.name},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
     return product_dict(p,db)
@@ -134,9 +272,14 @@ def archive_product(product_id:str,request:Request,user:User=Depends(current_use
 @router.post('/products/{product_id}/variants')
 def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
-    if not p: raise HTTPException(404,'Product not found')
-    if db.scalar(select(ProductVariant).where(ProductVariant.sku==data.sku)): raise HTTPException(409,'Variant SKU already exists')
-    v=ProductVariant(product_id=product_id,**data.model_dump());db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
+    if not p or p.is_archived: raise HTTPException(404,'Active product not found')
+    sku=data.sku.strip()
+    if not sku: raise HTTPException(400,'Variant SKU is required')
+    validate_unique_sku(db,sku)
+    barcode=(data.barcode or '').strip() or None
+    validate_unique_barcode(db,barcode)
+    values=data.model_dump(); values['sku']=sku; values['barcode']=barcode; values['name']=data.name.strip()
+    v=ProductVariant(product_id=product_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
 
 @router.post('/products/{product_id}/images')
 def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -159,7 +302,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
     try:
         im=Image.open(io.BytesIO(content));im.verify()
     except Exception: raise HTTPException(400,'Invalid image file')
-    base=Path('/app/uploads/products');base.mkdir(parents=True,exist_ok=True)
+    base=PRODUCT_UPLOADS;base.mkdir(parents=True,exist_ok=True)
     name=f'{uuid.uuid4().hex}.{allowed[file.content_type]}';(base/name).write_bytes(content)
     return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(content)}
 
@@ -168,9 +311,11 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
     require(user,db,'product.approve');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
     if data.decision=='reject' and not (data.reason or '').strip(): raise HTTPException(400,'Rejection reason is required')
+    if data.decision=='approve' and data.initial_stock is not None and data.initial_stock>0:
+        set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Stock confirmed during product approval')
     p.status='approved' if data.decision=='approve' else 'rejected';p.is_published=data.decision=='approve';p.updated_by=user.id
     db.add(ProductApproval(product_id=p.id,actor_user_id=user.id,decision=data.decision,reason=data.reason))
-    db.add(AuditLog(actor_user_id=user.id,action=f'product.{data.decision}',resource_type='product',resource_id=p.id,after_data={'status':p.status,'reason':data.reason},ip_address=request.client.host if request.client else None));db.commit()
+    db.add(AuditLog(actor_user_id=user.id,action=f'product.{data.decision}',resource_type='product',resource_id=p.id,after_data={'status':p.status,'reason':data.reason,'initial_stock':data.initial_stock,'branch_id':data.branch_id},ip_address=request.client.host if request.client else None));db.commit()
     return {'id':p.id,'status':p.status,'is_published':p.is_published}
 
 @router.get('/inventory')

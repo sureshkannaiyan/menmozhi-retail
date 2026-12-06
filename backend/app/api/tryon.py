@@ -1,4 +1,5 @@
 from datetime import datetime, timezone, date
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from decimal import Decimal
 import uuid, hashlib
@@ -13,10 +14,17 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
 from app.api.deps import current_user, allow_roles, has_permission
+from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
-UPLOAD=Path("/app/uploads/tryon")
+UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
+
+def business_today():
+    try:
+        return datetime.now(ZoneInfo(settings.DISPLAY_TZ)).date()
+    except Exception:
+        return datetime.now(timezone.utc).date()
 
 def quota_config(db):
     row=db.scalar(select(TryOnQuotaSetting).order_by(TryOnQuotaSetting.updated_at.desc()))
@@ -63,7 +71,7 @@ def delete_my_tryon_data(user:User=Depends(current_user),db:Session=Depends(get_
         consent.ai_photo_processing=False; consent.photo_server_storage=False
         consent.withdrawn_at=now; consent.updated_at=now; consent.source="privacy_delete_request"
     jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id)).all()
-    upload_root=Path("/app/uploads/tryon").resolve(); result_root=(upload_root/"results").resolve()
+    upload_root=TRYON_UPLOADS.resolve(); result_root=TRYON_RESULTS.resolve()
     deleted_originals=0; deleted_previews=0
     for job in jobs:
         if job.status in ("queued", "processing"):
@@ -142,47 +150,70 @@ async def create_job(
     except Exception:
         for f in saved: f.unlink(missing_ok=True)
         raise
-    today=date.today()
-    usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
-    used=usage.successful_count if usage else 0
-    pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
-    pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
-    remaining=max(0,cfg.daily_limit-used-pending)
-    if remaining < len(views):
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(429,detail={"message":f"This request needs {len(views)} image credits; only {remaining} remain today","used":used,"pending":pending,"limit":cfg.daily_limit,"remaining":remaining})
-    wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
-    charge=Decimal(str(cfg.service_charge))*len(views)
-    if not wallet or Decimal(str(wallet.balance))<charge:
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+    today=business_today()
+    usage=db.scalar(select(TryOnDailyUsage).where(
+        TryOnDailyUsage.shopper_id==user.id,
+        TryOnDailyUsage.usage_date==today
+    ).with_for_update())
+    if usage is None:
+        usage=TryOnDailyUsage(shopper_id=user.id,usage_date=today,successful_count=0)
+        db.add(usage)
+        db.flush()
+    used=int(usage.successful_count or 0)
+
+    pending_jobs=db.scalars(select(TryOnJob).where(
+        TryOnJob.shopper_id==user.id,
+        TryOnJob.quota_date==today,
+        TryOnJob.status.in_(["queued","processing"])
+    )).all()
+    free_pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
+
+    is_super_admin=user.role.code=="super_admin"
+    has_daily_allowance=user.role.code=="customer"
+    free_remaining=max(0,cfg.daily_limit-used-free_pending) if has_daily_allowance else 0
+    free_units=min(free_remaining,len(views)) if has_daily_allowance else 0
+    paid_units=len(views)-free_units
+
+    # Retailer service credits apply only when a non-zero per-view charge is configured.
+    charge=Decimal(str(cfg.service_charge or 0))*paid_units
+    if charge>0:
+        service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
+        if not service_wallet or Decimal(str(service_wallet.balance))<charge:
+            for f in saved: f.unlink(missing_ok=True)
+            raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
+
+    ai_wallet=None
+    required_credits=Decimal(paid_units)
+    if paid_units>0:
+        ai_wallet=_ai_wallet(db,user.id,lock=True)
+        if Decimal(str(ai_wallet.balance))<required_credits:
+            for f in saved: f.unlink(missing_ok=True)
+            reason=("Super Admin has no daily cap, but each generated image requires an allocated AI credit." if is_super_admin else ("Retailer Admin and staff accounts use allocated AI credits for every image. Ask the Super Admin to top up this account." if not has_daily_allowance else "Your nine included daily images are used. Ask the retailer to allocate additional AI credits."))
+            raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
     first_path=uploads[views[0]]
-    ai_wallet=_ai_wallet(db,user.id,lock=True)
-    required_credits=Decimal(len(views))
-    if Decimal(str(ai_wallet.balance)) < required_credits:
-        for f in saved: f.unlink(missing_ok=True)
-        raise HTTPException(402,detail={"message":"Insufficient Virtual Try-On AI credits. Please contact the store.","required":str(required_credits),"available":str(ai_wallet.balance)})
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
-        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=len(views),quota_date=today)
+        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,quota_date=today)
     db.add(job); db.flush()
-    ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
-    db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {len(views)} Virtual Try-On credit(s)"))
+    if paid_units and ai_wallet:
+        ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {paid_units} paid Virtual Try-On credit(s) beyond the daily allowance"))
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
         q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
     except Exception:
         job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
-        refund_wallet=_ai_wallet(db,user.id,lock=True)
         refund=Decimal(job.credit_units or 0)
-        refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
-        db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        if refund > 0:
+            refund_wallet=_ai_wallet(db,user.id,lock=True)
+            refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
         db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
         raise HTTPException(503,"Try-On queue is unavailable; no quota or service credits were consumed")
-    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":len(views),"used":used,"pending":pending+1,"limit":cfg.daily_limit,"remaining":max(0,cfg.daily_limit-used-pending-len(views))}
+    return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":free_pending+free_units,"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
 @router.get("/jobs/{job_id}")
 def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -199,7 +230,7 @@ def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Sessi
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     path=(job.result_images or {}).get(view)
     if not path: raise HTTPException(404,"Try-On view is not available")
-    result=Path(path).resolve(); allowed=Path("/app/uploads/tryon/results").resolve()
+    result=Path(path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}-{view}.png")
 
@@ -208,17 +239,28 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     if job.status!="succeeded" or not job.result_image_path: raise HTTPException(404,"Try-On result is not available")
-    result=Path(job.result_image_path).resolve(); allowed=Path("/app/uploads/tryon/results").resolve()
+    result=Path(job.result_image_path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
 
 @router.get("/me/usage")
 def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    cfg=quota_config(db); today=date.today()
+    cfg=quota_config(db); today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
+    pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
+    pending=sum(max(0,len(j.selected_views or ["front"])-int(j.credit_units or 0)) for j in pending_jobs)
     wallet=_ai_wallet(db,user.id)
-    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"remaining":max(0,cfg.daily_limit-used),"ai_credits":str(wallet.balance)}
+    is_super_admin=user.role.code=="super_admin"
+    has_daily_allowance=user.role.code=="customer"
+    is_wallet_only=not has_daily_allowance and not is_super_admin
+    remaining=max(0,cfg.daily_limit-used-pending) if has_daily_allowance else 0
+    available_views=remaining+int(wallet.balance) if has_daily_allowance else int(wallet.balance)
+    db.commit()
+    return {"date":str(today),"daily_limit":cfg.daily_limit if has_daily_allowance else None,
+            "used":used if has_daily_allowance else 0,"pending":pending if has_daily_allowance else 0,
+            "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
+            "is_unlimited_daily":is_super_admin,"is_wallet_only":is_wallet_only}
 
 
 
