@@ -28,7 +28,9 @@ class ProductIn(BaseModel):
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
     vto_eligible: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
-    # Inventory fields are consumed by the API and are not product-table columns.
+
+
+class ProductCreateIn(ProductIn):
     initial_stock: int = Field(default=0, ge=0)
     branch_id: str | None = None
 
@@ -59,13 +61,6 @@ class StockAdjustmentIn(BaseModel):
         pattern="^(opening|purchase|sale|adjustment|return|damage|transfer_in|transfer_out)$",
     )
     reference: str | None = None
-    reason: str | None = None
-
-
-class StockSetIn(BaseModel):
-    branch_id: str
-    available_quantity: int = Field(ge=0)
-    variant_id: str | None = None
     reason: str | None = None
 
 
