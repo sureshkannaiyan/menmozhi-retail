@@ -3,15 +3,18 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.api.deps import current_user, allow_roles
+from app.api.deps import current_user, has_permission
 from app.models import User, CRMLead, CRMActivity, CustomerCommunicationPreference, CommunicationTemplate, CommunicationLog, AutomationRule, RetailOrder, TryOnJob, WishlistItem, ShoppingCartItem
 router=APIRouter(prefix="/crm",tags=["CRM & Communications"])
 STAGES=["New","Contacted","Interested","Follow-up","Converted","Lost","Not Interested","On Hold"]
 SOURCES=["website","kiosk","whatsapp","phone","vto","social_media","physical_showroom"]
-def staff(user): return user.role.code in ("admin","super_admin","manager","staff")
+def crm_staff(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"crm.manage"):
+        return user
+    raise HTTPException(403,"CRM access requires the crm.manage permission")
 def lead_out(x): return {"id":x.id,"customer_id":x.customer_id,"name":x.name,"email":x.email,"phone":x.phone,"source":x.source,"stage":x.stage,"assigned_to":x.assigned_to,"notes":x.notes,"next_followup_at":x.next_followup_at,"created_at":x.created_at}
 @router.get("/leads")
-def leads(q:str|None=None,stage:str|None=None,limit:int=50,offset:int=0,user:User=Depends(allow_roles("admin","super_admin","manager","staff")),db:Session=Depends(get_db)):
+def leads(q:str|None=None,stage:str|None=None,limit:int=50,offset:int=0,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  stmt=select(CRMLead)
  if q: stmt=stmt.where(or_(CRMLead.name.ilike(f"%{q}%"),CRMLead.email.ilike(f"%{q}%"),CRMLead.phone.ilike(f"%{q}%")))
  if stage: stmt=stmt.where(CRMLead.stage==stage)
@@ -71,10 +74,10 @@ def set_preferences(customer_id:str,payload:dict,user:User=Depends(current_user)
  if payload.get("opt_out_all"): x.email_marketing=x.sms_marketing=x.whatsapp_marketing=False;x.opted_out_at=datetime.now(timezone.utc)
  db.commit();return {"customer_id":customer_id,"updated":True}
 @router.get("/templates")
-def templates(user:User=Depends(allow_roles("admin","super_admin","manager")),db:Session=Depends(get_db)):
+def templates(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  return {"items":[{"id":x.id,"code":x.code,"name":x.name,"channel":x.channel,"subject":x.subject,"body":x.body,"category":x.category,"is_active":x.is_active} for x in db.scalars(select(CommunicationTemplate).order_by(CommunicationTemplate.name)).all()]}
 @router.post("/templates")
-def create_template(payload:dict,user:User=Depends(allow_roles("admin","super_admin")),db:Session=Depends(get_db)):
+def create_template(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  if payload.get("channel") not in ("email","sms","whatsapp"): raise HTTPException(400,"Unsupported channel")
  x=CommunicationTemplate(code=payload["code"],name=payload["name"],channel=payload["channel"],subject=payload.get("subject"),body=payload["body"],category=payload.get("category","transactional"));db.add(x);db.commit();db.refresh(x);return {"id":x.id}
 @router.post("/automations")
