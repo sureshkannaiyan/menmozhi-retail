@@ -1,0 +1,59 @@
+name: Validate Menmozhi Retail
+
+on:
+  push:
+    branches:
+      - main
+      - fix/retail-workflows-2026-12-07
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    name: Frontend production build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+  backend:
+    name: Backend syntax and import
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      APP_ENV: test
+      DATABASE_URL: sqlite+pysqlite:///:memory:
+      VALKEY_URL: redis://127.0.0.1:6379/0
+      UPLOADS_ROOT: ${{ runner.temp }}/menmozhi-uploads
+      SECRET_KEY: ci-test-secret-key-not-used-for-deployment-1234567890
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Compile backend and migrations
+        run: python -m compileall -q app alembic
+      - name: Import API application
+        run: python -c "from app.main import app; print(app.title)"
