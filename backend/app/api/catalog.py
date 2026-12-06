@@ -119,8 +119,10 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
                 ProductVariant.product_id==Product.id,
                 or_(ProductVariant.sku.ilike(f'%{term}%'),ProductVariant.barcode.ilike(f'%{term}%'),ProductVariant.name.ilike(f'%{term}%'))
             ))
+            category_match=exists(select(Category.id).where(Category.id==Product.category_id,Category.name.ilike(f'%{term}%')))
             query=query.where(or_(Product.name.ilike(f'%{term}%'),Product.sku.ilike(f'%{term}%'),
                                   Product.barcode.ilike(f'%{term}%'),Product.brand.ilike(f'%{term}%'),
+                                  Product.description.ilike(f'%{term}%'),category_match,
                                   Product.id==term,variant_match))
     if category_id: query=query.where(Product.category_id==category_id)
     if status and user.role.code!='customer': query=query.where(Product.status==status)
