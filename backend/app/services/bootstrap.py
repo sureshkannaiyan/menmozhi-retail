@@ -15,7 +15,8 @@ PERMISSIONS = {
     'category.manage':'Manage product categories', 'product.image':'Upload product images',
     'inventory.update':'Update inventory', 'inventory.transfer':'Transfer inventory',
     'invoice.create':'Create invoices', 'crm.manage':'Manage CRM', 'billing.configure':'Configure billing',
-    'tryon.credits.allocate':'Allocate Virtual Try-On AI credits to customers',\n    'orders.view':'View retailer order notifications',\n    'storefront.manage':'Manage storefront branding and checkout settings',
+    'tryon.credits.allocate':'Allocate Virtual Try-On AI credits to customers','orders.view':'View retailer order notifications',
+    'storefront.manage':'Manage storefront branding and checkout settings',
 }
 DEFAULT_ROLE_PERMISSIONS = {
     'admin': list(PERMISSIONS),
