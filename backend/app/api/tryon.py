@@ -151,7 +151,7 @@ async def create_job(
     free_remaining=max(0,cfg.daily_limit-used-pending)
     free_units=min(free_remaining,len(views))
     paid_units=len(views)-free_units
-    charge=Decimal(str(cfg.service_charge or 0))*len(views)
+    charge=Decimal(str(cfg.service_charge or 0))*paid_units
     service_wallet=None
     if charge > 0:
         service_wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
