@@ -148,7 +148,8 @@ async def create_job(
     used=usage.successful_count if usage else 0
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
     pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
-    free_remaining=max(0,cfg.daily_limit-used-pending)
+    is_super_admin=user.role.code=="super_admin"
+    free_remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
     free_units=min(free_remaining,len(views))
     paid_units=len(views)-free_units
     charge=Decimal(str(cfg.service_charge or 0))*paid_units
@@ -164,7 +165,8 @@ async def create_job(
         ai_wallet=_ai_wallet(db,user.id,lock=True)
         if Decimal(str(ai_wallet.balance)) < required_credits:
             for f in saved: f.unlink(missing_ok=True)
-            raise HTTPException(402,detail={"message":"Your nine daily included images are used. Please contact the store to allocate additional AI credits.","required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
+            reason=("Super Admin has no daily cap, but this account needs allocated AI credits for every view." if is_super_admin else "Your nine daily included images are used. Ask the retailer or administrator to allocate additional AI credits.")
+            raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
     first_path=uploads[views[0]]
     job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
@@ -226,9 +228,12 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
     pending=sum(len(j.selected_views or ["front"]) for j in pending_jobs)
     wallet=_ai_wallet(db,user.id)
-    return {"date":str(today),"daily_limit":cfg.daily_limit,"used":used,"pending":pending,
-            "remaining":max(0,cfg.daily_limit-used-pending),"ai_credits":str(wallet.balance),
-            "available_views":max(0,cfg.daily_limit-used-pending)+int(wallet.balance)}
+    is_super_admin=user.role.code=="super_admin"
+    remaining=0 if is_super_admin else max(0,cfg.daily_limit-used-pending)
+    available_views=int(wallet.balance) if is_super_admin else remaining+int(wallet.balance)
+    return {"date":str(today),"daily_limit":None if is_super_admin else cfg.daily_limit,"used":used,"pending":pending,
+            "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
+            "is_unlimited_daily":is_super_admin}
 
 
 
