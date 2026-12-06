@@ -78,8 +78,15 @@ def templates(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  return {"items":[{"id":x.id,"code":x.code,"name":x.name,"channel":x.channel,"subject":x.subject,"body":x.body,"category":x.category,"is_active":x.is_active} for x in db.scalars(select(CommunicationTemplate).order_by(CommunicationTemplate.name)).all()]}
 @router.post("/templates")
 def create_template(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
- if payload.get("channel") not in ("email","sms","whatsapp"): raise HTTPException(400,"Unsupported channel")
- x=CommunicationTemplate(code=payload["code"],name=payload["name"],channel=payload["channel"],subject=payload.get("subject"),body=payload["body"],category=payload.get("category","transactional"));db.add(x);db.commit();db.refresh(x);return {"id":x.id}
+ channel=payload.get("channel")
+ if channel not in ("email","sms","whatsapp"): raise HTTPException(400,"Unsupported channel")
+ code=str(payload.get("code") or "").strip()
+ name=str(payload.get("name") or "").strip()
+ body=str(payload.get("body") or "").strip()
+ if not code or not name or not body: raise HTTPException(400,"Template code, name and message body are required")
+ if db.scalar(select(CommunicationTemplate).where(CommunicationTemplate.code==code)): raise HTTPException(409,"Template code already exists")
+ x=CommunicationTemplate(code=code,name=name,channel=channel,subject=(str(payload.get("subject") or "").strip() or None),body=body,category=payload.get("category","transactional"))
+ db.add(x);db.commit();db.refresh(x);return {"id":x.id,"code":x.code,"name":x.name}
 @router.get("/automations")
 def list_automations(user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  rows=db.scalars(select(AutomationRule).order_by(AutomationRule.created_at.desc())).all()
