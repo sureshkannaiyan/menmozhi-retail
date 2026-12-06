@@ -76,7 +76,8 @@ def process_tryon(job_id:str):
             wallet.balance=Decimal(str(wallet.balance))-charge
         usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==job.shopper_id,TryOnDailyUsage.usage_date==job.quota_date).with_for_update())
         if not usage: usage=TryOnDailyUsage(shopper_id=job.shopper_id,usage_date=job.quota_date,successful_count=0); db.add(usage); db.flush()
-        included_views=max(0,len(views)-int(job.credit_units or 0))\n        usage.successful_count+=included_views
+        included_views=max(0,len(views)-int(job.credit_units or 0))
+        usage.successful_count+=included_views
         if charge > 0 and wallet:
             db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
