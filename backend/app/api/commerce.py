@@ -17,6 +17,12 @@ from app.models import (User, Role, Product, ProductVariant, Inventory, Customer
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
+
+def commerce_settings_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+ if user.role.code in ('admin','super_admin') or has_permission(db,user,'storefront.manage'):
+  return user
+ raise HTTPException(403,'Missing permission: storefront.manage')
+
 def shopper_user(user:User=Depends(current_user)):
  if user.role.code!='customer': raise HTTPException(403,'Customer account required')
  return user
@@ -377,7 +383,7 @@ def download_invoice(order_id:str,user:User=Depends(shopper_user),db:Session=Dep
  return FileResponse(path,media_type='application/pdf',filename=f'{invoice.invoice_number}.pdf')
 
 @router.get('/admin/orders')
-def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(commerce_settings_access),db:Session=Depends(get_db)):
  page=max(1,page);page_size=min(100,max(1,page_size))
  q=select(RetailOrder)
  if status: q=q.where(RetailOrder.status==status)
