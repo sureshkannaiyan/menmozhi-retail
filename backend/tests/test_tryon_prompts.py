@@ -27,6 +27,17 @@ class TryOnPromptTests(unittest.TestCase):
         self.assertIn("ignore hands, people, hangers", prompt)
         self.assertIn("LEFT SIDE", prompt)
 
+    def test_in_frame_physical_garment_prompt_uses_single_customer_image(self):
+        prompt = build_tryon_prompt(
+            "front",
+            is_physical_garment=True,
+            physical_garment_in_same_image=True,
+        )
+        self.assertIn("customer and the physical garment/accessory", prompt)
+        self.assertIn("do not expect a second image", prompt)
+        self.assertIn("held item into a naturally worn item", prompt)
+        self.assertNotIn("IMAGE 2 is the selected item reference", prompt)
+
     def test_watermark_preserves_dimensions_and_adds_brand(self):
         original = BytesIO()
         Image.new("RGB", (600, 800), (120, 80, 40)).save(original, format="PNG")

@@ -39,7 +39,7 @@ if(window.location.pathname==='/register')return <Register/>;
 if(window.location.pathname==='/login'&&(!token||!user))return <Login/>;
 if(window.location.pathname==='/login'&&user?.role==='customer')return <Storefront/>;
 if(['/checkout','/my-orders'].includes(window.location.pathname)&&(!token||!user))return <Login/>;
-if(window.location.pathname==='/try-on'&&(!token||!user))return <Login/>;
+if(window.location.pathname==='/try-on'&&(!token||!user)&&new URLSearchParams(window.location.search).get('mode')!=='kiosk')return <Login/>;
 if(window.location.pathname==='/try-on')return <VirtualTryOn/>;
 if(window.location.pathname==='/'&&(!token||user?.role==='customer'))return <Storefront/>;
 if(!token||!user)return <Storefront/>;

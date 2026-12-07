@@ -10,7 +10,7 @@ VIEW_PROMPTS = {
 }
 
 
-def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = False) -> str:
+def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = False, physical_garment_in_same_image: bool = False) -> str:
     """Make image roles explicit: edit the customer photo using the selected product as reference."""
     view_instruction = VIEW_PROMPTS.get(view)
     if not view_instruction:
@@ -26,17 +26,41 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
     if product_description:
         product_details.append(f"Item description: {product_description[:1200]}.")
     context = " ".join(product_details)
-    garment_source = (
-        "Image 2 is a physical-garment reference photograph. Identify the actual garment in it; ignore hands, people, hangers, packaging and background. "
-        if is_physical_garment else
-        "IMAGE 2 is the exact selected catalogue product reference. Match its visible colour, pattern, material, cut, embellishments and silhouette. "
+    if physical_garment_in_same_image:
+        garment_source = (
+            "IMAGE 1 contains BOTH the customer and the physical garment/accessory they are holding or presenting. "
+            "Use the visible item inside this same photograph as the garment reference; do not expect a second image. "
+            "Identify the real item being shown while preserving the customer's hands and body pose as needed to understand its shape. "
+            "Do not mistake hands, the customer's clothing, background objects, packaging or hangers for the item. "
+            "Determine the correct wearing position from the item category: clothing belongs on the matching body area; "
+            "earrings on the ears, necklaces on the neck, bangles/bracelets on the wrists, rings on the fingers, and hair/head accessories on the head. "
+            "If the item is held near the head, shoulder, neck or wrist, place it naturally on the corresponding wearing area. "
+            "Match only visible colour, material, pattern, shape and embellishments; do not invent hidden details. "
+        )
+    elif is_physical_garment:
+        garment_source = (
+            "Image 2 is a physical-garment reference photograph. Identify the actual garment in it; ignore hands, people, hangers, packaging and background. "
+        )
+    else:
+        garment_source = (
+            "IMAGE 2 is the exact selected catalogue product reference. Match its visible colour, pattern, material, cut, embellishments and silhouette. "
+        )
+    role_intro = (
+        "Create one photorealistic retail virtual try-on EDIT. IMAGE 1 is the customer's original photograph and is the required base canvas. "
+        if not physical_garment_in_same_image else
+        "Create one photorealistic retail virtual try-on EDIT using the customer's single original photograph as the base canvas and physical-item reference. "
+    )
+    item_instruction = (
+        "You MUST visibly apply the item identified within IMAGE 1 to the person in IMAGE 1, transforming the visible held item into a naturally worn item on the correct body area. "
+        if physical_garment_in_same_image else
+        "You MUST visibly apply the item from IMAGE 2 to the person in IMAGE 1. Replace or add the corresponding clothing, jewellery or accessory on the customer, positioned naturally on the correct body area. "
     )
     return (
-        "Create one photorealistic retail virtual try-on EDIT. IMAGE 1 is the customer's original photograph and is the required base canvas. "
-        "IMAGE 2 is the selected item reference and is not the person to reproduce. "
+        role_intro
+        + ("IMAGE 2 is the selected item reference and is not the person to reproduce. " if not physical_garment_in_same_image else "")
         + garment_source
-        + "You MUST visibly apply the item from IMAGE 2 to the person in IMAGE 1. Replace or add the corresponding clothing, jewellery or accessory on the customer, positioned naturally on the correct body area. "
-        "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
+        + item_instruction
+        + "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
         "Preserve the customer's face, identity, skin tone, hair, body proportions, pose, camera angle and background. Keep the original person recognisably the same. "
         + view_instruction + " "
         + context

@@ -10,7 +10,7 @@ function detectLoginDevice(){
  if(/iphone|ipod|android|mobile|windows phone|blackberry/i.test(ua))return {type:'mobile',mode:'web'};
  return {type:'desktop',mode:'web'};
 }
-export const api=axios.create({baseURL:import.meta.env.VITE_API_URL||'/api/v1'});
+export const api=axios.create({baseURL:import.meta.env.VITE_API_URL||'/api/v1',withCredentials:true});
 let pendingRequests=0;
 function publishRequestState(){if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mm-request-state',{detail:{pending:pendingRequests}}));}
 api.interceptors.request.use(config=>{pendingRequests+=1;publishRequestState();const sessionId=localStorage.getItem('active_session_id');if(sessionId){config.headers=config.headers||{};config.headers['X-Session-ID']=sessionId;}return config;},error=>Promise.reject(error));

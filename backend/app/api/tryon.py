@@ -1,9 +1,10 @@
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from decimal import Decimal
-import uuid, hashlib
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
+import uuid, hashlib, secrets, hmac, requests
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, and_
 from sqlalchemy.orm import Session
@@ -12,8 +13,12 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
-from app.api.deps import current_user, allow_roles, has_permission
+from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
+from app.api.deps import current_user, allow_roles, has_permission, bearer
+from app.core.security import decode_token, hash_password
+from app.services.payment_accounts import retailer_credentials
+from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
+from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
@@ -33,8 +38,126 @@ def quota_config(db):
         row=TryOnQuotaSetting(daily_limit=9,client_ceiling=9,service_charge=Decimal("0.00"),enabled=True); db.add(row); db.commit(); db.refresh(row)
     return row
 
+
+GUEST_COOKIE = "mm_tryon_guest"
+GUEST_TTL_DAYS = 30
+GUEST_COOKIE_PATH = f"{settings.API_V1_PREFIX.rstrip('/')}/tryon"
+
+
+def tryon_actor(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    """Resolve either a normal bearer account or this browser's opaque guest cookie."""
+    if credentials:
+        try:
+            payload = decode_token(credentials.credentials)
+        except Exception:
+            raise HTTPException(401, "Invalid or expired access token")
+        if payload.get("type") != "access":
+            raise HTTPException(401, "Invalid token type")
+        user = db.get(User, payload.get("sub"))
+        if not user or not user.is_active:
+            raise HTTPException(401, "Account is inactive")
+        return user
+
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if not raw_token:
+        raise HTTPException(401, "Start a kiosk Try-On session to continue")
+    token_hash = guest_token_digest(raw_token)
+    session = db.scalar(select(TryOnGuestSession).where(
+        TryOnGuestSession.token_hash == token_hash,
+        TryOnGuestSession.revoked_at.is_(None),
+        TryOnGuestSession.expires_at > datetime.now(timezone.utc),
+    ))
+    if not session:
+        raise HTTPException(401, "Kiosk session expired. Start a new Try-On session.")
+    session.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
+    user = db.get(User, session.user_id)
+    if not user or not user.is_active or user.role.code != "customer":
+        raise HTTPException(401, "Kiosk session is no longer available")
+    return user
+
+
+@router.post("/guest/session")
+def start_guest_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if raw_token:
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        session = db.scalar(select(TryOnGuestSession).where(
+            TryOnGuestSession.token_hash == token_hash,
+            TryOnGuestSession.revoked_at.is_(None),
+            TryOnGuestSession.expires_at > now,
+        ))
+        if session:
+            session.last_seen_at = now
+            user = db.get(User, session.user_id)
+            if user and user.is_active:
+                db.commit()
+                return {"guest": True, "guest_id": session.id, "user_id": user.id, "expires_at": session.expires_at}
+    ip = request.client.host if request.client else None
+    if ip:
+        recent_count = int(db.scalar(select(func.count(TryOnGuestSession.id)).where(
+            TryOnGuestSession.ip_address == ip,
+            TryOnGuestSession.created_at > now - timedelta(hours=1),
+        )) or 0)
+        if recent_count >= 20:
+            raise HTTPException(429, "Too many new kiosk sessions from this network. Please try again later.")
+    customer_role = db.scalar(select(Role).where(Role.code == "customer"))
+    if not customer_role:
+        raise HTTPException(503, "Customer role is not configured")
+    from uuid import uuid4
+    user = User(
+        email=f"kiosk-{uuid4().hex}@guest.menmozhi.invalid",
+        full_name="Kiosk Guest",
+        password_hash=hash_password(secrets.token_urlsafe(48)),
+        role_id=customer_role.id,
+        is_active=True,
+        is_verified=False,
+    )
+    db.add(user)
+    db.flush()
+    raw_token = new_guest_token()
+    session = TryOnGuestSession(
+        user_id=user.id,
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+        ip_address=ip,
+        user_agent=(request.headers.get("user-agent") or "")[:1000],
+        device_type="kiosk",
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(days=GUEST_TTL_DAYS),
+    )
+    db.add(session)
+    db.commit()
+    response.set_cookie(
+        GUEST_COOKIE, raw_token, max_age=GUEST_TTL_DAYS * 86400,
+        httponly=True, secure=settings.APP_ENV.lower() == "production",
+        samesite="lax", path=GUEST_COOKIE_PATH,
+    )
+    return {"guest": True, "guest_id": session.id, "user_id": user.id, "expires_at": session.expires_at}
+
+
+@router.delete("/guest/session")
+def end_guest_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if raw_token:
+        session = db.scalar(select(TryOnGuestSession).where(
+            TryOnGuestSession.token_hash == guest_token_digest(raw_token),
+            TryOnGuestSession.revoked_at.is_(None),
+        ))
+        if session:
+            session.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+    response.delete_cookie(GUEST_COOKIE, path=GUEST_COOKIE_PATH)
+    return {"ended": True}
+
+
 @router.get("/consent")
-def get_photo_consent(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def get_photo_consent(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     row=db.scalar(select(UserPrivacyConsent).where(UserPrivacyConsent.user_id==user.id))
     return {"ai_photo_processing":bool(row.ai_photo_processing) if row else False,
             "photo_server_storage":bool(row.photo_server_storage) if row else False,
@@ -43,7 +166,7 @@ def get_photo_consent(user:User=Depends(current_user),db:Session=Depends(get_db)
             "withdrawn_at":row.withdrawn_at if row else None}
 
 @router.put("/consent")
-def update_photo_consent(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def update_photo_consent(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     ai=payload.get("ai_photo_processing"); storage=payload.get("photo_server_storage",False)
     if not isinstance(ai,bool) or not isinstance(storage,bool):
         raise HTTPException(400,"Both consent choices must be explicit true/false values")
@@ -63,7 +186,7 @@ def update_photo_consent(payload:dict,user:User=Depends(current_user),db:Session
             "policy_version":row.policy_version,"updated_at":row.updated_at,"withdrawn_at":row.withdrawn_at}
 
 @router.delete("/my-data")
-def delete_my_tryon_data(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def delete_my_tryon_data(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     """Revoke photo permissions and delete this customer's retained originals and generated previews."""
     from app.models import UserPrivacyConsent
     now=datetime.now(timezone.utc)
@@ -107,7 +230,7 @@ async def create_job(
     selected_views:str=Form("[\"front\"]"),
     garment_image:UploadFile|None=File(None),
     idempotency_key:str=Header(...,alias="Idempotency-Key"),
-    user:User=Depends(current_user),db:Session=Depends(get_db)
+    user:User=Depends(tryon_actor),db:Session=Depends(get_db)
 ):
     if user.role.code not in ("customer","admin","super_admin","end_user"): raise HTTPException(403,"Your account role is not permitted to use Virtual Try-On")
     consent=db.scalar(select(UserPrivacyConsent).where(UserPrivacyConsent.user_id==user.id))
@@ -130,8 +253,9 @@ async def create_job(
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
         if not product: raise HTTPException(404,"Product is not available for Virtual Try-On")
-    elif not garment_image:
-        raise HTTPException(400,"Choose a catalogue product or upload a photo of the physical garment")
+    # A physical in-store garment is now shown in the same customer photo. The
+    # optional garment_image field remains for compatibility with older clients.
+    single_image_physical = product is None and garment_image is None
     if product and garment_image:
         raise HTTPException(400,"Choose either a catalogue product or a physical garment image, not both")
     uploads={}; saved=[]
@@ -185,32 +309,69 @@ async def create_job(
             raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
 
     ai_wallet=None
-    required_credits=Decimal(paid_units)
+    legacy_paid_units=0
+    purchased_input_units=0
+    purchased_output_units=0
     if paid_units>0:
         ai_wallet=_ai_wallet(db,user.id,lock=True)
-        if Decimal(str(ai_wallet.balance))<required_credits:
+        # Existing assigned AI credits remain an all-in per-output allowance.
+        # New bundles count each edit input (customer plus product/garment reference)
+        # separately from each generated output.
+        reservation=calculate_purchased_reservation(
+            paid_units,ai_wallet.balance,ai_wallet.input_images_balance,ai_wallet.output_images_balance,
+            inputs_per_output=1 if single_image_physical else 2,
+        )
+        legacy_paid_units=reservation["legacy_used"]
+        purchased_input_units=reservation["purchased_input_images"]
+        purchased_output_units=reservation["purchased_output_images"]
+        available_input=reservation["available_input_images"]
+        available_output=reservation["available_output_images"]
+        if not reservation["sufficient"]:
             for f in saved: f.unlink(missing_ok=True)
-            reason=("Super Admin has no daily cap, but each generated image requires an allocated AI credit." if is_super_admin else ("Retailer Admin and staff accounts use allocated AI credits for every image. Ask the Super Admin to top up this account." if not has_daily_allowance else "Your nine included daily images are used. Ask the retailer to allocate additional AI credits."))
-            raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
+            raise HTTPException(402,detail={
+                "message":"Your assigned Virtual Try-On credits have been used. Add image credits to continue.",
+                "required":str(paid_units),
+                "available":str(ai_wallet.balance),
+                "daily_remaining":free_remaining,
+                "available_input_images":available_input,
+                "available_output_images":available_output,
+                "required_input_images":purchased_input_units,
+                "required_output_images":purchased_output_units,
+                "top_up_required":True,
+            })
     first_path=uploads[views[0]]
-    job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
+    job=TryOnJob(
+        shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
-        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,quota_date=today)
+        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
+        legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_input_units,
+        purchased_output_units=purchased_output_units,input_image_count=len(views)*(1 if single_image_physical else 2),
+        output_image_count=len(views),quota_date=today
+    )
     db.add(job); db.flush()
-    if paid_units and ai_wallet:
-        ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
-        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {paid_units} paid Virtual Try-On credit(s) beyond the daily allowance"))
+    if legacy_paid_units and ai_wallet:
+        legacy_charge=Decimal(legacy_paid_units)
+        ai_wallet.balance=Decimal(str(ai_wallet.balance))-legacy_charge
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-legacy_charge,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {legacy_paid_units} legacy assigned Try-On image credit(s)"))
+    if purchased_output_units and ai_wallet:
+        ai_wallet.input_images_balance=max(0,int(ai_wallet.input_images_balance or 0)-purchased_input_units)
+        ai_wallet.output_images_balance=max(0,int(ai_wallet.output_images_balance or 0)-purchased_output_units)
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-Decimal(purchased_output_units),balance_after=ai_wallet.balance,kind="tryon_purchased_reservation",reference=job.id,description=f"Reserved {purchased_input_units} purchased input and {purchased_output_units} purchased output image credits"))
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
         q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
     except Exception:
         job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
-        refund=Decimal(job.credit_units or 0)
-        if refund > 0:
-            refund_wallet=_ai_wallet(db,user.id,lock=True)
-            refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
-            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        refund_wallet=_ai_wallet(db,user.id,lock=True)
+        legacy_refund=Decimal(job.legacy_credit_units or 0)
+        if legacy_refund>0:
+            refund_wallet.balance=Decimal(str(refund_wallet.balance))+legacy_refund
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=legacy_refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        if int(job.purchased_input_units or 0)>0 or int(job.purchased_output_units or 0)>0:
+            refund_wallet.input_images_balance=int(refund_wallet.input_images_balance or 0)+int(job.purchased_input_units or 0)
+            refund_wallet.output_images_balance=int(refund_wallet.output_images_balance or 0)+int(job.purchased_output_units or 0)
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=Decimal(int(job.purchased_output_units or 0)),balance_after=refund_wallet.balance,kind="tryon_purchased_refund",reference=job.id,description="Refund purchased input/output image credits because the processing queue was unavailable"))
         db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
@@ -218,7 +379,7 @@ async def create_job(
     return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":free_pending+free_units,"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
 @router.get("/jobs/{job_id}")
-def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_status(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     urls={v:f"/tryon/jobs/{job.id}/results/{v}" for v in (job.result_images or {})}
@@ -230,7 +391,7 @@ def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
             "provider_completed_views":provider.get("completed_views",[]),"provider_error":provider.get("error")}
 
 @router.get("/jobs/{job_id}/events")
-def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")):
         raise HTTPException(404,"Job not found")
@@ -250,7 +411,7 @@ def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
         headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
 
 @router.get("/jobs/{job_id}/results/{view}")
-def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_view_result(job_id:str,view:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     path=(job.result_images or {}).get(view)
@@ -260,7 +421,7 @@ def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Sessi
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}-{view}.png")
 
 @router.get("/jobs/{job_id}/result")
-def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_result(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     if job.status!="succeeded" or not job.result_image_path: raise HTTPException(404,"Try-On result is not available")
@@ -269,16 +430,35 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
 
 @router.get("/history")
-def tryon_history(page:int=1,page_size:int=12,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    """Return recent try-on jobs; retailers/admins can inspect this deployment, customers see only their own."""
+def tryon_history(
+    page:int=1,
+    page_size:int=4,
+    start_date:str|None=None,
+    end_date:str|None=None,
+    user:User=Depends(tryon_actor),
+    db:Session=Depends(get_db),
+):
+    """Return a small page of owned try-on history, with optional date filtering."""
     page=max(1,page)
-    page_size=min(50,max(1,page_size))
+    page_size=min(20,max(1,page_size))
+    date_filters=[]
+    try:
+        start=date.fromisoformat(start_date) if start_date else None
+        end=date.fromisoformat(end_date) if end_date else None
+    except ValueError:
+        raise HTTPException(400,"History dates must use YYYY-MM-DD")
+    if start and end and start>end:
+        raise HTTPException(400,"Start date must not be after end date")
+    if start:
+        date_filters.append(func.date(TryOnJob.created_at)>=start)
+    if end:
+        date_filters.append(func.date(TryOnJob.created_at)<=end)
     is_retail_admin=user.role.code in ("admin","super_admin")
-    count_query=select(func.count(TryOnJob.id))
-    query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id)
+    filters=list(date_filters)
     if not is_retail_admin:
-        count_query=count_query.where(TryOnJob.shopper_id==user.id)
-        query=query.where(TryOnJob.shopper_id==user.id)
+        filters.append(TryOnJob.shopper_id==user.id)
+    count_query=select(func.count(TryOnJob.id)).where(*filters)
+    query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id).where(*filters)
     total=int(db.scalar(count_query) or 0)
     rows=db.execute(query.order_by(TryOnJob.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     items=[]
@@ -286,23 +466,43 @@ def tryon_history(page:int=1,page_size:int=12,user:User=Depends(current_user),db
         result_urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
         if not result_urls and job.result_image_path:
             result_urls={"front":f"/tryon/jobs/{job.id}/result"}
+        is_guest=bool(shopper.email and shopper.email.endswith("@guest.menmozhi.invalid"))
         item={
             "job_id":job.id,
             "status":job.status,
             "product_name":product.name if product else "In-store garment",
             "selected_views":job.selected_views or ["front"],
+            "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
+            "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),
+            "legacy_credits_used":int(job.legacy_credit_units or job.credit_units or 0),
+            "purchased_input_credits_used":int(job.purchased_input_units or 0),
+            "purchased_output_credits_used":int(job.purchased_output_units or 0),
             "result_urls":result_urls,
             "created_at":job.created_at,
             "completed_at":job.completed_at,
             "error":job.error_message,
+            "is_guest":is_guest,
         }
         if is_retail_admin:
-            item.update({"shopper_id":shopper.id,"shopper_name":shopper.full_name,"shopper_email":shopper.email})
+            item.update({
+                "shopper_id":shopper.id,
+                "shopper_name":"Kiosk Guest" if is_guest else shopper.full_name,
+                "shopper_email":None if is_guest else shopper.email,
+            })
         items.append(item)
-    return {"items":items,"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size}
+    return {
+        "items":items,
+        "page":page,
+        "page_size":page_size,
+        "total":total,
+        "pages":(total+page_size-1)//page_size,
+        "start_date":start.isoformat() if start else None,
+        "end_date":end.isoformat() if end else None,
+    }
+
 
 @router.get("/me/usage")
-def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     cfg=quota_config(db); today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
@@ -313,11 +513,21 @@ def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
     has_daily_allowance=user.role.code=="customer"
     is_wallet_only=not has_daily_allowance and not is_super_admin
     remaining=max(0,cfg.daily_limit-used-pending) if has_daily_allowance else 0
-    available_views=remaining+int(wallet.balance) if has_daily_allowance else int(wallet.balance)
+    purchased_views=min(max(0,int(wallet.input_images_balance or 0))//2,max(0,int(wallet.output_images_balance or 0)))
+    available_views=remaining+int(wallet.balance)+purchased_views if has_daily_allowance else int(wallet.balance)+purchased_views
+    total_tryons=int(db.scalar(select(func.count(TryOnJob.id)).where(TryOnJob.shopper_id==user.id)) or 0)
+    successful_tryons=int(db.scalar(select(func.count(TryOnJob.id)).where(TryOnJob.shopper_id==user.id,TryOnJob.status=="succeeded")) or 0)
+    total_inputs=int(db.scalar(select(func.coalesce(func.sum(TryOnJob.input_image_count),0)).where(TryOnJob.shopper_id==user.id)) or 0)
+    total_outputs=int(db.scalar(select(func.coalesce(func.sum(TryOnJob.output_image_count),0)).where(TryOnJob.shopper_id==user.id,TryOnJob.status=="succeeded")) or 0)
     db.commit()
     return {"date":str(today),"daily_limit":cfg.daily_limit if has_daily_allowance else None,
             "used":used if has_daily_allowance else 0,"pending":pending if has_daily_allowance else 0,
             "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
+            "input_images_balance":int(wallet.input_images_balance or 0),
+            "output_images_balance":int(wallet.output_images_balance or 0),
+            "total_tryons":total_tryons,"successful_tryons":successful_tryons,
+            "total_input_images":total_inputs,"total_output_images":total_outputs,
+            "is_guest":user.email.endswith("@guest.menmozhi.invalid"),
             "is_unlimited_daily":is_super_admin,"is_wallet_only":is_wallet_only}
 
 
@@ -332,14 +542,175 @@ def _ai_wallet(db, owner_id, lock=False):
     return wallet
 
 @router.get("/credits/me")
-def my_ai_credits(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def my_ai_credits(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     wallet=_ai_wallet(db,user.id)
     db.commit()
     txs=db.scalars(select(AICreditTransaction).where(AICreditTransaction.wallet_id==wallet.id).order_by(AICreditTransaction.created_at.desc()).limit(30)).all()
-    return {"balance":str(wallet.balance),"transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]}
+    purchases=db.scalars(select(TryOnCreditPurchase).where(TryOnCreditPurchase.owner_user_id==user.id).order_by(TryOnCreditPurchase.created_at.desc()).limit(20)).all()
+    return {
+        "balance":str(wallet.balance),
+        "input_images_balance":int(wallet.input_images_balance or 0),
+        "output_images_balance":int(wallet.output_images_balance or 0),
+        "available_purchased_views":min(max(0,int(wallet.input_images_balance or 0))//2,max(0,int(wallet.output_images_balance or 0))),
+        "transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs],
+        "purchases":[{"id":p.id,"input_images":p.input_images,"output_images":p.output_images,"subtotal":str(p.subtotal),"gst_amount":str(p.gst_amount),"total_amount":str(p.total_amount),"status":p.status,"created_at":p.created_at,"paid_at":p.paid_at} for p in purchases],
+    }
+
+
+def _require_tryon_credit_role(user: User):
+    if user.role.code not in ("customer","admin","super_admin","end_user"):
+        raise HTTPException(403,"Your account role is not permitted to purchase Virtual Try-On credits")
+
+
+@router.post("/credits/quote")
+def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
+    _require_tryon_credit_role(user)
+    input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
+    return tryon_credit_quote(input_images,output_images)
+
+
+@router.post("/credits/orders")
+def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
+    input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
+    quote=tryon_credit_quote(input_images,output_images)
+    payment_mode=(settings.PAYMENT_MODE or "").lower()
+    if payment_mode not in ("razorpay_test","razorpay_live"):
+        raise HTTPException(503,"Razorpay top-ups are not enabled. Ask the retailer to configure Razorpay Test or Live mode.")
+    creds=retailer_credentials(db)
+    if not creds["webhook_secret"]:
+        raise HTTPException(503,"Configure the Razorpay webhook secret before enabling Virtual Try-On credit top-ups")
+    if payment_mode=="razorpay_test" and creds["mode"]!="test":
+        raise HTTPException(503,"Razorpay Test mode requires test credentials in the retailer payment settings")
+    if payment_mode=="razorpay_live" and creds["mode"]!="live":
+        raise HTTPException(503,"Razorpay Live mode requires live credentials in the retailer payment settings")
+    if payment_mode=="razorpay_live" and settings.APP_ENV.lower()!="production":
+        raise HTTPException(503,"Live Razorpay top-ups require APP_ENV=production")
+    wallet=_ai_wallet(db,user.id,lock=True)
+    purchase_id=str(uuid.uuid4())
+    amount_paise=int(Decimal(quote["total_amount"])*100)
+    try:
+        response=requests.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(creds["key_id"],creds["key_secret"]),
+            json={
+                "amount":amount_paise,
+                "currency":"INR",
+                "receipt":("VTO-"+purchase_id[:20]),
+                "notes":{"purpose":"tryon_credit_topup","purchase_id":purchase_id,"owner_user_id":user.id},
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        gateway_order=response.json()
+    except Exception:
+        raise HTTPException(502,"Unable to create a Razorpay order. No credits were added.")
+    purchase=TryOnCreditPurchase(
+        id=purchase_id,wallet_id=wallet.id,owner_user_id=user.id,
+        input_images=input_images,output_images=output_images,
+        subtotal=Decimal(quote["subtotal"]),gst_amount=Decimal(quote["gst_amount"]),
+        total_amount=Decimal(quote["total_amount"]),currency="INR",
+        gateway_order_id=gateway_order["id"],status="created",
+    )
+    db.add(purchase)
+    db.commit()
+    return {
+        "purchase_id":purchase.id,
+        "summary":quote,
+        "razorpay":{
+            "key_id":creds["key_id"],"order_id":gateway_order["id"],
+            "amount":gateway_order["amount"],"currency":gateway_order["currency"],
+            "mode":payment_mode,
+        },
+    }
+
+
+@router.post("/credits/verify")
+def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
+    purchase=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
+        TryOnCreditPurchase.owner_user_id==user.id,
+    ).with_for_update())
+    if not purchase:
+        raise HTTPException(404,"Try-On credit purchase not found")
+    payment_id=str(payload.get("razorpay_payment_id") or "")
+    signature=str(payload.get("razorpay_signature") or "")
+    if purchase.status=="captured":
+        if purchase.gateway_payment_id==payment_id:
+            wallet=_ai_wallet(db,user.id)
+            return {"verified":True,"already_credited":True,"input_images_balance":wallet.input_images_balance,"output_images_balance":wallet.output_images_balance}
+        raise HTTPException(409,"This purchase has already been verified with another payment")
+    if purchase.status!="created":
+        raise HTTPException(409,"This Try-On credit order is no longer payable")
+    if not payment_id or not signature:
+        raise HTTPException(400,"Razorpay payment details are incomplete")
+    creds=retailer_credentials(db)
+    expected=hmac.new(
+        creds["key_secret"].encode(),
+        f"{purchase.gateway_order_id}|{payment_id}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected,signature):
+        raise HTTPException(400,"Razorpay signature verification failed")
+    try:
+        response=requests.get(
+            f"https://api.razorpay.com/v1/payments/{payment_id}",
+            auth=(creds["key_id"],creds["key_secret"]),timeout=15,
+        )
+        response.raise_for_status()
+        payment=response.json()
+    except Exception:
+        raise HTTPException(502,"Unable to confirm Razorpay payment. The purchase remains pending.")
+    try:
+        verified_payment_id=verify_captured_payment(purchase,payment)
+    except ValueError as error:
+        raise HTTPException(409,str(error))
+    if verified_payment_id!=payment_id:
+        raise HTTPException(409,"Razorpay payment reference mismatch")
+    wallet=_ai_wallet(db,user.id,lock=True)
+    existing=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.gateway_payment_id==payment_id,
+        TryOnCreditPurchase.id!=purchase.id,
+    ))
+    if existing:
+        raise HTTPException(409,"This Razorpay payment has already been applied to another credit order")
+    try:
+        applied=apply_captured_image_credits(purchase,wallet,payment_id)
+    except ValueError as error:
+        raise HTTPException(409,str(error))
+    if applied:
+        db.add(AICreditTransaction(
+            wallet_id=wallet.id,actor_user_id=user.id,amount=Decimal(purchase.output_images),
+            balance_after=wallet.balance,kind="tryon_credit_purchase",reference=purchase.id,
+            description=f"Razorpay top-up captured: {purchase.input_images} input and {purchase.output_images} output image credits; total INR {purchase.total_amount}",
+        ))
+    db.commit()
+    return {
+        "verified":True,"already_credited":False,
+        "input_images_balance":wallet.input_images_balance,
+        "output_images_balance":wallet.output_images_balance,
+        "purchase_id":purchase.id,
+    }
+
+
+@router.post("/credits/failure")
+def fail_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
+    purchase=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
+        TryOnCreditPurchase.owner_user_id==user.id,
+    ).with_for_update())
+    if not purchase:
+        raise HTTPException(404,"Try-On credit purchase not found")
+    if purchase.status=="created":
+        purchase.status="failed"
+        db.commit()
+    return {"updated":True,"status":purchase.status}
+
 
 @router.get("/admin/credits/wallets")
-def list_ai_credit_wallets(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     if user.role.code not in ("admin","super_admin","end_user"):
         raise HTTPException(403,"Insufficient role permissions")
     if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
@@ -358,7 +729,7 @@ def list_ai_credit_wallets(user:User=Depends(current_user),db:Session=Depends(ge
     return {"own_balance":str(own.balance),"users":rows}
 
 @router.post("/admin/credits/allocate")
-def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def allocate_ai_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     target_id=str(payload.get("user_id") or "")
     try: amount=Decimal(str(payload.get("credits")))
     except Exception: raise HTTPException(400,"Enter a valid credit amount")
@@ -388,7 +759,7 @@ def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=
     return {"allocated":str(amount),"recipient":target.email,"recipient_balance":str(dest.balance),"remaining_balance":str(_ai_wallet(db,user.id).balance)}
 
 @router.get("/admin/credits/transactions")
-def ai_credit_transactions(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def ai_credit_transactions(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     if user.role.code not in ("admin","super_admin","end_user"):
         raise HTTPException(403,"Insufficient role permissions")
     wallet=_ai_wallet(db,user.id)

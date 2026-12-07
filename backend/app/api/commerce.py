@@ -11,10 +11,12 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
+from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
+from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
 from app.services.realtime import redis_event_stream
-from app.models import OrderNotification, WebhookEvent
+from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
 from app.models import (User, Role, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent)
 
@@ -90,24 +92,34 @@ def commerce_config(db:Session=Depends(get_db)):
 @router.post('/register')
 def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  from app.core.security import hash_password, validate_password_strength
- from app.models import AuthChallenge
  from datetime import timedelta
  email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
  if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
+ from app.api.routes import check_captcha
+ check_captcha(db,data.get('captcha_id'),data.get('captcha_answer'))
  if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
- if not isinstance(data.get('ai_photo_processing_consent'), bool) or not isinstance(data.get('photo_server_storage_consent'), bool):
-  raise HTTPException(400,'Please make an explicit selection for both photo consent options')
- if data.get('photo_server_storage_consent') and not data.get('ai_photo_processing_consent'):
-  raise HTTPException(400,'Photo storage consent requires AI photo-processing consent')
+ try:
+  ai_ok,storage_ok=validate_registration_photo_consents(
+   data.get('ai_photo_processing_consent'),
+   data.get('photo_server_storage_consent'),
+  )
+ except ValueError as error:
+  raise HTTPException(400,str(error))
  role=db.scalar(select(Role).where(Role.code=='customer'))
  if not role: raise HTTPException(500,'Customer role is not configured')
  user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
  db.add(user); db.flush()
- ai_ok=bool(data['ai_photo_processing_consent']); storage_ok=bool(data['photo_server_storage_consent'])
- consent=UserPrivacyConsent(user_id=user.id,ai_photo_processing=ai_ok,photo_server_storage=storage_ok,
-  policy_version='2026-12-06-v1',consented_at=datetime.now(timezone.utc) if ai_ok else None,
-  withdrawn_at=None if ai_ok else datetime.now(timezone.utc),source='registration',
-  ip_address=(request.client.host if request.client else None),user_agent=request.headers.get('user-agent','')[:1000])
+ consent=UserPrivacyConsent(
+  user_id=user.id,
+  ai_photo_processing=ai_ok,
+  photo_server_storage=storage_ok,
+  policy_version='2026-12-06-v1',
+  consented_at=datetime.now(timezone.utc),
+  withdrawn_at=None,
+  source='registration',
+  ip_address=(request.client.host if request.client else None),
+  user_agent=request.headers.get('user-agent','')[:1000],
+ )
  db.add(consent); db.commit()
  from app.api.routes import issue_otp
  challenge=issue_otp(db,email,'verify_email',request)
@@ -328,8 +340,45 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
   gateway_order=p.get('order_id')
   pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
   if not pay:
-   finish_webhook(db,ledger,'ignored','No matching storefront payment')
-   return {'received':True,'matched':False}
+   purchase=db.scalar(select(TryOnCreditPurchase).where(TryOnCreditPurchase.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+   if not purchase:
+    finish_webhook(db,ledger,'ignored','No matching storefront or Try-On credit payment')
+    return {'received':True,'matched':False}
+   if event_type=='payment.captured':
+    try:
+     payment_id=verify_captured_payment(purchase,p)
+    except ValueError as error:
+     finish_webhook(db,ledger,'failed',str(error))
+     raise HTTPException(409,str(error))
+    duplicate_payment=db.scalar(select(TryOnCreditPurchase).where(
+     TryOnCreditPurchase.gateway_payment_id==payment_id,
+     TryOnCreditPurchase.id!=purchase.id
+    ))
+    if duplicate_payment:
+     finish_webhook(db,ledger,'failed','Razorpay payment was already applied to another Try-On purchase')
+     raise HTTPException(409,'Razorpay payment has already been applied')
+    wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
+    if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
+     finish_webhook(db,ledger,'failed','Try-On credit wallet is unavailable')
+     raise HTTPException(409,'Try-On credit wallet is unavailable')
+    try:
+     applied=apply_captured_image_credits(purchase,wallet,payment_id)
+    except ValueError as error:
+     finish_webhook(db,ledger,'failed',str(error))
+     raise HTTPException(409,str(error))
+    if applied:
+     db.add(AICreditTransaction(
+      wallet_id=wallet.id,actor_user_id=purchase.owner_user_id,
+      amount=Decimal(purchase.output_images),balance_after=wallet.balance,
+      kind='tryon_credit_purchase',reference=purchase.id,
+      description=f'Razorpay webhook captured {purchase.input_images} input and {purchase.output_images} output image credits',
+     ))
+     db.commit()
+   elif event_type=='payment.failed' and purchase.status=='created':
+    purchase.status='failed'
+    db.commit()
+   finish_webhook(db,ledger,'processed')
+   return {'received':True,'matched':True,'purchase_id':purchase.id,'status':purchase.status}
   order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
   if not order:
    finish_webhook(db,ledger,'ignored','No matching order')
