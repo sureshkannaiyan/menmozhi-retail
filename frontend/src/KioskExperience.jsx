@@ -185,7 +185,7 @@ export default function KioskExperience(){
      <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='single'?'chosen':''}`} onClick={()=>setKioskOutputMode('single')}> <span className="kiosk-user-icon">◉</span> Single View</button>
      <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='four'?'chosen':''}`} onClick={()=>setKioskOutputMode('four')}> <span className="kiosk-multi-icon">◎</span> Multiple Views <small>Front · Left · Right · Back</small></button>
     </div>
-    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!physicalImage}><Camera size={30}/> <b>Try-On</b><span>→</span></button>
+    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!physicalImage}><Camera size={30}/> <b>TryOn Now</b><span>→</span></button>
     {!token&&<div className="kiosk-auth-hint">No sign-in required. Your fitting previews and credits stay with this kiosk browser session.</div>}
     {cameraError&&<div className="kiosk-camera-error">{cameraError}</div>}
    </section>
