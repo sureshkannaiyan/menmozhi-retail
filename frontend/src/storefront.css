@@ -358,3 +358,28 @@
  .shop-search{height:38px!important;min-height:38px!important}
  .shop-actions>button{height:34px!important;min-height:34px!important}
 }
+
+
+/* Keep storefront brand compact on desktop and mobile; show full product photos. */
+.shop-brand-name-full { display: none !important; }
+.shop-brand-name-compact {
+  display: block !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+.product-photo img {
+  object-fit: contain !important;
+  object-position: center !important;
+  padding: 8px;
+  box-sizing: border-box;
+}
+.shop-product:hover .product-photo img { transform: none !important; }
+@media (min-width: 651px) and (orientation: landscape) {
+  .shop-detail .detail-image {
+    height: clamp(320px, 54vh, 560px) !important;
+    min-height: clamp(320px, 54vh, 560px) !important;
+    max-height: clamp(320px, 54vh, 560px) !important;
+  }
+}
