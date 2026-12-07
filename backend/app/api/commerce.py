@@ -334,21 +334,23 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
   if not order:
    finish_webhook(db,ledger,'ignored','No matching order')
    return {'received':True,'matched':False}
-  if event_type=='payment.captured' and pay.status not in ('captured','partially_refunded','refunded'):
+  if event_type=='payment.captured':
    if int(p.get('amount',0))!=int(Decimal(str(pay.amount))*100) or p.get('currency')!=pay.currency:
     finish_webhook(db,ledger,'failed','Captured payment amount or currency does not match the order')
     raise HTTPException(409,'Captured payment amount or currency does not match the order')
-   pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event
-   order.payment_status='paid'; order.status='confirmed'
-   for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
-    inv=db.get(Inventory,reservation.inventory_id)
-    if inv:
-     inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
-     inv.quantity=max(0,inv.quantity-reservation.quantity)
-    reservation.status='consumed'
-   ensure_invoice(db,order)
+   if pay.status not in ('captured','partially_refunded','refunded'):
+    pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event
+    order.payment_status='paid'; order.status='confirmed'
+    for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+     inv=db.get(Inventory,reservation.inventory_id)
+     if inv:
+      inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
+      inv.quantity=max(0,inv.quantity-reservation.quantity)
+     reservation.status='consumed'
+    ensure_invoice(db,order)
    db.commit()
-   notify_new_order(db,order,'order_placed')
+   if order.payment_status in ('paid','partially_refunded','refunded'):
+    notify_new_order(db,order,'order_placed')
   elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded'):
    pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; order.status='payment_failed'
    for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
@@ -366,7 +368,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
   refund=db.scalar(select(RetailRefund).where(RetailRefund.gateway_refund_id==gateway_refund).with_for_update()) if gateway_refund else None
   if not refund and pay and refund_payload.get('amount') is not None:
    refund_amount=(Decimal(str(refund_payload.get('amount')))/Decimal('100')).quantize(CENT)
-   refund=db.scalar(select(RetailRefund).where(RetailRefund.payment_id==pay.id,RetailRefund.amount==refund_amount).order_by(RetailRefund.created_at.desc()).with_for_update())
+   refund=db.scalar(select(RetailRefund).where(RetailRefund.payment_id==pay.id,RetailRefund.amount==refund_amount,RetailRefund.gateway_refund_id.is_(None)).order_by(RetailRefund.created_at.desc()).with_for_update())
   if not pay or not refund:
    finish_webhook(db,ledger,'failed','Matching local refund record is not available yet')
    raise HTTPException(503,'Refund record is not available yet; retry the webhook')
