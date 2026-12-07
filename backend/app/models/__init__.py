@@ -9,5 +9,6 @@ from app.models.crm import CRMLead, CRMActivity, CustomerCommunicationPreference
 from app.models.monetisation import ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, AICreditWallet, AICreditTransaction
 
 from app.models.notifications import OrderNotification
+from app.models.webhooks import WebhookEvent
 from app.models.reviews import ProductReview
 from app.models.privacy import UserPrivacyConsent

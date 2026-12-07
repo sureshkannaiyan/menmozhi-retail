@@ -10,6 +10,7 @@ from app.core.database import SessionLocal
 from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
+from app.services.realtime import publish_event
 
 logging.basicConfig(level=getattr(logging,settings.LOG_LEVEL.upper(),logging.INFO),format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -34,6 +35,24 @@ def _resolve_upload(value: str) -> Path:
         raise RuntimeError("An uploaded try-on image is unavailable")
     return path
 
+
+def _publish_job(job):
+    provider = job.provider_usage or {}
+    result_urls = {view: f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
+    publish_event(f"tryon:{job.id}", "job_update", {
+        "job_id": job.id,
+        "status": job.status,
+        "selected_views": job.selected_views or ["front"],
+        "provider_stage": provider.get("stage", "not_started"),
+        "provider_current_view": provider.get("current_view"),
+        "provider_completed_views": provider.get("completed_views", []),
+        "provider_error": provider.get("error"),
+        "result_urls": result_urls,
+        "result_url": next(iter(result_urls.values()), None),
+        "error": job.error_message,
+        "completed_at": job.completed_at,
+    })
+
 def process_tryon(job_id:str):
     db:Session=SessionLocal(); job=db.get(TryOnJob,job_id)
     if not job or job.status in ("succeeded","failed"): db.close(); return
@@ -43,6 +62,7 @@ def process_tryon(job_id:str):
         requested_views=job.selected_views or ["front"]
         job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
         db.commit()
+        _publish_job(job)
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
         if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
         is_physical_garment=bool(job.garment_image_path)
@@ -65,6 +85,7 @@ def process_tryon(job_id:str):
             person_path=_resolve_upload(customer_images[view])
             job.provider_usage={"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
+            _publish_job(job)
             logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
                 result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
@@ -79,11 +100,13 @@ def process_tryon(job_id:str):
             completed_views=[v for v in views if v in result_map]+[view]
             job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
+            _publish_job(job)
             db.refresh(job)
             if job.status!="processing": raise RuntimeError("Try-On cancelled because customer withdrew photo-processing consent")
             output=out/f"{job.id}-{view}.png"; output.write_bytes(raw); generated.append(output); result_map[view]=str(output)
             job.provider_usage={"stage":"saving_results","requested_views":views,"completed_views":list(result_map.keys()),"current_view":view}
             db.commit()
+            _publish_job(job)
         charge=Decimal(str(job.charge_amount or 0))
         wallet=None
         if charge > 0:
@@ -100,6 +123,7 @@ def process_tryon(job_id:str):
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
         job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":"openai","model":settings.OPENAI_IMAGE_MODEL,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views)}
         db.commit()
+        _publish_job(job)
     except Exception as exc:
         logger.exception("Virtual Try-On generation failed job_id=%s",job_id)
         db.rollback()
@@ -117,6 +141,7 @@ def process_tryon(job_id:str):
                     refund=Decimal(int(job.credit_units)); wallet.balance=Decimal(str(wallet.balance))+refund
                     db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=job.shopper_id,amount=refund,balance_after=wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for failed Virtual Try-On job"))
             db.commit()
+            _publish_job(job)
     finally:
         try:
             current=db.get(TryOnJob,job_id)

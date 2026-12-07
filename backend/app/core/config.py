@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     SMTP_FROM: str = ""
     SMTP_STARTTLS: bool = False
     SMTP_USE_SSL: bool = True
+    RETAILER_WHATSAPP_NUMBER: str = ""
+    WHATSAPP_ACCESS_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_API_VERSION: str = "v27.0"
+    WHATSAPP_ORDER_TEMPLATE: str = "new_order_notification"
+    WHATSAPP_APP_SECRET: str = ""
+    WHATSAPP_VERIFY_TOKEN: str = ""
     CORS_ORIGINS: str = "http://localhost:5173"
     LOG_LEVEL: str = "INFO"
     APP_RELEASE: str = "phase8"

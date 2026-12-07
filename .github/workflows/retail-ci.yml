@@ -45,5 +45,11 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Install backend dependencies
+        run: python -m pip install --no-cache-dir -r requirements.txt
       - name: Compile application and migrations
         run: python -m compileall -q app alembic
+      - name: Run webhook event ledger tests
+        run: python -m unittest discover -s tests -v
+      - name: Import application and webhook models
+        run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"

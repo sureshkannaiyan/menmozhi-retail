@@ -1,0 +1,22 @@
+[Unit]
+Description=Menmozhi Retail RQ Worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Replace these values with the same OS user, release path, virtualenv and
+# environment file used by the Menmozhi Retail API service.
+User=YOUR_APP_USER
+Group=YOUR_APP_GROUP
+WorkingDirectory=/path/to/menmozhi-retail/backend
+EnvironmentFile=/path/to/menmozhi-retail/shared/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/path/to/menmozhi-retail/venv/bin/python -m app.worker
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

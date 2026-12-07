@@ -18,4 +18,5 @@ class OrderNotification(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     email_status: Mapped[str] = mapped_column(String(30), default="pending")
     whatsapp_status: Mapped[str] = mapped_column(String(30), default="pending")
+    whatsapp_message_id: Mapped[str | None] = mapped_column(String(180), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)

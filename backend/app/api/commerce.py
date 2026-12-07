@@ -4,7 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 import hashlib, hmac, json, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.core.config import settings
@@ -12,7 +12,9 @@ from app.core.database import get_db
 from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
 from app.services.order_notifications import notify_new_order
-from app.models import OrderNotification
+from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
+from app.services.realtime import redis_event_stream
+from app.models import OrderNotification, WebhookEvent
 from app.models import (User, Role, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent)
 
@@ -314,34 +316,95 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
  expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
  if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid webhook signature')
- event=json.loads(raw); payload=event.get('payload',{}); p=(payload.get('payment',{}) or {}).get('entity',{})
- gateway_order=p.get('order_id'); pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update())
- if not pay: return {'received':True,'matched':False}
- order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
- if event.get('event')=='payment.captured' and pay.status not in ('captured','partially_refunded','refunded'):
-  if int(p.get('amount',0))!=int(Decimal(str(pay.amount))*100) or p.get('currency')!=pay.currency:
-   raise HTTPException(400,'Captured payment amount or currency does not match the order')
-  pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event; order.payment_status='paid'; order.status='confirmed'
-  for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
-   inv=db.get(Inventory,r.inventory_id)
-   if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
-   r.status='consumed'
-  ensure_invoice(db,order)
-  db.commit()
-  notify_new_order(db, order, "order_placed")
+ try: event=json.loads(raw)
+ except Exception: raise HTTPException(400,'Invalid Razorpay webhook payload')
+ event_type=str(event.get('event') or 'unknown')
+ event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
+ ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
+ if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
+ payload=event.get('payload') or {}
+ if event_type in ('payment.captured','payment.failed'):
+  p=((payload.get('payment') or {}).get('entity') or {})
+  gateway_order=p.get('order_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+  if not pay:
+   finish_webhook(db,ledger,'ignored','No matching storefront payment')
+   return {'received':True,'matched':False}
+  order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
+  if not order:
+   finish_webhook(db,ledger,'ignored','No matching order')
+   return {'received':True,'matched':False}
+  if event_type=='payment.captured':
+   if int(p.get('amount',0))!=int(Decimal(str(pay.amount))*100) or p.get('currency')!=pay.currency:
+    finish_webhook(db,ledger,'failed','Captured payment amount or currency does not match the order')
+    raise HTTPException(409,'Captured payment amount or currency does not match the order')
+   if pay.status not in ('captured','partially_refunded','refunded'):
+    pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event
+    order.payment_status='paid'; order.status='confirmed'
+    for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+     inv=db.get(Inventory,reservation.inventory_id)
+     if inv:
+      inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
+      inv.quantity=max(0,inv.quantity-reservation.quantity)
+     reservation.status='consumed'
+    ensure_invoice(db,order)
+   db.commit()
+   if order.payment_status in ('paid','partially_refunded','refunded'):
+    notify_new_order(db,order,'order_placed')
+  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded'):
+   pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; order.status='payment_failed'
+   for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+    inv=db.get(Inventory,reservation.inventory_id)
+    if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
+    reservation.status='released'
+   db.commit()
+  finish_webhook(db,ledger,'processed')
   return {'received':True,'matched':True}
- elif event.get('event')=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded'):
-  pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; order.status='payment_failed'
-  for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
-   inv=db.get(Inventory,r.inventory_id)
-   if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity)
-   r.status='released'
- db.commit(); return {'received':True,'matched':True}
+ if event_type in ('refund.processed','refund.failed'):
+  refund_payload=((payload.get('refund') or {}).get('entity') or {})
+  gateway_refund=refund_payload.get('id')
+  gateway_payment=refund_payload.get('payment_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_payment_id==gateway_payment).with_for_update()) if gateway_payment else None
+  refund=db.scalar(select(RetailRefund).where(RetailRefund.gateway_refund_id==gateway_refund).with_for_update()) if gateway_refund else None
+  if not refund and pay and refund_payload.get('amount') is not None:
+   refund_amount=(Decimal(str(refund_payload.get('amount')))/Decimal('100')).quantize(CENT)
+   refund=db.scalar(select(RetailRefund).where(RetailRefund.payment_id==pay.id,RetailRefund.amount==refund_amount,RetailRefund.gateway_refund_id.is_(None)).order_by(RetailRefund.created_at.desc()).with_for_update())
+  if not pay or not refund:
+   finish_webhook(db,ledger,'failed','Matching local refund record is not available yet')
+   raise HTTPException(503,'Refund record is not available yet; retry the webhook')
+  order=db.get(RetailOrder,pay.order_id)
+  if not order:
+   finish_webhook(db,ledger,'ignored','No matching order for refund')
+   return {'received':True,'matched':False}
+  refund.gateway_refund_id=refund.gateway_refund_id or gateway_refund
+  refund.status='processed' if event_type=='refund.processed' else 'failed'
+  db.flush()
+  processed_total=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id,RetailRefund.status=='processed')) or Decimal('0')
+  if processed_total>=Decimal(str(pay.amount)):
+   pay.status='refunded'; order.payment_status='refunded'; order.status='refunded'
+  elif processed_total>0:
+   pay.status='partially_refunded'; order.payment_status='partially_refunded'
+   if order.status=='refunded': order.status='confirmed'
+  elif event_type=='refund.failed':
+   pay.status='captured'; order.payment_status='paid'
+   if order.status=='refund_pending': order.status='confirmed'
+  db.commit()
+  finish_webhook(db,ledger,'processed')
+  return {'received':True,'matched':True,'refund_status':refund.status}
+ finish_webhook(db,ledger,'ignored')
+ return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
  if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
+
+@router.get('/admin/notifications/events')
+def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ initial={'connected':True,'user_id':user.id}
+ db.close()
+ return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+  headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 @router.get('/admin/notifications')
 def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):

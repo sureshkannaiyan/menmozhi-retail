@@ -4,7 +4,7 @@ from pathlib import Path
 from decimal import Decimal
 import uuid, hashlib
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, and_
 from sqlalchemy.orm import Session
 from redis import Redis
@@ -15,6 +15,7 @@ from app.core.config import settings
 from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
 from app.api.deps import current_user, allow_roles, has_permission
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
+from app.services.realtime import redis_event_stream
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
@@ -226,6 +227,26 @@ def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
             "result_url":next(iter(urls.values()),None),"error":job.error_message,"created_at":job.created_at,"completed_at":job.completed_at,
             "provider_stage":provider.get("stage","not_started"),"provider_current_view":provider.get("current_view"),
             "provider_completed_views":provider.get("completed_views",[]),"provider_error":provider.get("error")}
+
+@router.get("/jobs/{job_id}/events")
+def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    job=db.get(TryOnJob,job_id)
+    if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")):
+        raise HTTPException(404,"Job not found")
+    urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
+    if not urls and job.result_image_path:
+        urls={"front":f"/tryon/jobs/{job.id}/result"}
+    provider=job.provider_usage or {}
+    initial={"job_id":job.id,"status":job.status,"selected_views":job.selected_views or ["front"],
+             "result_urls":urls,"result_url":next(iter(urls.values()),None),"error":job.error_message,
+             "provider_stage":provider.get("stage","not_started"),
+             "provider_current_view":provider.get("current_view"),
+             "provider_completed_views":provider.get("completed_views",[]),
+             "provider_error":provider.get("error")}
+    db.close()
+    return StreamingResponse(redis_event_stream(f"tryon:{job.id}",initial),
+        media_type="text/event-stream",
+        headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
 
 @router.get("/jobs/{job_id}/results/{view}")
 def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
