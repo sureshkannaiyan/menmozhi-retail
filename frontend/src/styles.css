@@ -687,3 +687,15 @@ body { overflow-x: hidden; }
 .catalog-grid .table tbody td>b{color:#254d7a;font-size:12px}
 .catalog-grid .catalog-left>.panel-card{background:linear-gradient(145deg,#fff,#f8fbff)}
 @media(max-width:768px){.shop-product .product-card-actions{grid-template-columns:1fr 1fr}.catalog-grid .table-responsive{border-radius:10px}.catalog-grid .table tbody td{padding:9px 7px}}
+
+
+.register-captcha-box{padding:12px;border:1px solid #d7e4f4;border-radius:12px;background:linear-gradient(140deg,#f7fbff,#edf5ff)}
+.register-captcha-question{min-width:145px;padding:10px 12px;border:1px dashed #8fb3df;border-radius:9px;background:#fff;color:#225489;font-size:16px;letter-spacing:.3px;text-align:center}
+.tryon-usage-summary{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:11px}
+.tryon-usage-summary>div{display:grid;gap:3px;padding:8px 9px;border:1px solid #e2edf9;border-radius:9px;background:#f7fbff}
+.tryon-usage-summary span{color:#8298b3;font-size:8px;font-weight:800;text-transform:uppercase;letter-spacing:.45px}
+.tryon-usage-summary b{color:#1b578e;font-size:13px;font-weight:950}
+.tryon-add-credits-btn{width:100%;min-height:38px;display:flex;align-items:center;justify-content:center;gap:7px;margin-top:10px;border:0;border-radius:10px;background:linear-gradient(105deg,#06a8dd,#1264e7 62%,#5b22e4);color:#fff;font-size:10px;font-weight:950;box-shadow:0 6px 14px rgba(17,91,193,.2)}
+.tryon-add-credits-btn:hover{filter:brightness(1.05);box-shadow:0 9px 20px rgba(17,91,193,.23)}
+.kiosk-mode-pill.chosen{border:2px solid #1467e8;background:linear-gradient(105deg,#0876eb,#3b22e5);color:#fff;box-shadow:0 6px 16px rgba(31,91,219,.2)}
+.kiosk-mode-pill.chosen small{color:#d8eeff}
