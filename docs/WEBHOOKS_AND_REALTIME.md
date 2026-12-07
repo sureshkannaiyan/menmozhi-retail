@@ -9,7 +9,7 @@ Configure these separate webhook destinations in the relevant Razorpay account(s
 - Storefront orders: `POST https://YOUR_DOMAIN/api/v1/commerce/payments/webhook`
 - Menmozhi service-credit purchases: `POST https://YOUR_DOMAIN/api/v1/billing/credits/webhook`
 
-Use the exact webhook secret configured for each destination. Storefront payment events support `payment.captured` and `payment.failed`; refund events update the refund/order state when the matching refund record exists. The Menmozhi purchase endpoint credits the retailer wallet only after a captured-payment event is validated.
+Use the exact webhook secret configured for each destination. Storefront payment events support `payment.captured` and `payment.failed`; refund events update the refund/order state when the matching refund record exists. The Menmozhi purchase endpoint credits the retailer wallet only after a captured-payment event is validated. The in-app checkout signature verification remains as an immediate confirmation/fallback; the signed webhook is the asynchronous reconciliation source. See [Razorpay refund webhook events](https://github.com/razorpay/markdown-docs/blob/master/webhooks/refunds.md) and [Meta webhook payload validation](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/).
 
 ## Meta WhatsApp Cloud API
 
