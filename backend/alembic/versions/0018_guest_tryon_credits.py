@@ -41,6 +41,19 @@ def upgrade():
     op.add_column("tryon_jobs", sa.Column("input_image_count", sa.Integer(), nullable=False, server_default="1"))
     op.add_column("tryon_jobs", sa.Column("output_image_count", sa.Integer(), nullable=False, server_default="1"))
 
+    # Preserve credits already reserved on in-flight jobs from before this migration.
+    op.execute("""
+        UPDATE tryon_jobs
+        SET legacy_credit_units = credit_units
+        WHERE credit_units > 0
+    """)
+    # Preserve the original single/four-view image count for historical jobs.
+    op.execute("""
+        UPDATE tryon_jobs
+        SET input_image_count = COALESCE(json_array_length(selected_views), 1),
+            output_image_count = COALESCE(json_array_length(selected_views), 1)
+    """)
+
     op.create_table(
         "tryon_credit_purchases",
         sa.Column("id", sa.String(length=36), primary_key=True),
