@@ -20,7 +20,7 @@ export default function VirtualTryOn(){
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overlayOpen,setOverlayOpen]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
- const [topupOpen,setTopupOpen]=useState(false),[topupInput,setTopupInput]=useState('1'),[topupOutput,setTopupOutput]=useState('1'),[topupQuote,setTopupQuote]=useState(null),[topupBusy,setTopupBusy]=useState(false),[topupError,setTopupError]=useState(''),[topupPurchaseId,setTopupPurchaseId]=useState('');
+ const [topupOpen,setTopupOpen]=useState(false),[topupInput,setTopupInput]=useState('2'),[topupOutput,setTopupOutput]=useState('1'),[topupQuote,setTopupQuote]=useState(null),[topupBusy,setTopupBusy]=useState(false),[topupError,setTopupError]=useState(''),[topupPurchaseId,setTopupPurchaseId]=useState('');
  const [infoProduct,setInfoProduct]=useState(null),[productNotice,setProductNotice]=useState('');
  const [jobStartedAt,setJobStartedAt]=useState(0),[pollTimedOut,setPollTimedOut]=useState(false),[checkingStatus,setCheckingStatus]=useState(false);
  const uploadInputs=useRef({}),garmentUpload=useRef(null);
@@ -185,7 +185,7 @@ export default function VirtualTryOn(){
   }catch(e){setError(e.response?.data?.detail||'Unable to save your photo-processing permission.')}
   finally{setGuestBusy(false)}
  }
- function openCreditTopup(inputCount=Math.max(1,views.length),outputCount=Math.max(1,views.length)){
+ function openCreditTopup(inputCount=Math.max(2,views.length*2),outputCount=Math.max(1,views.length)){
   setTopupInput(String(inputCount));setTopupOutput(String(outputCount));
   setTopupQuote(null);setTopupError('');setTopupPurchaseId('');
   setTopupOpen(true);
@@ -266,7 +266,7 @@ export default function VirtualTryOn(){
   const detail=e.response?.data?.detail;
   const message=detail?.message||detail||e.message||'Unable to start Virtual Try-On. Please try again.';
   setError(message);
-  if(e.response?.status===402||detail?.top_up_required){
+  if(detail?.top_up_required===true){
    openCreditTopup(Number(detail?.required_input_images||views.length),Number(detail?.required_output_images||views.length));
   }
  }finally{setBusy(false)}}
