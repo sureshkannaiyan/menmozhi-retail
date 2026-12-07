@@ -1,16 +1,25 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
 const ALLOWED_MIME=['image/jpeg','image/png','image/webp'];
 
 export default function VirtualTryOn(){
+ const token=useAuth(s=>s.token);
+ const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
+ const guestMode=kioskMode&&!token;
+ const [guestSession,setGuestSession]=useState(null);
+ const [guestBusy,setGuestBusy]=useState(false);
+ const [processingConsent,setProcessingConsent]=useState(true);
+ const [storageConsent,setStorageConsent]=useState(false);
  const [products,setProducts]=useState([]),[source,setSource]=useState(new URLSearchParams(window.location.search).get('product_id')?'catalogue':'physical'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[garment,setGarment]=useState(null),[photos,setPhotos]=useState({}),[views,setViews]=useState(['front']),[outputMode,setOutputMode]=useState('single');
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overlayOpen,setOverlayOpen]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
+ const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
+ const [topupOpen,setTopupOpen]=useState(false),[topupInput,setTopupInput]=useState('1'),[topupOutput,setTopupOutput]=useState('1'),[topupQuote,setTopupQuote]=useState(null),[topupBusy,setTopupBusy]=useState(false),[topupError,setTopupError]=useState(''),[topupPurchaseId,setTopupPurchaseId]=useState('');
  const [infoProduct,setInfoProduct]=useState(null),[productNotice,setProductNotice]=useState('');
  const [jobStartedAt,setJobStartedAt]=useState(0),[pollTimedOut,setPollTimedOut]=useState(false),[checkingStatus,setCheckingStatus]=useState(false);
  const uploadInputs=useRef({}),garmentUpload=useRef(null);
@@ -29,17 +38,41 @@ export default function VirtualTryOn(){
     }
    }
   }catch{sessionStorage.removeItem('menmozhi_kiosk_garment')}
-  api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{});
-  // Consent is collected during account creation. This page only reads the saved permission.
-  api.get('/tryon/consent').then(r=>setConsent(r.data)).catch(()=>setConsent(null)).finally(()=>setConsentLoaded(true));
-  loadHistory(1);
  },[]);
+ useEffect(()=>{
+  let active=true;
+  async function initialise(){
+   setConsentLoaded(false);
+   try{
+    if(guestMode){
+     const {data:guest}=await api.post('/tryon/guest/session');
+     if(active)setGuestSession(guest);
+    }
+    const [consentResponse,usageResponse]=await Promise.all([
+     api.get('/tryon/consent'),
+     api.get('/tryon/me/usage'),
+    ]);
+    if(!active)return;
+    setConsent(consentResponse.data);setUsage(usageResponse.data);
+    await loadHistory(1);
+   }catch(e){
+    if(active)setError(e.response?.data?.detail||'Unable to start the Virtual Try-On session.');
+   }finally{if(active)setConsentLoaded(true)}
+  }
+  initialise();
+  return()=>{active=false};
+ },[guestMode]);
  async function loadHistory(nextPage=1){
   setHistoryLoading(true);
   try{
-   const {data}=await api.get('/tryon/history',{params:{page:nextPage,page_size:10}});
+   const params={page:nextPage,page_size:4};
+   if(historyFrom)params.start_date=historyFrom;
+   if(historyTo)params.end_date=historyTo;
+   const {data}=await api.get('/tryon/history',{params});
    setHistoryItems(data.items||[]);setHistoryPage(data.page||nextPage);setHistoryTotal(data.total||0);
-  }catch{}finally{setHistoryLoading(false)}
+  }catch(e){
+   if(e.response?.status!==404)setError(e.response?.data?.detail||'Unable to load try-on history.');
+  }finally{setHistoryLoading(false)}
  }
  useEffect(()=>{if(video.current&&stream){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}},[stream,camera]);
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
