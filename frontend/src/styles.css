@@ -194,3 +194,45 @@ body { overflow-x: hidden; }
  .tryon-camera-product-reference{width:84px}
  .tryon-camera-product-reference img{height:96px}
 }
+
+
+/* Try-On original-photo preview, upload actions and live generation scan. */
+.tryon-photo-preview{display:flex;align-items:center;gap:12px;margin-top:10px;padding:9px;border:1px solid #e0eaf5;border-radius:12px;background:#fbfdff}
+.tryon-photo-preview img{width:58px;height:68px;object-fit:cover;border-radius:9px;background:#eaf2fb}
+.tryon-photo-preview b,.tryon-photo-preview span{display:block}
+.tryon-photo-preview b{font-size:12px;color:#284d78}
+.tryon-photo-preview span{font-size:10px;color:#8799ae;margin-top:3px;overflow-wrap:anywhere}
+.tryon-capture-item{flex-wrap:wrap}
+.tryon-provider-status{display:flex;align-items:center;gap:8px;margin:10px auto 0;padding:8px 11px;border:1px solid #dbe9f7;border-radius:999px;background:#f4f9ff;color:#28619d;font-size:11px;font-weight:750}
+.tryon-status-dot{width:8px;height:8px;border-radius:50%;background:#2496cc;box-shadow:0 0 0 4px #2496cc20;animation:tryonPulse 1.6s ease-in-out infinite}
+.tryon-source-preview-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0 2px}
+.tryon-source-preview{min-width:0;padding:9px;border:1px solid #dfebf7;border-radius:14px;background:#f8fbff}
+.tryon-source-preview>b{display:block;padding:8px 2px 1px;color:#31577f;font-size:11px}
+.tryon-scan-viewport{position:relative;overflow:hidden;isolation:isolate;min-height:180px;max-height:360px;border-radius:10px;background:#e8f2fc}
+.tryon-scan-viewport img{display:block;width:100%;height:clamp(180px,38vw,360px);object-fit:contain;background:#e8f2fc}
+.tryon-scan-viewport:after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(115deg,transparent 25%,#ffffff12 42%,#ffffff88 50%,#ffffff12 58%,transparent 75%);background-size:220% 100%;animation:tryonGlitterSweep 2.8s linear infinite}
+.tryon-scan-beam{position:absolute;z-index:2;left:0;right:0;top:0;height:3px;background:linear-gradient(90deg,transparent,#2bb6ea,#c8fbff,#2b83dc,transparent);box-shadow:0 0 16px 5px #35a9e866;animation:tryonScan 2.4s ease-in-out infinite}
+.tryon-sparkle{position:absolute;z-index:3;color:#fff;text-shadow:0 0 7px #1c8bd6,0 0 16px #34c5f4;font-size:22px;animation:tryonSparkle 1.7s ease-in-out infinite}
+.tryon-sparkle.sparkle-a{top:18%;left:16%}
+.tryon-sparkle.sparkle-b{top:52%;right:13%;font-size:18px;animation-delay:.45s}
+.tryon-sparkle.sparkle-c{bottom:15%;left:58%;font-size:16px;animation-delay:.9s}
+.tryon-scan-corner{position:absolute;z-index:3;width:20px;height:20px;border-color:#56d5f4;border-style:solid;filter:drop-shadow(0 0 4px #2689d5)}
+.scan-corner-a{top:8px;left:8px;border-width:2px 0 0 2px}
+.scan-corner-b{right:8px;bottom:8px;border-width:0 2px 2px 0}
+.tryon-poll-timeout{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:13px;border:1px solid #f0d5a6;border-radius:13px;background:#fffaf0;color:#895a15;font-size:12px}
+.tryon-poll-timeout p{margin:4px 0 9px;color:#8b7554;line-height:1.5}
+@keyframes tryonScan{0%{transform:translateY(0);opacity:.25}15%{opacity:1}85%{opacity:1}100%{transform:translateY(340px);opacity:.2}}
+@keyframes tryonGlitterSweep{0%{background-position:200% 0}100%{background-position:-20% 0}}
+@keyframes tryonSparkle{0%,100%{opacity:.15;transform:scale(.65) rotate(-15deg)}50%{opacity:1;transform:scale(1.2) rotate(12deg)}}
+@keyframes tryonPulse{0%,100%{opacity:.45;transform:scale(.8)}50%{opacity:1;transform:scale(1.1)}}
+@media(max-width:575px){
+ .tryon-source-preview-grid{grid-template-columns:1fr}
+ .tryon-capture-item{display:grid;grid-template-columns:44px minmax(0,1fr) auto auto;gap:6px;padding:8px}
+ .tryon-capture-item .tryon-secondary-btn{min-height:34px;padding:0 8px;font-size:10px}
+ .tryon-upload-row{flex-wrap:wrap}
+ .tryon-upload-copy{min-width:calc(100% - 60px)}
+ .tryon-scan-viewport img{height:300px}
+}
+@media(prefers-reduced-motion:reduce){
+ .tryon-scan-beam,.tryon-sparkle,.tryon-scan-viewport:after,.tryon-status-dot{animation:none}
+}
