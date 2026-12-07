@@ -1,4 +1,4 @@
-name: Retail Platform CI
+name: Retail Platform CI and Production Deployment
 
 on:
   push:
@@ -7,9 +7,18 @@ on:
   pull_request:
     branches:
       - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
 
 permissions:
   contents: read
+
+concurrency:
+  group: menmozhi-retail-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   frontend-build:
@@ -31,9 +40,16 @@ jobs:
         run: npm ci
       - name: Build production assets
         run: npm run build
+      - name: Upload frontend build
+        uses: actions/upload-artifact@v4
+        with:
+          name: retail-frontend-dist
+          path: frontend/dist/
+          if-no-files-found: error
+          retention-days: 2
 
   backend-compile:
-    name: Backend Python syntax check
+    name: Backend Python 3.12 checks
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -44,12 +60,80 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
+          python-version: "3.12"
       - name: Install backend dependencies
         run: python -m pip install --no-cache-dir -r requirements.txt
       - name: Compile application and migrations
         run: python -m compileall -q app alembic
-      - name: Run webhook event ledger tests
+      - name: Run backend tests
         run: python -m unittest discover -s tests -v
       - name: Import application and webhook models
         run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
+
+  deploy-production:
+    name: Deploy production after PR merge to main
+    runs-on: ubuntu-latest
+    needs:
+      - frontend-build
+      - backend-compile
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
+    timeout-minutes: 20
+    steps:
+      - name: Checkout merged source
+        uses: actions/checkout@v4
+
+      - name: Download tested frontend build
+        uses: actions/download-artifact@v4
+        with:
+          name: retail-frontend-dist
+          path: frontend/dist/
+
+      - name: Package release
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          tar --exclude='*/__pycache__' --exclude='*.pyc' --exclude='*/.env' \
+            -czf "$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz" \
+            backend frontend/dist ops/smoke_test.py
+
+      - name: Transfer release and invoke restricted VPS deployer
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          : "${DEPLOY_HOST:?Missing DEPLOY_HOST secret}"
+          : "${DEPLOY_PORT:?Missing DEPLOY_PORT secret}"
+          : "${DEPLOY_USER:?Missing DEPLOY_USER secret}"
+          : "${DEPLOY_SSH_KEY:?Missing DEPLOY_SSH_KEY secret}"
+          : "${SSH_KNOWN_HOSTS:?Missing SSH_KNOWN_HOSTS secret}"
+          [[ "$DEPLOY_PORT" =~ ^[0-9]+$ ]]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+
+          KEY_FILE="$RUNNER_TEMP/menmozhi-retail-deploy-key"
+          KNOWN_HOSTS_FILE="$RUNNER_TEMP/menmozhi-retail-known-hosts"
+          trap 'rm -f "$KEY_FILE" "$KNOWN_HOSTS_FILE"' EXIT
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          chmod 600 "$KEY_FILE" "$KNOWN_HOSTS_FILE"
+
+          ARCHIVE="$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz"
+          scp -P "$DEPLOY_PORT" -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            "$ARCHIVE" \
+            "$DEPLOY_USER@$DEPLOY_HOST:/var/www/menmozhi-retail/incoming/retail-$GITHUB_SHA.tar.gz"
+
+          ssh -p "$DEPLOY_PORT" -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
+            "sudo -n /usr/local/sbin/deploy-menmozhi-retail $GITHUB_SHA"
