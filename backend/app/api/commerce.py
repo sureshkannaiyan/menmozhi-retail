@@ -92,10 +92,11 @@ def commerce_config(db:Session=Depends(get_db)):
 @router.post('/register')
 def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  from app.core.security import hash_password, validate_password_strength
- from app.models import AuthChallenge
  from datetime import timedelta
  email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
  if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
+ from app.api.routes import check_captcha
+ check_captcha(db,data.get('captcha_id'),data.get('captcha_answer'))
  if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
  try:
   ai_ok,storage_ok=validate_registration_photo_consents(
