@@ -1,9 +1,10 @@
-from datetime import datetime, timezone, date
+from datetime import datetime, timezone, date, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from decimal import Decimal
-import uuid, hashlib
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header
+from decimal import Decimal, ROUND_HALF_UP
+import uuid, hashlib, secrets, hmac
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, and_
 from sqlalchemy.orm import Session
@@ -12,8 +13,10 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
-from app.api.deps import current_user, allow_roles, has_permission
+from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
+from app.api.deps import current_user, allow_roles, has_permission, bearer
+from app.core.security import decode_token, hash_password
+from app.services.payment_accounts import retailer_credentials
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
@@ -33,8 +36,149 @@ def quota_config(db):
         row=TryOnQuotaSetting(daily_limit=9,client_ceiling=9,service_charge=Decimal("0.00"),enabled=True); db.add(row); db.commit(); db.refresh(row)
     return row
 
+
+GUEST_COOKIE = "mm_tryon_guest"
+GUEST_TTL_DAYS = 30
+INPUT_IMAGE_PRICE = Decimal("1.30")
+OUTPUT_IMAGE_PRICE = Decimal("5.00")
+GST_RATE = Decimal("0.18")
+CENT = Decimal("0.01")
+
+
+def round_money(value: Decimal) -> Decimal:
+    return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def tryon_actor(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
+    db: Session = Depends(get_db),
+):
+    """Resolve either a normal bearer account or this browser's opaque guest cookie."""
+    if credentials:
+        try:
+            payload = decode_token(credentials.credentials)
+        except Exception:
+            raise HTTPException(401, "Invalid or expired access token")
+        if payload.get("type") != "access":
+            raise HTTPException(401, "Invalid token type")
+        user = db.get(User, payload.get("sub"))
+        if not user or not user.is_active:
+            raise HTTPException(401, "Account is inactive")
+        return user
+
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if not raw_token:
+        raise HTTPException(401, "Start a kiosk Try-On session to continue")
+    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    session = db.scalar(select(TryOnGuestSession).where(
+        TryOnGuestSession.token_hash == token_hash,
+        TryOnGuestSession.revoked_at.is_(None),
+        TryOnGuestSession.expires_at > datetime.now(timezone.utc),
+    ))
+    if not session:
+        raise HTTPException(401, "Kiosk session expired. Start a new Try-On session.")
+    session.last_seen_at = datetime.now(timezone.utc)
+    user = db.get(User, session.user_id)
+    if not user or not user.is_active or user.role.code != "customer":
+        raise HTTPException(401, "Kiosk session is no longer available")
+    return user
+
+
+@router.post("/guest/session")
+def start_guest_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    now = datetime.now(timezone.utc)
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if raw_token:
+        token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+        session = db.scalar(select(TryOnGuestSession).where(
+            TryOnGuestSession.token_hash == token_hash,
+            TryOnGuestSession.revoked_at.is_(None),
+            TryOnGuestSession.expires_at > now,
+        ))
+        if session:
+            session.last_seen_at = now
+            user = db.get(User, session.user_id)
+            if user and user.is_active:
+                db.commit()
+                return {"guest": True, "guest_id": session.id, "user_id": user.id, "expires_at": session.expires_at}
+    ip = request.client.host if request.client else None
+    if ip:
+        recent_count = int(db.scalar(select(func.count(TryOnGuestSession.id)).where(
+            TryOnGuestSession.ip_address == ip,
+            TryOnGuestSession.created_at > now - timedelta(hours=1),
+        )) or 0)
+        if recent_count >= 20:
+            raise HTTPException(429, "Too many new kiosk sessions from this network. Please try again later.")
+    customer_role = db.scalar(select(Role).where(Role.code == "customer"))
+    if not customer_role:
+        raise HTTPException(503, "Customer role is not configured")
+    from uuid import uuid4
+    user = User(
+        email=f"kiosk-{uuid4().hex}@guest.menmozhi.invalid",
+        full_name="Kiosk Guest",
+        password_hash=hash_password(secrets.token_urlsafe(48)),
+        role_id=customer_role.id,
+        is_active=True,
+        is_verified=False,
+    )
+    db.add(user)
+    db.flush()
+    raw_token = secrets.token_urlsafe(48)
+    session = TryOnGuestSession(
+        user_id=user.id,
+        token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
+        ip_address=ip,
+        user_agent=(request.headers.get("user-agent") or "")[:1000],
+        device_type="kiosk",
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now + timedelta(days=GUEST_TTL_DAYS),
+    )
+    db.add(session)
+    db.commit()
+    response.set_cookie(
+        GUEST_COOKIE, raw_token, max_age=GUEST_TTL_DAYS * 86400,
+        httponly=True, secure=settings.APP_ENV.lower() == "production",
+        samesite="lax", path="/api/v1/tryon",
+    )
+    return {"guest": True, "guest_id": session.id, "user_id": user.id, "expires_at": session.expires_at}
+
+
+@router.delete("/guest/session")
+def end_guest_session(request: Request, response: Response, db: Session = Depends(get_db)):
+    raw_token = request.cookies.get(GUEST_COOKIE)
+    if raw_token:
+        session = db.scalar(select(TryOnGuestSession).where(
+            TryOnGuestSession.token_hash == hashlib.sha256(raw_token.encode()).hexdigest(),
+            TryOnGuestSession.revoked_at.is_(None),
+        ))
+        if session:
+            session.revoked_at = datetime.now(timezone.utc)
+            db.commit()
+    response.delete_cookie(GUEST_COOKIE, path="/api/v1/tryon")
+    return {"ended": True}
+
+
+def tryon_credit_quote(input_images: int, output_images: int) -> dict:
+    if input_images < 1 or input_images > 500 or output_images < 1 or output_images > 500:
+        raise HTTPException(400, "Choose between 1 and 500 input images and 1 and 500 output images")
+    subtotal = round_money(INPUT_IMAGE_PRICE * input_images + OUTPUT_IMAGE_PRICE * output_images)
+    gst = round_money(subtotal * GST_RATE)
+    total = round_money(subtotal + gst)
+    return {
+        "input_images": input_images,
+        "output_images": output_images,
+        "subtotal": str(subtotal),
+        "gst_rate": "18%",
+        "gst_amount": str(gst),
+        "total_amount": str(total),
+        "currency": "INR",
+    }
+
+
 @router.get("/consent")
-def get_photo_consent(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def get_photo_consent(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     row=db.scalar(select(UserPrivacyConsent).where(UserPrivacyConsent.user_id==user.id))
     return {"ai_photo_processing":bool(row.ai_photo_processing) if row else False,
             "photo_server_storage":bool(row.photo_server_storage) if row else False,
