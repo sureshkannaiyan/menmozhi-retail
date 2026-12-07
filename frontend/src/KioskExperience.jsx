@@ -92,7 +92,25 @@ export default function KioskExperience(){
   addToCart(selected,1);
   window.setTimeout(()=>{window.location.href='/checkout'},80);
  }
+ function captureKioskPerson(){
+  const node=video.current;
+  if(!stream||!node||!node.videoWidth||!node.videoHeight)return false;
+  const scale=Math.min(1,1440/node.videoWidth);
+  const canvas=document.createElement('canvas');
+  canvas.width=Math.max(1,Math.round(node.videoWidth*scale));
+  canvas.height=Math.max(1,Math.round(node.videoHeight*scale));
+  const context=canvas.getContext('2d');
+  if(!context)throw new Error('Unable to prepare the live camera frame. Please try again.');
+  context.drawImage(node,0,0,canvas.width,canvas.height);
+  const data=canvas.toDataURL('image/jpeg',.82);
+  if(data.length>3_500_000)throw new Error('The captured image is too large. Move closer to the camera and try again.');
+  sessionStorage.setItem('menmozhi_kiosk_person_front',JSON.stringify({name:'kiosk-customer-front.jpg',data}));
+  return true;
+ }
  async function startTryOn(){
+  try{
+   if(stream&&video.current?.videoWidth)captureKioskPerson();
+  }catch(e){setNotice(e.message||'Unable to capture the customer photo.');return}
   if(source==='catalogue'){
    if(!selected)return;
    if(!selected.vto_eligible){setNotice('This catalogue item is not enabled for Virtual Try-On.');return}
