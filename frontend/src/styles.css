@@ -1192,8 +1192,8 @@ body { overflow-x: hidden; }
  .mm-kiosk-v2 .kiosk-product-name b{font-size:8px!important}
  .mm-kiosk-v2 .kiosk-history-mini>button small{display:none}
 }
-@media(orientation:portrait),(max-width:900px){
- .kiosk-shell.mm-kiosk-v2{height:auto!important;min-height:100svh!important;max-height:none!important;overflow:visible!important;padding:7px!important}
+@media(orientation:portrait),(max-width:760px){
+.kiosk-shell.mm-kiosk-v2{height:auto!important;min-height:100svh!important;max-height:none!important;overflow:visible!important;padding:7px!important}
  .mm-kiosk-v2 .kiosk-topbar{height:auto!important;min-height:54px!important;grid-template-columns:minmax(0,1fr) auto!important;margin-bottom:7px!important}
  .mm-kiosk-v2 .kiosk-page-title{grid-column:1/-1;grid-row:2}
  .mm-kiosk-v2 .kiosk-page-title h1{font-size:18px!important}
@@ -1414,8 +1414,8 @@ body { overflow-x: hidden; }
 .mm-kiosk-v2 .kiosk-select-product-dialog>div button:last-child{border:0;background:linear-gradient(100deg,#0878ed,#2918de);color:#fff}
 .mm-kiosk-v2 .kiosk-select-product-close{position:absolute;right:9px;top:9px;width:29px;height:29px;display:grid;place-items:center;border:0;border-radius:8px;background:#eaf2fc;color:#537294}
 .mm-kiosk-v2 .kiosk-product-rail{min-width:0}
-@media(orientation:portrait),(max-width:900px){
- .mm-kiosk-v2 .kiosk-product-list>button{grid-template-columns:1fr!important;grid-template-rows:54px!important;min-height:70px!important}
+@media(orientation:portrait),(max-width:760px){
+.mm-kiosk-v2 .kiosk-product-list>button{grid-template-columns:1fr!important;grid-template-rows:54px!important;min-height:70px!important}
  .mm-kiosk-v2 .kiosk-product-thumb{width:100%!important;height:52px!important;min-height:52px!important}
  .mm-kiosk-v2 .kiosk-select-product-dialog>div{grid-template-columns:1fr}
 }
@@ -1456,3 +1456,127 @@ body { overflow-x: hidden; }
 .mm-kiosk-v2 .kiosk-no-product-panel>span{width:40px;height:40px;display:grid;place-items:center;border-radius:12px;background:#e1efff;color:#176bd0}
 .mm-kiosk-v2 .kiosk-no-product-panel>b{font-size:12px;color:#244a79}
 .mm-kiosk-v2 .kiosk-no-product-panel>small{max-width:220px;font-size:9px;line-height:1.45;color:#7b91ad}
+
+
+/* Full-frame media: scale source imagery and camera feeds without cropping content. */
+.product-photo img,
+.shop-detail .detail-image img,
+.shop-detail .detail-thumbs img,
+.kiosk-product-thumb img,
+.kiosk-featured-image img,
+.kiosk-details-image img,
+.tryon-product-tile-image img,
+.tryon-product-mini-list img,
+.tryon-capture-thumb img {
+  object-fit: contain !important;
+  object-position: center !important;
+}
+.product-photo img {
+  padding: 8px;
+  box-sizing: border-box;
+  transform: none !important;
+}
+.kiosk-camera-stage > video,
+.tryon-inline-camera-stage > video,
+.tryon-generation-stage > video {
+  object-fit: contain !important;
+  object-position: center !important;
+  background: #10243b;
+}
+
+/* Desktop landscape kiosk: reserve a real three-column workstation rather than
+   inheriting the phone-style stacked layout on laptop-width screens. */
+@media (min-width: 761px) and (orientation: landscape) {
+  .kiosk-shell.mm-kiosk-v2 {
+    width: 100% !important;
+    max-width: none !important;
+    height: 100svh !important;
+    min-height: 100svh !important;
+    max-height: 100svh !important;
+    box-sizing: border-box !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+  }
+  .mm-kiosk-v2 .kiosk-topbar {
+    width: 100%;
+    max-width: 1900px !important;
+    flex: 0 0 auto;
+    min-width: 0;
+    margin: 0 auto 10px !important;
+  }
+  .mm-kiosk-v2 .kiosk-layout {
+    width: 100%;
+    max-width: 1900px !important;
+    flex: 1 1 auto;
+    height: auto !important;
+    min-height: 0 !important;
+    display: grid !important;
+    grid-template-columns:
+      minmax(125px, 16vw)
+      minmax(0, 1fr)
+      minmax(185px, 22vw) !important;
+    gap: clamp(7px, .9vw, 15px) !important;
+    overflow: hidden !important;
+    align-items: stretch;
+  }
+  .mm-kiosk-v2 .kiosk-product-rail,
+  .mm-kiosk-v2 .kiosk-camera-column,
+  .mm-kiosk-v2 .kiosk-product-panel {
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+  }
+  .mm-kiosk-v2 .kiosk-product-rail {
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    padding: 9px !important;
+  }
+  .mm-kiosk-v2 .kiosk-product-list {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow-x: hidden !important;
+    overflow-y: auto !important;
+  }
+  .mm-kiosk-v2 .kiosk-product-list > button {
+    display: grid !important;
+    grid-template-columns: minmax(44px, 5vw) minmax(0, 1fr) !important;
+    grid-template-rows: auto !important;
+    min-height: 62px !important;
+    text-align: left !important;
+    padding: 5px !important;
+  }
+  .mm-kiosk-v2 .kiosk-product-thumb {
+    width: 100% !important;
+    height: 54px !important;
+    min-height: 54px !important;
+  }
+  .mm-kiosk-v2 .kiosk-camera-column {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100%;
+    overflow: hidden !important;
+    padding: clamp(7px, .9vw, 15px) !important;
+    gap: clamp(5px, .7vw, 11px) !important;
+  }
+  .mm-kiosk-v2 .kiosk-camera-stage {
+    flex: 1 1 auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    aspect-ratio: 16 / 10 !important;
+  }
+  .mm-kiosk-v2 .kiosk-camera-stage > video {
+    object-fit: contain !important;
+    object-position: center !important;
+  }
+  .mm-kiosk-v2 .kiosk-product-panel {
+    display: flex !important;
+    flex-direction: column !important;
+    height: 100%;
+    overflow-y: auto !important;
+    padding: clamp(7px, .9vw, 15px) !important;
+  }
+}
