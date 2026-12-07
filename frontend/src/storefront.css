@@ -30,3 +30,47 @@
 .detail-sku{display:flex;align-items:center;gap:9px;margin:7px 0 10px;color:#7890aa;font-size:12px}
 .detail-sku b{padding:4px 8px;border-radius:7px;background:#edf5ff;color:#295783;letter-spacing:.3px}
 @media(max-width:700px){.shop-kiosk-link span{display:none}.shop-kiosk-link{padding:9px!important}.product-card-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px}.product-card-actions .view-more-btn{grid-column:1/-1}}
+
+
+/* Compact premium retail hero inspired by the supplied Try Before You Buy reference */
+.shop-hero{
+ width:min(94%,1500px)!important;min-height:178px!important;height:auto!important;
+ margin:14px auto 0!important;padding:24px clamp(20px,6vw,82px)!important;
+ border-radius:22px!important;align-items:center!important;gap:24px!important;
+ background:linear-gradient(108deg,#123b76 0%,#1762a4 54%,#2792b7 100%);
+ box-shadow:0 14px 34px rgba(19,66,115,.14)!important;
+}
+.shop-hero>div:first-child{max-width:650px!important;flex:1 1 auto!important}
+.shop-hero .hero-kicker{font-size:9px!important;letter-spacing:2.4px!important;color:#ccecff!important}
+.shop-hero h1{font-size:clamp(27px,3.3vw,42px)!important;line-height:1.06!important;margin:8px 0!important;letter-spacing:-.6px!important}
+.shop-hero p{max-width:480px!important;margin:5px 0!important;font-size:12px!important;line-height:1.45!important;color:#d9edff!important}
+.shop-hero button{min-height:38px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;gap:14px!important;margin-top:9px!important;padding:9px 18px!important;border:1px solid rgba(255,255,255,.6)!important;border-radius:28px!important;background:linear-gradient(180deg,#fff,#edf6ff)!important;color:#1d518a!important;font-size:11px!important;font-weight:850!important;box-shadow:0 7px 18px rgba(5,30,75,.13)!important}
+.shop-hero button span{padding-left:0!important;font-size:14px!important}
+.shop-hero .hero-art{width:min(23vw,245px)!important;height:142px!important;flex:0 0 min(23vw,245px)!important;transform:scale(.78);transform-origin:center}
+.shop-hero .orbit-one{width:225px!important;height:130px!important;top:7px!important;left:0!important}
+.shop-hero .orbit-two{width:170px!important;height:175px!important;top:-8px!important;left:28px!important}
+.shop-hero .hero-tag{width:76px!important;height:76px!important;right:42px!important;top:27px!important;font-size:10px!important;letter-spacing:1.2px!important}
+.shop-hero .hero-spark{font-size:30px!important;left:6px!important;bottom:4px!important}
+.shop-benefits{padding:13px 10px!important;font-size:10px!important;gap:5%!important}
+.shop-main{margin-top:28px!important}
+.shop-section-title h2{font-size:27px!important}
+.shop-toolbar{margin:18px 0!important}
+.shop-categories{gap:6px!important}
+.shop-categories button{padding:7px 12px!important;font-size:10px!important}
+@media(max-width:760px){
+ .shop-hero{width:94%!important;min-height:150px!important;padding:18px 18px!important;border-radius:16px!important;gap:8px!important}
+ .shop-hero>div:first-child{max-width:calc(100% - 105px)!important}
+ .shop-hero h1{font-size:clamp(23px,5.3vw,32px)!important;margin:6px 0!important}
+ .shop-hero p{font-size:10px!important;max-width:340px!important}
+ .shop-hero .hero-kicker{font-size:8px!important;letter-spacing:1.7px!important}
+ .shop-hero button{min-height:33px!important;margin-top:7px!important;padding:7px 13px!important;font-size:10px!important}
+ .shop-hero .hero-art{width:118px!important;height:110px!important;flex:0 0 118px!important;transform:scale(.52);transform-origin:center}
+ .shop-benefits{overflow:auto;justify-content:flex-start;gap:18px!important;padding:11px 4%!important;white-space:nowrap}
+ .shop-main{width:92%!important;margin:22px auto 48px!important}
+}
+@media(max-width:420px){
+ .shop-hero{min-height:142px!important;padding:15px 13px!important}
+ .shop-hero>div:first-child{max-width:calc(100% - 82px)!important}
+ .shop-hero .hero-art{width:88px!important;flex-basis:88px!important;transform:scale(.42)}
+ .shop-hero h1{font-size:23px!important}
+}

@@ -61,7 +61,9 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
         + garment_source
         + item_instruction
         + "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
-        "Preserve the customer's face, identity, skin tone, hair, body proportions, pose, camera angle and background. Keep the original person recognisably the same. "
+        "Preserve the customer's face, identity, skin tone, hair, body proportions, pose and camera angle. Keep the original person recognisably the same. "
+        "Remove or replace the original room/background with a clean premium boutique fitting-room studio backdrop: soft powder-blue fading into warm ivory, subtle diffused daylight, gentle depth and natural contact shadows. "
+        "Keep the background calm and uncluttered; do not retain shelves, curtains, household objects, mirrors, cables or room details from the source photo. Blend hair, fabric and body edges naturally without halos or cut-out artifacts. "
         + view_instruction + " "
         + context
         + " Use only design details visible in the product reference; do not invent hidden patterns or logos. "

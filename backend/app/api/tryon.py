@@ -453,7 +453,7 @@ def tryon_history(
         date_filters.append(func.date(TryOnJob.created_at)>=start)
     if end:
         date_filters.append(func.date(TryOnJob.created_at)<=end)
-    is_retail_admin=user.role.code in ("admin","super_admin")
+    is_retail_admin=user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"orders.view")
     filters=list(date_filters)
     if not is_retail_admin:
         filters.append(TryOnJob.shopper_id==user.id)
@@ -488,6 +488,7 @@ def tryon_history(
                 "shopper_id":shopper.id,
                 "shopper_name":"Kiosk Guest" if is_guest else shopper.full_name,
                 "shopper_email":None if is_guest else shopper.email,
+                "shopper_phone":None if is_guest else shopper.phone,
             })
         items.append(item)
     return {
