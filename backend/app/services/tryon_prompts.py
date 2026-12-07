@@ -60,7 +60,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
         + ("IMAGE 2 is the selected item reference and is not the person to reproduce. " if not physical_garment_in_same_image else "")
         + garment_source
         + item_instruction
-        "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
+        + "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
         "Preserve the customer's face, identity, skin tone, hair, body proportions, pose, camera angle and background. Keep the original person recognisably the same. "
         + view_instruction + " "
         + context

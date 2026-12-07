@@ -288,8 +288,6 @@ export default function VirtualTryOn(){
  const allowed=!!consent?.ai_photo_processing;
  const completed=views.filter(v=>photos[v]).length;
  const selectedProduct=products.find(p=>p.id===product);
- const selectedProductImage=selectedProduct?.images?.find(i=>i.is_primary)?.image_url||selectedProduct?.images?.[0]?.image_url||'';
- const selectedProductImageUrl=selectedProductImage?(selectedProductImage.startsWith('http')?selectedProductImage:new URL(selectedProductImage,window.location.origin).toString()):'';
  const availableViews=Number(usage?.available_views??(Number(usage?.remaining||0)+Number(usage?.ai_credits||0)));
 
  return <main className="tryon-page kiosk-tryon tryon-pro">
@@ -323,7 +321,6 @@ export default function VirtualTryOn(){
     <div className="tryon-inline-camera-stage">
      {stream&&camera?<video ref={video} autoPlay playsInline muted/>:previewUrls[target]||previewUrls.front?<img src={previewUrls[target]||previewUrls.front} alt="Customer camera preview"/>:<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>{source==='physical'?'Enable the webcam, stand in frame and hold the garment where it would be worn.':'Enable the webcam or capture/upload your front, back, left and right photos.'}</span><button type="button" onClick={()=>openCamera(target||'front')}><Camera size={16}/> Enable camera</button></div>}
      <span className={`tryon-inline-live ${stream&&camera?'on':''}`}><i/> {stream&&camera?'LIVE CAMERA':'CAMERA PREVIEW'}</span>
-     {selectedProductImageUrl&&}
     </div>
     <div className="tryon-inline-camera-actions"><span>Capture target: <b>{LABEL[target]}</b></span><div><button type="button" className="tryon-switch-camera-btn" onClick={()=>stream?switchCamera():openCamera(target||'front')}><RotateCcw size={15}/> {stream?'Switch camera':'Open webcam'}</button>{stream&&camera&&<><button type="button" className="tryon-capture-btn" onClick={capture}><Camera size={15}/> Capture</button><button type="button" className="tryon-close-camera-btn" onClick={closeCamera}><X size={15}/> Close camera</button></>}</div></div>
    </div>
