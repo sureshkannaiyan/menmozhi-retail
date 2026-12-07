@@ -367,61 +367,40 @@ def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depend
 @router.post('/payments/webhook')
 async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
  raw=await request.body()
- creds=retailer_credentials(db)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
- expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid webhook signature')
  try: event=json.loads(raw)
  except Exception: raise HTTPException(400,'Invalid Razorpay webhook payload')
  event_type=str(event.get('event') or 'unknown')
+ payload=event.get('payload') or {}
+ pay=None
+ if event_type in ('payment.captured','payment.failed'):
+  p=((payload.get('payment') or {}).get('entity') or {})
+  gateway_order=p.get('order_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+ elif event_type in ('refund.processed','refund.failed'):
+  refund_payload=((payload.get('refund') or {}).get('entity') or {})
+  gateway_payment=refund_payload.get('payment_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_payment_id==gateway_payment).with_for_update()) if gateway_payment else None
+ else:
+  return {'received':True,'ignored':True}
+ if not pay:
+  return {'received':True,'matched':False}
+ order_for_signature=db.get(RetailOrder,pay.order_id)
+ if not order_for_signature:
+  return {'received':True,'matched':False}
+ creds=retailer_credentials(db,order_for_signature.retailer_id)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
- payload=event.get('payload') or {}
  if event_type in ('payment.captured','payment.failed'):
   p=((payload.get('payment') or {}).get('entity') or {})
   gateway_order=p.get('order_id')
   pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
   if not pay:
-   purchase=db.scalar(select(TryOnCreditPurchase).where(TryOnCreditPurchase.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
-   if not purchase:
-    finish_webhook(db,ledger,'ignored','No matching storefront or Try-On credit payment')
-    return {'received':True,'matched':False}
-   if event_type=='payment.captured':
-    try:
-     payment_id=verify_captured_payment(purchase,p)
-    except ValueError as error:
-     finish_webhook(db,ledger,'failed',str(error))
-     raise HTTPException(409,str(error))
-    duplicate_payment=db.scalar(select(TryOnCreditPurchase).where(
-     TryOnCreditPurchase.gateway_payment_id==payment_id,
-     TryOnCreditPurchase.id!=purchase.id
-    ))
-    if duplicate_payment:
-     finish_webhook(db,ledger,'failed','Razorpay payment was already applied to another Try-On purchase')
-     raise HTTPException(409,'Razorpay payment has already been applied')
-    wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
-    if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
-     finish_webhook(db,ledger,'failed','Try-On credit wallet is unavailable')
-     raise HTTPException(409,'Try-On credit wallet is unavailable')
-    try:
-     applied=apply_captured_image_credits(purchase,wallet,payment_id)
-    except ValueError as error:
-     finish_webhook(db,ledger,'failed',str(error))
-     raise HTTPException(409,str(error))
-    if applied:
-     db.add(AICreditTransaction(
-      wallet_id=wallet.id,actor_user_id=purchase.owner_user_id,
-      amount=Decimal(purchase.output_images),balance_after=wallet.balance,
-      kind='tryon_credit_purchase',reference=purchase.id,
-      description=f'Razorpay webhook captured {purchase.input_images} input and {purchase.output_images} output image credits',
-     ))
-     db.commit()
-   elif event_type=='payment.failed' and purchase.status=='created':
-    purchase.status='failed'
-    db.commit()
-   finish_webhook(db,ledger,'processed')
-   return {'received':True,'matched':True,'purchase_id':purchase.id,'status':purchase.status}
+   finish_webhook(db,ledger,'ignored','No matching storefront payment')
+   return {'received':True,'matched':False}
   order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
   if not order:
    finish_webhook(db,ledger,'ignored','No matching order')
@@ -595,7 +574,7 @@ def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
  if money(already)+amount>money(pay.amount): raise HTTPException(409,'Refund amount exceeds the remaining captured amount')
  creds=retailer_credentials(db,o.retailer_id)
  try:
-  r=requests.post(f"${creds["api_base_url"]}/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
+  r=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
  except Exception: raise HTTPException(502,'Unable to create refund with payment gateway')
  refund=RetailRefund(payment_id=pay.id,gateway_refund_id=result.get('id'),amount=amount,status=result.get('status','processed'),reason=reason); db.add(refund)
  if money(already)+amount==money(pay.amount) and result.get('status')=='processed': o.payment_status='refunded'; o.status='refunded'; pay.status='refunded'
