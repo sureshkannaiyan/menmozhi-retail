@@ -9,7 +9,7 @@ Configure these separate webhook destinations in the relevant Razorpay account(s
 - Storefront orders: `POST https://YOUR_DOMAIN/api/v1/commerce/payments/webhook`
 - Menmozhi service-credit purchases: `POST https://YOUR_DOMAIN/api/v1/billing/credits/webhook`
 
-Use the exact webhook secret configured for each destination. Storefront payment events support `payment.captured` and `payment.failed`; refund events update the refund/order state when the matching refund record exists. The Menmozhi purchase endpoint credits the retailer wallet only after a captured-payment event is validated. The in-app checkout signature verification remains as an immediate confirmation/fallback; the signed webhook is the asynchronous reconciliation source. See [Razorpay refund webhook events](https://github.com/razorpay/markdown-docs/blob/master/webhooks/refunds.md) and [Meta webhook payload validation](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/).
+Use the exact webhook secret configured for each destination. Storefront payment events support `payment.captured` and `payment.failed`; also subscribe to `refund.processed` and `refund.failed` so refund/order state is reconciled asynchronously when the matching local refund exists. The Menmozhi purchase endpoint credits the retailer wallet only after a captured-payment event is validated. The in-app checkout signature verification remains as an immediate confirmation/fallback; the signed webhook is the asynchronous reconciliation source. See [Razorpay refund webhook events](https://github.com/razorpay/markdown-docs/blob/master/webhooks/refunds.md) and [Meta webhook payload validation](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/).
 
 ## Meta WhatsApp Cloud API
 
@@ -18,7 +18,7 @@ Configure the callback URL as `https://YOUR_DOMAIN/api/v1/webhooks/whatsapp`. Se
 - `WHATSAPP_VERIFY_TOKEN`
 - `WHATSAPP_APP_SECRET`
 
-Subscribe the WhatsApp application to the `messages` webhook field. Delivery/read/failure status callbacks are correlated to stored provider message IDs. Incoming message payloads are acknowledged but are not yet converted into CRM conversations.
+Subscribe the WhatsApp application to the `messages` webhook field. Delivery/read/failure status callbacks are correlated to stored provider message IDs. Incoming text, interactive and media-caption messages are stored as CRM communication history and create/update a WhatsApp-sourced lead. Media files are not downloaded by this callback.
 
 ## Event ledger
 
@@ -38,4 +38,4 @@ SSE uses the existing Valkey connection and carries no bearer token in the URL. 
 
 RQ workers must run with the same `VALKEY_URL` and `DATABASE_URL` as the API. Notification sending now runs on the `notifications` queue. Try-On jobs remain on the `tryon` queue. Ensure the production worker listens to `notifications`, `tryon`, and `default` queues (the repository's `python -m app.worker` does so).
 
-SMTP does not provide delivery webhooks. Email is queued asynchronously, but final delivery/bounce callbacks require an email provider that exposes webhooks.
+SMTP does not provide delivery webhooks. Email is queued asynchronously with RQ retries, but final delivery/bounce callbacks require an email provider that exposes webhooks. Outbound WhatsApp accepted/sent states are updated later from Meta delivery callbacks.
