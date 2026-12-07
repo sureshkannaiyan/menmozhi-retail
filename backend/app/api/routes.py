@@ -165,13 +165,19 @@ def heartbeat(user:User=Depends(current_user),db:Session=Depends(get_db)):
     if s:
         s.last_seen_at=now
         db.commit()
-        publish_event("retail:live-operations","session_heartbeat",{"user_id":user.id,"last_seen_at":now.isoformat()})
+        publish_event("retail:live-operations","session_heartbeat",{
+            "session_id":s.id,"user_id":user.id,"name":user.full_name,"email":user.email,
+            "role":user.role.code,"device":s.device,"ip":s.ip_address,"last_seen_at":now.isoformat()
+        })
     return {"ok":True,"last_seen_at":now}
 @router.post('/auth/logout')
 def logout(user:User=Depends(current_user),db:Session=Depends(get_db),request:Request=None):
     sessions=db.scalars(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))).all()
-    for s in sessions: s.revoked_at=datetime.now(timezone.utc)
+    revoked_at=datetime.now(timezone.utc)
+    for s in sessions: s.revoked_at=revoked_at
     audit(db,user,'auth.logout','user_session',None,request=request); db.commit()
+    for s in sessions:
+        publish_event("retail:live-operations","session_logout",{"session_id":s.id,"user_id":user.id})
     return {"ok":True}
 @router.get('/dashboard/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
