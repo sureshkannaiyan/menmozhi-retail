@@ -17,6 +17,18 @@ def upgrade():
     op.add_column("user_sessions", sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("ix_user_sessions_device_type", "user_sessions", ["device_type"])
     op.create_index("ix_user_sessions_ended_at", "user_sessions", ["ended_at"])
+    # Classify existing sessions from their stored device name and User-Agent.
+    op.execute("""
+        UPDATE user_sessions
+        SET device_type = CASE
+            WHEN COALESCE(device, '') ILIKE '%kiosk%' THEN 'kiosk'
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%smart-tv%', '%smarttv%', '%hbbtv%', '%tizen%', '%webos%', '%netcast%']) THEN 'smart_tv'
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%ipad%', '%tablet%', '%kindle%', '%silk%'])
+              OR (COALESCE(user_agent, '') ILIKE '%android%' AND COALESCE(user_agent, '') NOT ILIKE '%mobile%') THEN 'tablet'
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%iphone%', '%ipod%', '%android%', '%mobile%', '%windows phone%', '%blackberry%']) THEN 'mobile'
+            ELSE 'desktop'
+        END
+    """)
 
 
 def downgrade():
