@@ -134,7 +134,9 @@ export default function KioskExperience(){
  },[stream]);
 
  const business=config.business||{};
+ const shortBusinessName=String(business.display_name||'Menmozhi').trim().split(/\\s+/)[0]||'Menmozhi';
  const branding=config.branding||{};
+ useEffect(()=>{document.title=`${shortBusinessName} | Kiosk`;},[shortBusinessName]);
  const currency=config.currency||'INR';
  const image=photo(selectedVariant?.image_url||selected?.images?.find(x=>x.is_primary)?.image_url||selected?.images?.[0]?.image_url);
  const hasVariants=!!selected?.variants?.length;
@@ -363,7 +365,7 @@ export default function KioskExperience(){
   <header className="kiosk-topbar">
    <div className="kiosk-brand">
     {branding.logo_url?<img src={photo(branding.logo_url)} alt={business.display_name||'Store logo'}/>:<span className="kiosk-brand-mark">M</span>}
-    <span><b>{business.display_name||'Menmozhi Technologies'}</b><small>{business.tagline||'Virtual Try-On Experience'}</small></span>
+    <span><b title={business.display_name||'Menmozhi Technologies'}>{shortBusinessName}</b><small>{business.tagline||'Virtual Try-On Experience'}</small></span>
    </div>
    <div className="kiosk-page-title"><small>IN-STORE EXPERIENCE</small><h1>Kiosk Mode</h1></div>
    <div className="kiosk-top-actions">
