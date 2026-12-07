@@ -13,6 +13,7 @@ export default function KioskExperience(){
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
  const [selected,setSelected]=useState(null);
+ const [selectedVariant,setSelectedVariant]=useState(null);
  const [stream,setStream]=useState(null);
  const [cameraError,setCameraError]=useState('');
  const [cameraBusy,setCameraBusy]=useState(false);
@@ -41,8 +42,9 @@ export default function KioskExperience(){
  },[stream]);
 
  const business=config.business||{},branding=config.branding||{},currency=config.currency||'INR';
- const image=photo(selected?.images?.find(x=>x.is_primary)?.image_url||selected?.images?.[0]?.image_url);
- const available=selected?.in_stock!==false;
+ const image=photo(selectedVariant?.image_url||selected?.images?.find(x=>x.is_primary)?.image_url||selected?.images?.[0]?.image_url);
+ const hasVariants=!!selected?.variants?.length;
+ const available=selected?.in_stock!==false&&(!hasVariants||!!selectedVariant)&&(selectedVariant?.in_stock!==false);
  const cart=useMemo(()=>{try{return JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')}catch{return []}},[]);
 
  async function startCamera(nextDevice=deviceId){
@@ -68,15 +70,18 @@ export default function KioskExperience(){
   else startCamera('');
  }
  function addToCart(product=selected,quantity=1){
+  const variant=product?.id===selected?.id?selectedVariant:null;
   if(!product||product.in_stock===false){setNotice('This product is currently out of stock.');return}
-  const key=`${product.id}:base`;
-  const line={key,id:product.id,variant_id:null,variant_name:'',name:product.name,sku:product.sku,price:product.selling_price,image:product.images?.[0]?.image_url||'',quantity};
+  if(product.variants?.length&&!variant){setNotice('Please choose a product option before adding it to cart.');setDetailsOpen(true);return}
+  if(variant?.in_stock===false){setNotice('This product option is out of stock.');return}
+  const key=`${product.id}:${variant?.id||'base'}`;
+  const line={key,id:product.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:product.name,sku:variant?.sku||product.sku,price:variant?.selling_price||product.selling_price,image:variant?.image_url||product.images?.[0]?.image_url||'',quantity};
   const old=(()=>{try{return JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')}catch{return []}})();
   const found=old.find(x=>x.key===key);
   const next=found?old.map(x=>x.key===key?{...x,quantity:Number(x.quantity||0)+quantity}:x):[...old,line];
   localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
   setCartCount(next.reduce((n,x)=>n+Number(x.quantity||0),0));
-  if(token)api.post('/commerce/cart/items',{product_id:product.id,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
+  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
   setNotice(`${product.name} added to cart`);
  }
  function buyNow(){
@@ -107,7 +112,7 @@ export default function KioskExperience(){
    window.location.href='/try-on?source=physical&mode=kiosk';
   }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
  }
- function selectProduct(product){setSelected(product);setDetailsOpen(false);setNotice('')}
+ function selectProduct(product){setSelected(product);setSelectedVariant(product?.variants?.[0]||null);setDetailsOpen(false);setNotice('')}
  const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?(`${p.stock} available`):'In stock');
 
  return <main className="kiosk-shell" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
@@ -167,9 +172,10 @@ export default function KioskExperience(){
     <div className="kiosk-panel-heading"><div><small>SELECTED ITEM</small><h2>{selected?.name||'Choose a product'}</h2></div><button type="button" onClick={()=>setDetailsOpen(true)} disabled={!selected} title="View product details"><Info size={19}/></button></div>
     {selected&&<>
      <div className="kiosk-featured-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={42}/>}</div>
-     <div className="kiosk-price-row"><span>Price</span><b>{money(selected.selling_price,currency)}</b></div>
+     <div className="kiosk-price-row"><span>Price</span><b>{money(selectedVariant?.selling_price||selected.selling_price,currency)}</b></div>
      {selected.mrp&&Number(selected.mrp)>Number(selected.selling_price)&&<div className="kiosk-mrp-row"><del>{money(selected.mrp,currency)}</del><span>Offer available</span></div>}
-     <div className="kiosk-product-facts"><span><small>SKU</small><b>{selected.sku||'—'}</b></span><span><small>STOCK</small><b>{fmtStock(selected)}</b></span></div>
+     {hasVariants&&<label className="kiosk-variant-select"><span>Choose product option</span><select value={selectedVariant?.id||''} onChange={e=>setSelectedVariant(selected.variants.find(v=>v.id===e.target.value)||null)}><option value="">Choose option</option>{selected.variants.map(v=><option key={v.id} value={v.id} disabled={v.in_stock===false}>{v.name||Object.values(v.attributes||{}).join(' / ')||v.sku||'Variant'}{v.selling_price?` · ${money(v.selling_price,currency)}`:''}{v.in_stock===false?' · Sold out':''}</option>)}</select></label>}
+     <div className="kiosk-product-facts"><span><small>SKU</small><b>{selectedVariant?.sku||selected.sku||'—'}</b></span><span><small>STOCK</small><b>{fmtStock(selected)}</b></span></div>
      <p className="kiosk-product-description">{selected.description||'Explore this item in our collection and see how it looks with Virtual Try-On.'}</p>
      <div className="kiosk-purchase-actions"><button type="button" onClick={()=>addToCart()} disabled={!available}><ShoppingBag size={18}/> Add to Cart</button><button type="button" onClick={buyNow} disabled={!available}>Buy Now <span>→</span></button></div>
     </>}
@@ -180,7 +186,7 @@ export default function KioskExperience(){
 
   {detailsOpen&&selected&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Product details">
    <section className="kiosk-details-dialog"><header><div><small>PRODUCT INFORMATION</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setDetailsOpen(false)} aria-label="Close details"><X size={21}/></button></header>
-    <div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={34}/>}</div><div><div className="kiosk-detail-price">{money(selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p><dl><dt>SKU</dt><dd>{selected.sku||'—'}</dd><dt>Brand</dt><dd>{selected.brand||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd>{Object.entries(selected.attributes||{}).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{String(value)}</dd></React.Fragment>)}</dl></div></div>
+    <div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={34}/>}</div><div><div className="kiosk-detail-price">{money(selectedVariant?.selling_price||selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p>{hasVariants&&<label className="kiosk-variant-select"><span>Choose product option</span><select value={selectedVariant?.id||''} onChange={e=>setSelectedVariant(selected.variants.find(v=>v.id===e.target.value)||null)}><option value="">Choose option</option>{selected.variants.map(v=><option key={v.id} value={v.id} disabled={v.in_stock===false}>{v.name||Object.values(v.attributes||{}).join(' / ')||v.sku||'Variant'}</option>)}</select></label>}<dl><dt>SKU</dt><dd>{selectedVariant?.sku||selected.sku||'—'}</dd><dt>Brand</dt><dd>{selected.brand||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd>{Object.entries(selected.attributes||{}).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{String(value)}</dd></React.Fragment>)}</dl></div></div>
     <footer><button type="button" className="kiosk-secondary-action" onClick={()=>setDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={()=>{addToCart();setDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer>
    </section>
   </div>}
