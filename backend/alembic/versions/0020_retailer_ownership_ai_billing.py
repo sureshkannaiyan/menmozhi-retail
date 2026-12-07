@@ -111,6 +111,17 @@ def upgrade():
         unique=True,
         postgresql_where=sa.text("branch_id IS NULL"),
     )
+    op.execute("""
+        INSERT INTO business_settings(key, value)
+        SELECT 'retailer_razorpay:' || u.id, bs.value
+        FROM business_settings AS bs
+        CROSS JOIN users AS u
+        JOIN roles AS r ON r.id = u.role_id
+        WHERE bs.key = 'retailer_razorpay'
+          AND r.code = 'admin'
+          AND (SELECT count(*) FROM users ux JOIN roles rx ON rx.id = ux.role_id WHERE rx.code = 'admin') = 1
+        ON CONFLICT (key) DO NOTHING
+    """)
 
 
 def downgrade():
