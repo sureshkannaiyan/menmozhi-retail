@@ -85,6 +85,8 @@ class AICreditWallet(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
     balance: Mapped[float] = mapped_column(Numeric(14, 2), default=0)
+    input_images_balance: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_images_balance: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
 
@@ -99,3 +101,21 @@ class AICreditTransaction(Base):
     reference: Mapped[str | None] = mapped_column(String(100), index=True)
     description: Mapped[str] = mapped_column(String(255), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class TryOnCreditPurchase(Base):
+    __tablename__ = "tryon_credit_purchases"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    wallet_id: Mapped[str] = mapped_column(ForeignKey("ai_credit_wallets.id", ondelete="CASCADE"), index=True)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    input_images: Mapped[int] = mapped_column(Integer)
+    output_images: Mapped[int] = mapped_column(Integer)
+    subtotal: Mapped[float] = mapped_column(Numeric(14, 2))
+    gst_amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    total_amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    gateway_order_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    gateway_payment_id: Mapped[str | None] = mapped_column(String(120), unique=True, nullable=True)
+    status: Mapped[str] = mapped_column(String(30), default="created", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
