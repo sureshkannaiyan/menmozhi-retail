@@ -381,7 +381,7 @@ async def create_job(
 def can_read_tryon_job(job:TryOnJob,user:User,db:Session)->bool:
     if job.shopper_id==user.id:
         return True
-    if user.role.code not in ("admin","super_admin"):
+    if not (user.role.code in ("admin","super_admin") or has_permission(db,user,"orders.view")):
         return False
     owner=db.get(User,job.shopper_id)
     # A super administrator's own fitting history is private to that account.
