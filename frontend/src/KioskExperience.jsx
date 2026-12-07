@@ -126,6 +126,7 @@ export default function KioskExperience(){
    </div>
    <div className="kiosk-page-title"><small>IN-STORE EXPERIENCE</small><h1>Kiosk Mode</h1></div>
    <div className="kiosk-top-actions">
+    {!token&&<button type="button" className="kiosk-new-visitor" title="End the previous guest and start a clean visitor session" onClick={async()=>{try{await api.delete('/tryon/guest/session');setNotice('Previous visitor session ended. The next Try-On will start a fresh guest session.')}catch{setNotice('Unable to reset the previous visitor session. Please reload the kiosk.')}}}><RefreshCw size={17}/><span>New Visitor</span></button>}
     <button type="button" title="Camera and display settings" onClick={()=>setSettingsOpen(true)}><Settings size={22}/></button>
     <button type="button" title="Go to storefront" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={22}/></button>
     <button type="button" title={token?'Return to workspace':'Sign in'} onClick={()=>{stopCamera();window.location.href=token?'/':'/login?mode=kiosk'}}>{token?<ArrowLeft size={22}/>:<LogIn size={22}/>}</button>
