@@ -97,8 +97,8 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
  if not isinstance(data.get('ai_photo_processing_consent'), bool) or not isinstance(data.get('photo_server_storage_consent'), bool):
   raise HTTPException(400,'Please make an explicit selection for both photo consent options')
- if data.get('photo_server_storage_consent') and not data.get('ai_photo_processing_consent'):
-  raise HTTPException(400,'Photo storage consent requires AI photo-processing consent')
+ if data.get('ai_photo_processing_consent') is not True or data.get('photo_server_storage_consent') is not True:
+  raise HTTPException(400,'Both Virtual Try-On photo-processing and retailer photo-storage permissions are required to create an account')
  role=db.scalar(select(Role).where(Role.code=='customer'))
  if not role: raise HTTPException(500,'Customer role is not configured')
  user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
