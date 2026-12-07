@@ -17,7 +17,7 @@ from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Produ
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import retailer_credentials
-from app.services.tryon_billing import tryon_credit_quote
+from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
@@ -660,14 +660,12 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
         payment=response.json()
     except Exception:
         raise HTTPException(502,"Unable to confirm Razorpay payment. The purchase remains pending.")
-    expected_paise=int(Decimal(str(purchase.total_amount))*100)
-    if (
-        payment.get("order_id")!=purchase.gateway_order_id
-        or int(payment.get("amount",-1))!=expected_paise
-        or payment.get("currency")!="INR"
-        or payment.get("status")!="captured"
-    ):
-        raise HTTPException(409,"Razorpay payment is not captured or does not match this credit order")
+    try:
+        verified_payment_id=verify_captured_payment(purchase,payment)
+    except ValueError as error:
+        raise HTTPException(409,str(error))
+    if verified_payment_id!=payment_id:
+        raise HTTPException(409,"Razorpay payment reference mismatch")
     wallet=_ai_wallet(db,user.id,lock=True)
     existing=db.scalar(select(TryOnCreditPurchase).where(
         TryOnCreditPurchase.gateway_payment_id==payment_id,
@@ -675,16 +673,16 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
     ))
     if existing:
         raise HTTPException(409,"This Razorpay payment has already been applied to another credit order")
-    wallet.input_images_balance=int(wallet.input_images_balance or 0)+purchase.input_images
-    wallet.output_images_balance=int(wallet.output_images_balance or 0)+purchase.output_images
-    purchase.gateway_payment_id=payment_id
-    purchase.status="captured"
-    purchase.paid_at=datetime.now(timezone.utc)
-    db.add(AICreditTransaction(
-        wallet_id=wallet.id,actor_user_id=user.id,amount=Decimal(purchase.output_images),
-        balance_after=wallet.balance,kind="tryon_credit_purchase",reference=purchase.id,
-        description=f"Razorpay top-up captured: {purchase.input_images} input and {purchase.output_images} output image credits; total INR {purchase.total_amount}",
-    ))
+    try:
+        applied=apply_captured_image_credits(purchase,wallet,payment_id)
+    except ValueError as error:
+        raise HTTPException(409,str(error))
+    if applied:
+        db.add(AICreditTransaction(
+            wallet_id=wallet.id,actor_user_id=user.id,amount=Decimal(purchase.output_images),
+            balance_after=wallet.balance,kind="tryon_credit_purchase",reference=purchase.id,
+            description=f"Razorpay top-up captured: {purchase.input_images} input and {purchase.output_images} output image credits; total INR {purchase.total_amount}",
+        ))
     db.commit()
     return {
         "verified":True,"already_credited":False,
