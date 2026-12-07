@@ -94,7 +94,9 @@ export default function VirtualTryOn(){
    const token=useAuth.getState().token;
    controller=new AbortController();
    const response=await fetch(`${base}/tryon/jobs/${id}/events`,{
-    method:'GET',headers:{Authorization:`Bearer ${token}`,Accept:'text/event-stream'},signal:controller.signal
+    method:'GET',credentials:'include',
+    headers:{...(token?{Authorization:`Bearer ${token}`}:{}),Accept:'text/event-stream'},
+    signal:controller.signal
    });
    if(!response.ok||!response.body)throw new Error(`Event stream unavailable (${response.status})`);
    const reader=response.body.getReader(),decoder=new TextDecoder();
@@ -174,6 +176,54 @@ export default function VirtualTryOn(){
   finally{setCheckingStatus(false)}
  }
  function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);setError('')}
+ async function acceptPhotoConsent(){
+  setGuestBusy(true);setError('');
+  try{
+   const {data}=await api.put('/tryon/consent',{ai_photo_processing:true,photo_server_storage:!!storageConsent});
+   setConsent(data);
+  }catch(e){setError(e.response?.data?.detail||'Unable to save your photo-processing permission.')}
+  finally{setGuestBusy(false)}
+ }
+ function openCreditTopup(inputCount=Math.max(1,views.length),outputCount=Math.max(1,views.length)){
+  setTopupInput(String(inputCount));setTopupOutput(String(outputCount));
+  setTopupQuote(null);setTopupError('');setTopupPurchaseId('');
+  setTopupOpen(true);
+ }
+ async function quoteCreditTopup(){
+  setTopupBusy(true);setTopupError('');
+  try{
+   const {data}=await api.post('/tryon/credits/quote',{input_images:Number(topupInput),output_images:Number(topupOutput)});
+   setTopupQuote(data);
+  }catch(e){setTopupError(e.response?.data?.detail||'Please enter valid image counts.')}
+  finally{setTopupBusy(false)}
+ }
+ async function payCreditTopup(){
+  setTopupBusy(true);setTopupError('');
+  try{
+   const {data}=await api.post('/tryon/credits/orders',{input_images:Number(topupInput),output_images:Number(topupOutput)});
+   setTopupPurchaseId(data.purchase_id);
+   if(!window.Razorpay)throw new Error('Razorpay Checkout is not loaded. Refresh and try again.');
+   const checkout=new window.Razorpay({
+    key:data.razorpay.key_id,amount:data.razorpay.amount,currency:data.razorpay.currency,
+    name:'Menmozhi Technologies',description:'Virtual Try-On image credits',order_id:data.razorpay.order_id,
+    handler:async response=>{
+     try{
+      await api.post('/tryon/credits/verify',{purchase_id:data.purchase_id,razorpay_payment_id:response.razorpay_payment_id,razorpay_signature:response.razorpay_signature});
+      const [usageResponse]=await Promise.all([api.get('/tryon/me/usage'),api.get('/tryon/credits/me')]);
+      setUsage(usageResponse.data);setTopupQuote(null);setTopupOpen(false);
+      setProductNotice('Payment verified. Your image credits are ready to use.');setError('');
+     }catch(e){setTopupError(e.response?.data?.detail||'Payment received but verification is pending. Credits will appear after Razorpay confirms capture.')}
+     finally{setTopupBusy(false)}
+    },
+    modal:{ondismiss:()=>setTopupBusy(false)},theme:{color:'#075be7'},
+   });
+   checkout.on('payment.failed',async()=>{
+    try{await api.post('/tryon/credits/failure',{purchase_id:data.purchase_id})}catch{}
+    setTopupBusy(false);setTopupError('Payment was not completed. No image credits have been added. You can retry.');
+   });
+   checkout.open();setTopupBusy(false);
+  }catch(e){setTopupError(e.response?.data?.detail||e.message||'Unable to start the payment.');setTopupBusy(false)}
+ }
  function addProductToCart(item){
   if(!item)return;
   if(item.in_stock===false){setProductNotice('This product is out of stock.');return}
@@ -205,13 +255,20 @@ export default function VirtualTryOn(){
  function retryCurrent(){setJob(null);setOverlayOpen(false);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('');setOverlayOpen(true)}
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{
-  if(!consent?.ai_photo_processing)throw new Error('Virtual Try-On permission is not enabled for this account. Please contact the store to update your account consent.');
+  if(!consent?.ai_photo_processing)throw new Error('Please accept the photo-processing permission before starting Virtual Try-On.');
   if(source==='catalogue'&&!product)throw new Error('Please select a catalogue product.');
   if(source==='physical'&&!garment)throw new Error('Please capture the garment first.');
   const missing=views.filter(v=>!photos[v]);if(!views.length||missing.length)throw new Error(`Please capture the selected customer view${missing.length>1?'s':''}: ${missing.map(v=>LABEL[v]).join(', ')}.`);
   const body=new FormData();if(source==='catalogue')body.append('product_id',product);else body.append('garment_image',garment);body.append('selected_views',JSON.stringify(views));views.forEach(v=>body.append('customer_images',photos[v]));
   const {data}=await api.post('/tryon/jobs',body,{headers:{'Content-Type':'multipart/form-data','Idempotency-Key':crypto.randomUUID()}});setJob(data);setJobStartedAt(Date.now());setPollTimedOut(false);setResultSources({});setOverlayOpen(true);loadHistory(1);api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{});
- }catch(e){setError(e.response?.data?.detail?.message||e.response?.data?.detail||e.message||'Unable to start Virtual Try-On. Please try again.')}finally{setBusy(false)}}
+ }catch(e){
+  const detail=e.response?.data?.detail;
+  const message=detail?.message||detail||e.message||'Unable to start Virtual Try-On. Please try again.';
+  setError(message);
+  if(e.response?.status===402||detail?.top_up_required){
+   openCreditTopup(Number(detail?.required_input_images||views.length),Number(detail?.required_output_images||views.length));
+  }
+ }finally{setBusy(false)}}
  const captured=views.length>0&&views.every(v=>photos[v]);
  const allowed=!!consent?.ai_photo_processing;
  const completed=views.filter(v=>photos[v]).length;
