@@ -243,6 +243,7 @@ def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
              "provider_current_view":provider.get("current_view"),
              "provider_completed_views":provider.get("completed_views",[]),
              "provider_error":provider.get("error")}
+    db.close()
     return StreamingResponse(redis_event_stream(f"tryon:{job.id}",initial),
         media_type="text/event-stream",
         headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
