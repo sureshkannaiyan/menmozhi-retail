@@ -125,7 +125,7 @@ def process_tryon(job_id:str):
         if charge > 0 and wallet:
             db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
-        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":"openai","model":settings.OPENAI_IMAGE_MODEL,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views)}
+        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":"openai","model":settings.OPENAI_IMAGE_MODEL,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views),"input_image_count":int(job.input_image_count or len(views)),"output_image_count":int(job.output_image_count or len(views))}
         db.commit()
         _publish_job(job)
     except Exception as exc:
@@ -139,11 +139,21 @@ def process_tryon(job_id:str):
             job.provider_usage={**previous_provider,"stage":"failed","error":str(exc)[:500]}
             reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_reservation"))
             refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_refund"))
-            if reserved and not refunded and int(job.credit_units or 0)>0:
+            purchased_reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_purchased_reservation"))
+            purchased_refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_purchased_refund"))
+            if (reserved and not refunded and int(job.legacy_credit_units or 0)>0) or (purchased_reserved and not purchased_refunded and (int(job.purchased_input_units or 0)>0 or int(job.purchased_output_units or 0)>0)):
                 wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.owner_user_id==job.shopper_id).with_for_update())
                 if wallet:
-                    refund=Decimal(int(job.credit_units)); wallet.balance=Decimal(str(wallet.balance))+refund
-                    db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=job.shopper_id,amount=refund,balance_after=wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for failed Virtual Try-On job"))
+                    legacy_refund=Decimal(int(job.legacy_credit_units or 0)) if reserved and not refunded else Decimal("0")
+                    if legacy_refund>0:
+                        wallet.balance=Decimal(str(wallet.balance))+legacy_refund
+                        db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=job.shopper_id,amount=legacy_refund,balance_after=wallet.balance,kind="tryon_refund",reference=job.id,description="Refund legacy assigned credits for failed Virtual Try-On job"))
+                    if purchased_reserved and not purchased_refunded:
+                        input_refund=int(job.purchased_input_units or 0)
+                        output_refund=int(job.purchased_output_units or 0)
+                        wallet.input_images_balance=int(wallet.input_images_balance or 0)+input_refund
+                        wallet.output_images_balance=int(wallet.output_images_balance or 0)+output_refund
+                        db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=job.shopper_id,amount=Decimal(output_refund),balance_after=wallet.balance,kind="tryon_purchased_refund",reference=job.id,description=f"Refund failed job: {input_refund} input and {output_refund} output image credits"))
             db.commit()
             _publish_job(job)
     finally:
