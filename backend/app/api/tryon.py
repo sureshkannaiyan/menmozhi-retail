@@ -379,7 +379,7 @@ def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=
     dest=_ai_wallet(db,target.id,lock=True)
     if user.role.code!="super_admin":
         source=_ai_wallet(db,user.id,lock=True)
-        if Decimal(str(source.balance))<amount: raise HTTPException(402,"Insufficient AI credits in your account")
+        if Decimal(str(source.balance))<amount: raise HTTPException(402,"Your retailer AI-credit wallet does not have enough credits to transfer. Ask the Super Admin to allocate credits to your retailer account first.")
         source.balance=Decimal(str(source.balance))-amount
         db.add(AICreditTransaction(wallet_id=source.id,actor_user_id=user.id,amount=-amount,balance_after=source.balance,kind="allocation_debit",reference=target.id,description=f"Allocated {amount} credits to {target.email}"))
     dest.balance=Decimal(str(dest.balance))+amount
