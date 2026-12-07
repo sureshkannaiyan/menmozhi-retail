@@ -75,7 +75,7 @@ export default function CategoryWorkspace(){
    </div>
   </div>
   {notice&&<div className="alert alert-success py-2">{notice}</div>}
-  {error&&!open&&<div className="alert alert-danger py-2">{error}</div>}
+  {error&&!open&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   <div className="panel-card">
    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
     <div><h5 className="mb-1">Product categories</h5><p className="text-muted mb-0 small">Edit opens a dedicated form so changes are easy to review before saving.</p></div>
