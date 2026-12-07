@@ -24,10 +24,12 @@ class TryOnCreditPricingTests(unittest.TestCase):
         self.assertEqual(quote["total_amount"], "7.43")
 
     def test_quote_rejects_zero_and_excessive_counts(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(HTTPException) as context:
             tryon_credit_quote(0, 1)
-        with self.assertRaises(Exception):
+        self.assertEqual(context.exception.status_code, 400)
+        with self.assertRaises(HTTPException) as context:
             tryon_credit_quote(1, 501)
+        self.assertEqual(context.exception.status_code, 400)
 
 
     def test_two_input_images_are_reserved_for_each_paid_output(self):
