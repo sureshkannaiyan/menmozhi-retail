@@ -378,10 +378,20 @@ async def create_job(
         raise HTTPException(503,"Try-On queue is unavailable; no quota or service credits were consumed")
     return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":free_pending+free_units,"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
+def can_read_tryon_job(job:TryOnJob,user:User,db:Session)->bool:
+    if job.shopper_id==user.id:
+        return True
+    if user.role.code not in ("admin","super_admin"):
+        return False
+    owner=db.get(User,job.shopper_id)
+    # A super administrator's own fitting history is private to that account.
+    return bool(owner and owner.role.code!="super_admin")
+
+
 @router.get("/jobs/{job_id}")
 def job_status(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
-    if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
+    if not job or not can_read_tryon_job(job,user,db): raise HTTPException(404,"Job not found")
     urls={v:f"/tryon/jobs/{job.id}/results/{v}" for v in (job.result_images or {})}
     if not urls and job.result_image_path: urls={"front":f"/tryon/jobs/{job.id}/result"}
     provider=job.provider_usage or {}
@@ -393,7 +403,7 @@ def job_status(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
 @router.get("/jobs/{job_id}/events")
 def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
-    if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")):
+    if not job or not can_read_tryon_job(job,user,db):
         raise HTTPException(404,"Job not found")
     urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
     if not urls and job.result_image_path:
@@ -455,7 +465,14 @@ def tryon_history(
         date_filters.append(func.date(TryOnJob.created_at)<=end)
     is_retail_admin=user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"orders.view")
     filters=list(date_filters)
-    if not is_retail_admin:
+    if user.role.code=="super_admin":
+        # Super Admin sees only their own fittings; their history is never exposed
+        # through a shared retailer history listing.
+        filters.append(TryOnJob.shopper_id==user.id)
+    elif is_retail_admin:
+        super_admin_ids=select(User.id).join(Role,User.role_id==Role.id).where(Role.code=="super_admin")
+        filters.append(TryOnJob.shopper_id.notin_(super_admin_ids))
+    else:
         filters.append(TryOnJob.shopper_id==user.id)
     count_query=select(func.count(TryOnJob.id)).where(*filters)
     query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id).where(*filters)
