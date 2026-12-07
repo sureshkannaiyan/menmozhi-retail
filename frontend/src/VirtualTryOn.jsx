@@ -55,7 +55,7 @@ export default function VirtualTryOn(){
  }
  async function checkJobStatus(){
   if(!job?.job_id)return;setCheckingStatus(true);
-  try{const {data}=await api.get(`/tryon/jobs/${job.job_id}`);setJob(data);if(['succeeded','failed'].includes(data.status))setPollTimedOut(false)}
+  try{const {data}=await api.get(`/tryon/jobs/${job.job_id}`);setJob(data);setPollTimedOut(false);if(['succeeded','failed'].includes(data.status))api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{})}
   catch(e){setError(e.response?.data?.detail||'Unable to check the generation status. Please retry.')}
   finally{setCheckingStatus(false)}
  }
