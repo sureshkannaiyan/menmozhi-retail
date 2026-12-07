@@ -185,7 +185,11 @@ def heartbeat(request:Request,user:User=Depends(current_user),db:Session=Depends
     return {"ok":True,"last_seen_at":now}
 @router.post('/auth/logout')
 def logout(user:User=Depends(current_user),db:Session=Depends(get_db),request:Request=None):
-    sessions=db.scalars(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))).all()
+    query=select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))
+    session_id=request.headers.get('x-session-id') if request else None
+    if session_id:
+        query=query.where(UserSession.id==session_id)
+    sessions=db.scalars(query).all()
     revoked_at=datetime.now(timezone.utc)
     for s in sessions:
         s.revoked_at=revoked_at
