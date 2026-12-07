@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import allow_roles, current_user, has_permission
 from app.services.payment_accounts import menmozhi_credentials, save_retailer_credentials, retailer_credentials
+from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.models import BusinessSetting, User, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
 router=APIRouter(tags=['Analytics, GST & AI Billing'])
 STAFF=('admin','super_admin','manager','staff')
@@ -121,31 +122,43 @@ async def menmozhi_credit_webhook(request:Request,db:Session=Depends(get_db),sig
         event=__import__('json').loads(body.decode('utf-8'))
     except Exception:
         raise HTTPException(400,'Invalid webhook payload')
-    if event.get('event') != 'payment.captured':
+    event_type=str(event.get('event') or 'unknown')
+    event_id,digest=event_identity(body,request.headers.get('X-Razorpay-Event-Id'))
+    ledger,duplicate=begin_webhook(db,'razorpay_menmozhi',event_id,event_type,digest)
+    if duplicate:
+        return {'received':True,'duplicate':True}
+    if event_type != 'payment.captured':
+        finish_webhook(db,ledger,'ignored')
         return {'received':True,'ignored':True}
     entity=(event.get('payload',{}).get('payment',{}).get('entity') or event.get('payload',{}).get('order',{}).get('entity') or {})
     order_id=entity.get('order_id')
     if not order_id:
+        finish_webhook(db,ledger,'ignored','No payment order ID')
         return {'received':True,'ignored':True,'reason':'No payment order ID'}
     purchase=db.scalar(select(ClientCreditPurchase).where(ClientCreditPurchase.gateway_order_id==order_id).with_for_update())
     if not purchase:
+        finish_webhook(db,ledger,'ignored','Not a Menmozhi hit-credit purchase')
         return {'received':True,'ignored':True,'reason':'Not a Menmozhi hit-credit purchase'}
     if purchase.status=='paid':
+        finish_webhook(db,ledger,'processed')
         return {'received':True,'already_credited':True}
     payment_id=entity.get('id')
     if not payment_id or entity.get('status')!='captured':
+        finish_webhook(db,ledger,'ignored','Payment is not captured')
         return {'received':True,'ignored':True,'reason':'Payment is not captured'}
     expected_amount=int(Decimal(str(purchase.amount))*100)
     if int(entity.get('amount',-1))!=expected_amount or entity.get('currency')!='INR':
+        finish_webhook(db,ledger,'failed','Payment amount or currency does not match the hit purchase')
         raise HTTPException(409,'Webhook payment amount or currency does not match the hit purchase')
     wallet=db.scalar(select(ClientServiceWallet).where(ClientServiceWallet.id==purchase.wallet_id).with_for_update())
     if not wallet:
+        finish_webhook(db,ledger,'failed','Hit-credit wallet not found')
         raise HTTPException(409,'Hit-credit wallet not found')
-    # The unique gateway_payment_id constraint prevents one payment being applied twice.
     wallet.balance=Decimal(str(wallet.balance))+Decimal(str(purchase.credits))
     purchase.gateway_payment_id=payment_id; purchase.status='paid'
     db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=purchase.credits,balance_after=wallet.balance,kind='purchase',reference=payment_id,description='Razorpay hit-credit purchase from Menmozhi Technologies'))
     db.commit()
+    finish_webhook(db,ledger,'processed')
     return {'received':True,'credited':True,'credits_added':d(purchase.credits)}
 
 @router.post('/billing/subscriptions')
