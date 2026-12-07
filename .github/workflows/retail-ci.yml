@@ -50,4 +50,4 @@ jobs:
       - name: Compile application and migrations
         run: python -m compileall -q app alembic
       - name: Import application and webhook models
-        run: python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
+        run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
