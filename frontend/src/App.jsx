@@ -12,11 +12,12 @@ import StorefrontSettings from './StorefrontSettings';
 import NotificationCenter from './NotificationCenter';
 import ReviewsWorkspace from './ReviewsWorkspace';
 import AICreditsWorkspace from './AICreditsWorkspace';
+import CategoryWorkspace from './CategoryWorkspace';
 import Pagination from './Pagination';
 import {useEffect,useRef,useState} from 'react';
-import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck} from 'lucide-react';
+import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck} from 'lucide-react';
 import {api,useAuth} from './store/auth';
-const nav=[['Overview',LayoutDashboard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Products',Package],['Inventory',Boxes],['Orders',ShoppingBag],['Billing',CreditCard],['CRM',Users],['Live Operations',Activity],['Reports',ChartNoAxesCombined],['AI Credits',CreditCard],['Settings',Settings]];
+const nav=[['Overview',LayoutDashboard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Products',Package],['Categories',Tags],['Inventory',Boxes],['Orders',ShoppingBag],['Billing',CreditCard],['CRM',Users],['Live Operations',Activity],['Reports',ChartNoAxesCombined],['AI Credits',CreditCard],['Settings',Settings]];
 function Login(){
  const login=useAuth(s=>s.login),loading=useAuth(s=>s.loading);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(null),[answer,setAnswer]=useState(''),[mode,setMode]=useState('login'),[otp,setOtp]=useState(''),[newPassword,setNewPassword]=useState(''),[message,setMessage]=useState('');
@@ -53,6 +54,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='Reviews'&&user.role==='super_admin'&&<ReviewsWorkspace/>}
 {active==='Reports'&&<AnalyticsWorkspace/>}
 {active==='AI Credits'&&<AICreditsWorkspace/>}
+{active==='Categories'&&<CategoryWorkspace/>}
 {active==='Settings'&&<StorefrontSettings/>}
 {active==='Overview'&&<><div className="welcome-row"><div><h3>Good day, {user.full_name.split(' ')[0]}</h3><p>Here’s what’s happening in your retail workspace.</p></div><span className="date-pill">{new Date().toLocaleDateString('en-IN',{weekday:'short',day:'2-digit',month:'short',year:'numeric'})}</span></div><div className="row g-3 mb-4">{[['Active Users',summary?.active_users??'—','Registered enabled accounts'],['Live Sessions',summary?.active_sessions??'—','Active in the last 5 minutes'],['Active Branches',summary?.active_branches??'—','Configured retail locations']].map(([t,v,s])=><div className="col-md-4" key={t}><div className="metric-card"><div className="metric-title">{t}</div><div className="metric-value">{v}</div><div className="metric-sub">{s}</div></div></div>)}</div><div className="row g-3"><div className="col-lg-7"><div className="panel-card"><div className="panel-heading"><div><h6>Getting started</h6><p>Set up your retail business workspace</p></div><span className="status-chip">Phase 1</span></div>{['Complete business profile','Add branches and warehouses','Create staff accounts and assign permissions','Configure catalogue and inventory'].map((x,i)=><div className="setup-line" key={x}><span className="step-no">{i+1}</span>{x}<span className="text-muted ms-auto">{i<2?'Start':'Manage'}</span></div>)}</div></div><div className="col-lg-5"><div className="panel-card"><div className="panel-heading"><div><h6>System health</h6><p>Application dependencies</p></div><ShieldCheck color="#1caa72"/></div>{['api','database','valkey'].map(k=><div className="health-line" key={k}><span>{k.toUpperCase()}</span><span className={`health-state ${health?.[k]==='healthy'?'good':''}`}>{health?.[k]||'Checking'}</span></div>)}</div></div></div></>}
 {active==='Business Profile'&&<div className="panel-card form-panel"><h5>Business identity</h5><p>Configure the business details displayed across the retail experience.</p><form onSubmit={saveBusiness}><div className="row g-3">{[['display_name','Business display name'],['legal_name','Registered legal name'],['tagline','Tagline'],['email','Business email'],['phone','Phone'],['website','Website'],['gstin','GSTIN'],['currency','Currency'],['timezone','Business timezone']].map(([k,l])=><div className="col-md-6" key={k}><label>{l}</label><input className="form-control" value={business[k]||''} onChange={e=>setBusiness({...business,[k]:e.target.value})}/></div>)}</div><button className="btn btn-primary mt-4">Save business profile</button></form></div>}
@@ -63,7 +65,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='Inventory'&&<ProductWorkspace branches={branches} mode="inventory" notify={setNotice}/>}
 {active==='Orders'&&<OrdersWorkspace/>}
 {active==='Billing'&&<BillingWorkspace/>} 
-{!['Overview','Business Profile','Branches','Users & Roles','Products','Inventory','Orders','Billing','CRM','Live Operations','Reports','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card"><h4>{active}</h4><p className="text-muted mb-0">This section is not available for the current account or route.</p></div>}
+{!['Overview','Business Profile','Branches','Users & Roles','Products','Categories','Inventory','Orders','Billing','CRM','Live Operations','Reports','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card"><h4>{active}</h4><p className="text-muted mb-0">This section is not available for the current account or route.</p></div>}
 </div></main></div>}
 
 function ProductWorkspace({branches,mode,notify}){
