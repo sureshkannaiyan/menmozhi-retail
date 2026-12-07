@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from PIL import Image
 
-from app.services.tryon_worker import add_brand_watermark, build_tryon_prompt
+from app.services.tryon_prompts import add_brand_watermark, build_tryon_prompt
 
 
 class TryOnPromptTests(unittest.TestCase):
