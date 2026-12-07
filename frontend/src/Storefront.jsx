@@ -1,7 +1,7 @@
 import ProfileMenu from './ProfileMenu';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Search,ShoppingBag,Heart,ArrowLeft,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Info,MonitorPlay} from 'lucide-react';
+import {Search,ShoppingBag,Heart,ArrowLeft,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Info,MonitorPlay,ClipboardList,UserRound} from 'lucide-react';
 import './storefront.css';
 import HomePage from './HomePage';
 import ProductReviews from './ProductReviews';
@@ -17,6 +17,8 @@ export default function Storefront(){
  useEffect(()=>{const node=loadMoreRef.current;if(!node||loading||loadingMore||products.length>=total)return;const observer=new IntersectionObserver(entries=>{if(entries[0].isIntersecting){setLoadingMore(true);setPage(p=>p+1)}},{rootMargin:'500px'});observer.observe(node);return()=>observer.disconnect()},[loading,loadingMore,products.length,total]);
  useEffect(()=>{localStorage.setItem('menmozhi_shop_cart',JSON.stringify(cart))},[cart]);useEffect(()=>{localStorage.setItem('menmozhi_shop_wishlist',JSON.stringify(wishlist))},[wishlist]);
  const biz=config.business||{},branding=config.branding||{},home=config.homepage||{},currency=config.currency||'INR';
+ const shopBrandName=(biz.display_name||'Retail Showroom').trim();
+ const compactShopBrandName=shopBrandName.split(/\s+/)[0]||'Store';
  useEffect(()=>{if(biz.display_name)document.title=`${biz.display_name} | Online Store`;let icon=document.querySelector('link[rel=icon]');if(!icon){icon=document.createElement('link');icon.rel='icon';document.head.appendChild(icon)}if(branding.logo_url)icon.href=image(branding.logo_url);},[biz.display_name,branding.logo_url]);
  const cartCount=cart.reduce((s,x)=>s+x.quantity,0),cartTotal=cart.reduce((s,x)=>s+Number(x.price)*x.quantity,0);
  async function openProduct(p){setQty(1);setZoom(1);setActiveImage(0);setSelectedVariant(null);try{const {data}=await api.get(`/storefront/products/${p.id}`,{params:{branch_id:branch||undefined}});setSelected(data);setSelectedVariant(data.variants?.find(v=>v.attributes?.color||v.attributes?.color_label)||null)}catch{setSelected(p)}}
@@ -37,7 +39,20 @@ export default function Storefront(){
  }
  const featured=products.slice(0,4);
  return <div className="shop-shell" style={{'--shop-primary':branding.primary_color||'#2456a6','--shop-accent':branding.accent_color||'#65a8e8'}}>
- <header className="shop-header"><button className="shop-brand" onClick={()=>{setSelected(null);window.scrollTo({top:0,behavior:'smooth'})}}>{branding.logo_url?<img className="shop-logo-image" src={image(branding.logo_url)} alt={`${biz.display_name||'Store'} logo`}/>:<span className="shop-logo">{biz.display_name?.[0]||'M'}</span>}<span><b>{biz.display_name||'Retail Showroom'}</b><small>{biz.tagline||'Discover something special'}</small></span></button><div className="shop-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products, brands and collections"/></div><div className="shop-actions"><button className="shop-kiosk-link" onClick={()=>window.location.href='/kiosk'}><MonitorPlay size={17}/><span>Kiosk Mode</span></button>{token?<button onClick={()=>window.location.href='/my-orders'}><span>Orders</span></button>:<button onClick={()=>window.location.href='/login'}><span>Sign in</span></button>}<button onClick={()=>setCartOpen(true)}><ShoppingBag/><span>Cart</span><i>{cartCount}</i></button><button onClick={()=>setNotice(wishlist.length?`${wishlist.length} saved items`:'Your wishlist is empty')}><Heart/><span>Wishlist</span><i>{wishlist.length}</i></button>{token&&<ProfileMenu/>}</div></header>
+ <header className="shop-header">
+  <button className="shop-brand" aria-label={shopBrandName} title={shopBrandName} onClick={()=>{setSelected(null);window.scrollTo({top:0,behavior:'smooth'})}}>
+   {branding.logo_url?<img className="shop-logo-image" src={image(branding.logo_url)} alt={`${shopBrandName} logo`}/>:<span className="shop-logo">{shopBrandName[0]||'M'}</span>}
+   <span className="shop-brand-copy"><b className="shop-brand-name-full">{shopBrandName}</b><b className="shop-brand-name-compact">{compactShopBrandName}</b><small>{biz.tagline||'Discover something special'}</small></span>
+  </button>
+  <div className="shop-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products, brands and collections" aria-label="Search products, brands and collections"/></div>
+  <nav className="shop-actions" aria-label="Store navigation">
+   <button className="shop-kiosk-link" type="button" aria-label="Kiosk Mode" title="Kiosk Mode" onClick={()=>window.location.href='/kiosk'}><MonitorPlay size={18}/><span>Kiosk Mode</span></button>
+   {token?<button className="shop-orders-link" type="button" aria-label="Orders" title="Orders" onClick={()=>window.location.href='/my-orders'}><ClipboardList size={19}/><span>Orders</span></button>:<button className="shop-orders-link" type="button" aria-label="Sign in" title="Sign in" onClick={()=>window.location.href='/login'}><UserRound size={19}/><span>Sign in</span></button>}
+   <button className="shop-cart-link" type="button" aria-label={`Cart, ${cartCount} items`} title="Cart" onClick={()=>setCartOpen(true)}><ShoppingBag size={20}/><span>Cart</span><i>{cartCount}</i></button>
+   <button className="shop-wishlist-link" type="button" aria-label={`Wishlist, ${wishlist.length} items`} title="Wishlist" onClick={()=>setNotice(wishlist.length?`${wishlist.length} saved items`:'Your wishlist is empty')}><Heart size={20}/><span>Wishlist</span><i>{wishlist.length}</i></button>
+   {token&&<ProfileMenu/>}
+  </nav>
+ </header>
  {!selected?<><HomePage business={biz} branding={branding} settings={home} onExplore={()=>document.getElementById('shop-products')?.scrollIntoView({behavior:'smooth'})}/>
  <main id="shop-products" className="shop-main"><div className="shop-section-title"><div><small>SHOP OUR RANGE</small><h2>Explore products</h2><p>{total} products available</p></div><div className="shop-sort"><SlidersHorizontal size={16}/><select value={sort} onChange={e=>setSort(e.target.value)}><option value="newest">Newest first</option><option value="price_low">Price: low to high</option><option value="price_high">Price: high to low</option></select></div></div>
  <div className="shop-toolbar"><div className="shop-categories"><button className={!category?'active':''} onClick={()=>setCategory('')}>All products</button>{categories.map(c=><button key={c.id} className={category===c.id?'active':''} onClick={()=>setCategory(c.id)}>{c.name}</button>)}</div><div className="shop-filters"><select value={branch} onChange={e=>setBranch(e.target.value)}><option value="">All branches</option>{branches.map(b=><option key={b.id} value={b.id}>{b.name}{b.city?` · ${b.city}`:''}</option>)}</select><select value={stock} onChange={e=>setStock(e.target.value)}><option value="">Any availability</option><option value="in_stock">In stock</option><option value="out_of_stock">Out of stock</option></select></div></div>
