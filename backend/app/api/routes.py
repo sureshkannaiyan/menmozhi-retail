@@ -91,7 +91,7 @@ def login(data:LoginIn,request:Request,db:Session=Depends(get_db)):
     device_type=classify_device_type(request.headers.get('user-agent'),request.headers.get('x-device-type'),request.headers.get('x-device-mode'))
     session=UserSession(user_id=user.id,refresh_token_hash=sha256(raw.encode()).hexdigest(),device=request.headers.get('x-device-name','Web browser'),device_type=device_type,ip_address=request.client.host if request.client else None,user_agent=request.headers.get('user-agent'),expires_at=datetime.now(timezone.utc)+timedelta(days=settings.REFRESH_TOKEN_DAYS))
     db.add(session); audit(db,user,'auth.login','user',user.id,request=request); db.commit()
-    return TokenOut(access_token=create_access_token(user.id,user.role.code),refresh_token=raw,user=user_out(user))
+    return TokenOut(access_token=create_access_token(user.id,user.role.code),refresh_token=raw,user=user_out(user),session_id=session.id)
 @router.post('/auth/otp/request')
 def request_otp(data: OtpRequestIn, request: Request, db: Session = Depends(get_db)):
     email = data.email.lower(); user = db.scalar(select(User).where(User.email == email))
@@ -167,9 +167,13 @@ def change_profile_password(data:dict, user:User=Depends(current_user), db:Sessi
     return {"ok":True,"message":"Password updated. Please sign in again."}
 
 @router.post('/auth/heartbeat')
-def heartbeat(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def heartbeat(request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     now=datetime.now(timezone.utc)
-    s=db.scalar(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None),UserSession.expires_at>now).order_by(UserSession.last_seen_at.desc()))
+    query=select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None),UserSession.expires_at>now)
+    session_id=request.headers.get('x-session-id')
+    if session_id:
+        query=query.where(UserSession.id==session_id)
+    s=db.scalar(query.order_by(UserSession.last_seen_at.desc()))
     if s:
         s.last_seen_at=now
         db.commit()
