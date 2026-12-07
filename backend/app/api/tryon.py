@@ -329,32 +329,63 @@ async def create_job(
             raise HTTPException(402,"Retailer service credits are insufficient for the selected views. Please contact the store.")
 
     ai_wallet=None
-    required_credits=Decimal(paid_units)
+    legacy_paid_units=0
+    purchased_units=0
     if paid_units>0:
         ai_wallet=_ai_wallet(db,user.id,lock=True)
-        if Decimal(str(ai_wallet.balance))<required_credits:
+        purchased_units=min(
+            paid_units,
+            max(0,int(ai_wallet.input_images_balance or 0)),
+            max(0,int(ai_wallet.output_images_balance or 0)),
+        )
+        legacy_paid_units=paid_units-purchased_units
+        legacy_balance=Decimal(str(ai_wallet.balance))
+        if legacy_balance<Decimal(legacy_paid_units):
             for f in saved: f.unlink(missing_ok=True)
-            reason=("Super Admin has no daily cap, but each generated image requires an allocated AI credit." if is_super_admin else ("Retailer Admin and staff accounts use allocated AI credits for every image. Ask the Super Admin to top up this account." if not has_daily_allowance else "Your nine included daily images are used. Ask the retailer to allocate additional AI credits."))
-            raise HTTPException(402,detail={"message":reason,"required":str(required_credits),"available":str(ai_wallet.balance),"daily_remaining":free_remaining})
+            needed_purchased=paid_units-purchased_units
+            raise HTTPException(402,detail={
+                "message":"Your assigned Virtual Try-On credits have been used. Add image credits to continue.",
+                "required":str(paid_units),
+                "available":str(ai_wallet.balance),
+                "daily_remaining":free_remaining,
+                "available_input_images":int(ai_wallet.input_images_balance or 0),
+                "available_output_images":int(ai_wallet.output_images_balance or 0),
+                "required_input_images":needed_purchased,
+                "required_output_images":needed_purchased,
+                "top_up_required":True,
+            })
     first_path=uploads[views[0]]
-    job=TryOnJob(shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
+    job=TryOnJob(
+        shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
-        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,quota_date=today)
+        photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
+        legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_units,purchased_output_units=purchased_units,
+        input_image_count=len(views),output_image_count=len(views),quota_date=today
+    )
     db.add(job); db.flush()
-    if paid_units and ai_wallet:
-        ai_wallet.balance=Decimal(str(ai_wallet.balance))-required_credits
-        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-required_credits,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {paid_units} paid Virtual Try-On credit(s) beyond the daily allowance"))
+    if legacy_paid_units and ai_wallet:
+        legacy_charge=Decimal(legacy_paid_units)
+        ai_wallet.balance=Decimal(str(ai_wallet.balance))-legacy_charge
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-legacy_charge,balance_after=ai_wallet.balance,kind="tryon_reservation",reference=job.id,description=f"Reserved {legacy_paid_units} legacy assigned Try-On image credit(s)"))
+    if purchased_units and ai_wallet:
+        ai_wallet.input_images_balance=max(0,int(ai_wallet.input_images_balance or 0)-purchased_units)
+        ai_wallet.output_images_balance=max(0,int(ai_wallet.output_images_balance or 0)-purchased_units)
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-Decimal(purchased_units),balance_after=ai_wallet.balance,kind="tryon_purchased_reservation",reference=job.id,description=f"Reserved {purchased_units} purchased input and {purchased_units} purchased output image credit(s)"))
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
         q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
     except Exception:
         job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
-        refund=Decimal(job.credit_units or 0)
-        if refund > 0:
-            refund_wallet=_ai_wallet(db,user.id,lock=True)
-            refund_wallet.balance=Decimal(str(refund_wallet.balance))+refund
-            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        refund_wallet=_ai_wallet(db,user.id,lock=True)
+        legacy_refund=Decimal(job.legacy_credit_units or 0)
+        if legacy_refund>0:
+            refund_wallet.balance=Decimal(str(refund_wallet.balance))+legacy_refund
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=legacy_refund,balance_after=refund_wallet.balance,kind="tryon_refund",reference=job.id,description="Refund for unavailable processing queue"))
+        if int(job.purchased_input_units or 0)>0 or int(job.purchased_output_units or 0)>0:
+            refund_wallet.input_images_balance=int(refund_wallet.input_images_balance or 0)+int(job.purchased_input_units or 0)
+            refund_wallet.output_images_balance=int(refund_wallet.output_images_balance or 0)+int(job.purchased_output_units or 0)
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=Decimal(int(job.purchased_output_units or 0)),balance_after=refund_wallet.balance,kind="tryon_purchased_refund",reference=job.id,description="Refund purchased input/output image credits because the processing queue was unavailable"))
         db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
@@ -457,11 +488,15 @@ def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     has_daily_allowance=user.role.code=="customer"
     is_wallet_only=not has_daily_allowance and not is_super_admin
     remaining=max(0,cfg.daily_limit-used-pending) if has_daily_allowance else 0
-    available_views=remaining+int(wallet.balance) if has_daily_allowance else int(wallet.balance)
+    purchased_views=min(int(wallet.input_images_balance or 0),int(wallet.output_images_balance or 0))
+    available_views=remaining+int(wallet.balance)+purchased_views if has_daily_allowance else int(wallet.balance)+purchased_views
     db.commit()
     return {"date":str(today),"daily_limit":cfg.daily_limit if has_daily_allowance else None,
             "used":used if has_daily_allowance else 0,"pending":pending if has_daily_allowance else 0,
             "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
+            "input_images_balance":int(wallet.input_images_balance or 0),
+            "output_images_balance":int(wallet.output_images_balance or 0),
+            "is_guest":user.email.endswith("@guest.menmozhi.invalid"),
             "is_unlimited_daily":is_super_admin,"is_wallet_only":is_wallet_only}
 
 
