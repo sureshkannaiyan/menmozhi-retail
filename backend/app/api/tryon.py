@@ -423,7 +423,7 @@ def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
 @router.get("/jobs/{job_id}/results/{view}")
 def job_view_result(job_id:str,view:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
-    if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
+    if not job or not can_read_tryon_job(job,user,db): raise HTTPException(404,"Job not found")
     path=(job.result_images or {}).get(view)
     if not path: raise HTTPException(404,"Try-On view is not available")
     result=Path(path).resolve(); allowed=TRYON_RESULTS.resolve()
@@ -433,7 +433,7 @@ def job_view_result(job_id:str,view:str,user:User=Depends(tryon_actor),db:Sessio
 @router.get("/jobs/{job_id}/result")
 def job_result(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
-    if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
+    if not job or not can_read_tryon_job(job,user,db): raise HTTPException(404,"Job not found")
     if job.status!="succeeded" or not job.result_image_path: raise HTTPException(404,"Try-On result is not available")
     result=Path(job.result_image_path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
