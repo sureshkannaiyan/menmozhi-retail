@@ -31,6 +31,8 @@ def retailer_owner_id(user):
 def require_product_owner(product,user,*,allow_shared_read=False):
     if user.role.code == "super_admin":
         return
+    if user.role.code == "customer" and product.status=="approved" and product.is_published:
+        return
     owner=retailer_owner_id(user)
     if product.retailer_id == owner and owner:
         return
