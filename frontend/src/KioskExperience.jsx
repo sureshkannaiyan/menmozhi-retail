@@ -134,7 +134,7 @@ export default function KioskExperience(){
  },[stream]);
 
  const business=config.business||{};
- const shortBusinessName=String(business.display_name||'Menmozhi').trim().split(/\\s+/)[0]||'Menmozhi';
+ const shortBusinessName=String(business.display_name||'Menmozhi').trim().split(/\s+/)[0]||'Menmozhi';
  const branding=config.branding||{};
  useEffect(()=>{document.title=`${shortBusinessName} | Kiosk`;},[shortBusinessName]);
  const currency=config.currency||'INR';
