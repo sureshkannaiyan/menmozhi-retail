@@ -1,10 +1,49 @@
 import {useEffect,useState} from 'react';
 import {Bell,CheckCheck,ShoppingBag} from 'lucide-react';
-import {api} from './store/auth';
+import {api,useAuth} from './store/auth';
 export default function NotificationCenter({onOpenOrders}){
  const [open,setOpen]=useState(false),[items,setItems]=useState([]),[unread,setUnread]=useState(0),[error,setError]=useState('');
  async function load(){try{const {data}=await api.get('/commerce/admin/notifications',{params:{limit:30}});setItems(data.items||[]);setUnread(data.unread_count||0);setError('')}catch(e){setError(e.response?.data?.detail||'Unable to load notifications')}}
- useEffect(()=>{load();const timer=setInterval(()=>{if(document.visibilityState==='visible')load()},60000);const onVisibility=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',onVisibility);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onVisibility)}},[]);
+ useEffect(()=>{
+  load();
+  let active=true,controller=null,retryTimer=null,fallbackTimer=null,failures=0;
+  const base=(import.meta.env.VITE_API_URL||'/api/v1').replace(/\\/$/,'');
+  const pause=ms=>new Promise(resolve=>{retryTimer=setTimeout(resolve,ms)});
+  async function connect(){
+   while(active){
+    try{
+     controller=new AbortController();
+     const token=useAuth.getState().token;
+     const response=await fetch(`${base}/commerce/admin/notifications/events`,{
+      headers:{Authorization:`Bearer ${token}`,Accept:'text/event-stream'},signal:controller.signal
+     });
+     if(!response.ok||!response.body)throw new Error(`Notification event stream unavailable (${response.status})`);
+     failures=0;
+     if(fallbackTimer){clearInterval(fallbackTimer);fallbackTimer=null}
+     const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='';
+     while(active){
+      const {value,done}=await reader.read();if(done)break;
+      buffer+=decoder.decode(value,{stream:true});let boundary;
+      while((boundary=buffer.indexOf('\\n\\n'))>=0){
+       const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
+       const event=(frame.split('\\n').find(line=>line.startsWith('event:'))||'').slice(6).trim();
+       const data=frame.split('\\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).join('\\n');
+       if(data&&['notification','notification_delivery'].includes(event))load();
+      }
+     }
+     try{reader.releaseLock()}catch{}
+     if(active)throw new Error('Notification event stream closed');
+    }catch(error){
+     if(!active||error?.name==='AbortError')return;
+     failures+=1;
+     if(failures>=3&&!fallbackTimer)fallbackTimer=setInterval(()=>{if(document.visibilityState==='visible')load()},60000);
+     await pause(Math.min(15000,1500*failures));
+    }
+   }
+  }
+  connect();
+  return()=>{active=false;controller?.abort();clearTimeout(retryTimer);if(fallbackTimer)clearInterval(fallbackTimer)};
+ },[]);
  useEffect(()=>{if(open)load()},[open]);
  async function markRead(n){try{await api.patch(`/commerce/admin/notifications/${n.id}/read`);await load();setOpen(false);onOpenOrders?.()}catch(e){setError(e.response?.data?.detail||'Unable to update notification')}}
  async function readAll(){try{await api.post('/commerce/admin/notifications/read-all');await load()}catch(e){setError('Unable to mark notifications read')}}
