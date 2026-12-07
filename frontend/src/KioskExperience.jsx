@@ -24,6 +24,7 @@ export default function KioskExperience(){
  const [notice,setNotice]=useState('');
  const [physicalImage,setPhysicalImage]=useState(null);
  const [source,setSource]=useState('catalogue');
+ const [kioskOutputMode,setKioskOutputMode]=useState('single');
  const [cartCount,setCartCount]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]').reduce((n,x)=>n+Number(x.quantity||0),0));
  const [loading,setLoading]=useState(true);
 
@@ -95,10 +96,10 @@ export default function KioskExperience(){
   if(source==='catalogue'){
    if(!selected)return;
    if(!selected.vto_eligible){setNotice('This catalogue item is not enabled for Virtual Try-On.');return}
-   window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}&mode=kiosk`;
+   window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;
    return;
   }
-  if(!physicalImage){window.location.href='/try-on?source=physical&mode=kiosk';return}
+  if(!physicalImage){window.location.href=`/try-on?source=physical&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;return}
   try{
    const dataUrl=await new Promise((resolve,reject)=>{
     const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Unable to prepare the physical product image.'));reader.readAsDataURL(physicalImage);
@@ -111,7 +112,7 @@ export default function KioskExperience(){
    const compact=canvas.toDataURL('image/jpeg',.78);
    if(compact.length>3_500_000)throw new Error('Physical product image is too large. Please upload a smaller photo (under 2.5 MB).');
    sessionStorage.setItem('menmozhi_kiosk_garment',JSON.stringify({name:physicalImage.name,data:compact}));
-   window.location.href='/try-on?source=physical&mode=kiosk';
+   window.location.href=`/try-on?source=physical&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;
   }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
  }
  function selectProduct(product){setSelected(product);setSelectedVariant(product?.variants?.find(v=>v.in_stock!==false)||product?.variants?.[0]||null);setDetailsOpen(false);setNotice('')}
@@ -162,11 +163,11 @@ export default function KioskExperience(){
      {selected&&<div className="kiosk-camera-selected-product"><img src={image||undefined} alt={selected.name}/><span><b>{selected.name}</b><small>{money(selected.selling_price,currency)}</small></span><button type="button" onClick={()=>setDetailsOpen(true)} aria-label="Product details"><Info size={18}/></button></div>}
     </div>
     <div className="kiosk-mode-actions">
-     <button type="button" className="kiosk-mode-pill" onClick={()=>setNotice('Single-view fitting uses the front camera view.')}> <span className="kiosk-user-icon">◉</span> Single View</button>
-     <button type="button" className="kiosk-mode-pill" onClick={()=>setNotice('Multiple-view fitting is available from the Virtual Try-On screen.')}> <span className="kiosk-multi-icon">◎</span> Multiple Views <small>Front · Left · Right · Back</small></button>
+     <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='single'?'chosen':''}`} onClick={()=>setKioskOutputMode('single')}> <span className="kiosk-user-icon">◉</span> Single View</button>
+     <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='four'?'chosen':''}`} onClick={()=>setKioskOutputMode('four')}> <span className="kiosk-multi-icon">◎</span> Multiple Views <small>Front · Left · Right · Back</small></button>
     </div>
     <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!physicalImage}><Camera size={30}/> <b>Try-On</b><span>→</span></button>
-    {!token&&<div className="kiosk-auth-hint">Sign in to your customer account before generating and saving Virtual Try-On results. <button type="button" onClick={()=>window.location.href='/login?mode=kiosk'}>Sign in</button></div>}
+    {!token&&<div className="kiosk-auth-hint">No sign-in required. Your fitting previews and credits stay with this kiosk browser session.</div>}
     {cameraError&&<div className="kiosk-camera-error">{cameraError}</div>}
    </section>
 
