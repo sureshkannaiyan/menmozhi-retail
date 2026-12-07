@@ -142,9 +142,7 @@ def list_packages(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_
 def get_retailer_gateway(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
     tenant_id=user.retailer_id or user.id
     row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==f'retailer_razorpay:{tenant_id}'))
-    if row is None:
-        row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='retailer_razorpay'))
-    v=row.value if row else {}
+     v=row.value if row else {}
     return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
 
 @router.put('/billing/razorpay/config')
