@@ -67,6 +67,7 @@ export default function KioskExperience(){
  const [topupBusy,setTopupBusy]=useState(false);
  const [topupError,setTopupError]=useState('');
  const [productDetailsOpen,setProductDetailsOpen]=useState(false);
+ const [selectProductPrompt,setSelectProductPrompt]=useState(false);
 
  useEffect(()=>{
   let active=true;
@@ -78,8 +79,8 @@ export default function KioskExperience(){
    const list=items.data.items||[];
    setConfig(cfg.data||{});
    setProducts(list);
-   setSelected(list[0]||null);
-   setSelectedVariant(list[0]?.variants?.find(v=>v.in_stock!==false)||list[0]?.variants?.[0]||null);
+   setSelected(null);
+   setSelectedVariant(null);
   }).catch(()=>{if(active)setNotice('Unable to load the catalogue. Please refresh the kiosk.')})
    .finally(()=>{if(active)setLoading(false)});
   return()=>{active=false};
@@ -290,11 +291,19 @@ export default function KioskExperience(){
    checkout.open();setTopupBusy(false);
   }catch(e){setTopupError(e.response?.data?.detail||e.message||'Unable to start payment.');setTopupBusy(false)}
  }
- async function submitTryOn(){
-  setTryonError('');setTryonBusy(true);
+ async function backToLiveWebcam(){
+   setTryonError('');setJob(null);setJobStartedAt(0);setResultSources({});
+   const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
+   if(activeTracks.length)return;
+   await startCamera(deviceId);
+  }
+  async function submitTryOn(){
+  setTryonError('');
+  if(source==='catalogue'&&!selected){setSelectProductPrompt(true);return}
+  if(source==='catalogue'&&selected&&!selected.vto_eligible){setTryonError('This catalogue item is not enabled for Virtual Try-On. Choose another product or use In-store capture.');return}
+  setTryonBusy(true);
   try{
    if(!consent?.ai_photo_processing)throw new Error('Accept photo-processing permission before starting Virtual Try-On.');
-   if(source==='catalogue'&&(!selected||!selected.vto_eligible))throw new Error('Select a catalogue item enabled for Virtual Try-On, or choose In-store capture.');
    const missing=views.filter(view=>!photos[view]);
    if(missing.length)throw new Error(`Capture the following views first: ${missing.map(view=>VIEW_LABEL[view]).join(', ')}.`);
    const body=new FormData();
@@ -370,9 +379,9 @@ export default function KioskExperience(){
    <aside className="kiosk-product-rail">
     <div className="kiosk-rail-label"><span>SELECT A PRODUCT</span><b>{products.length}</b></div>
     <div className="kiosk-product-list">
-     {products.map(p=><button type="button" key={p.id} className={selected?.id===p.id&&source==='catalogue'?'selected':''} onClick={()=>selectProduct(p)}>
+     {products.map(p=><button type="button" key={p.id} aria-label={`Select ${p.name}`} title={p.name} className={selected?.id===p.id&&source==='catalogue'?'selected':''} onClick={()=>selectProduct(p)}>
       <span className="kiosk-product-thumb">{p.images?.[0]?.image_url?<img src={photo(p.images[0].image_url)} alt={p.name}/>:<ImageIcon size={20}/>}</span>
-      <span className="kiosk-product-name"><b>{p.name}</b></span>
+      
       {selected?.id===p.id&&source==='catalogue'&&<span className="kiosk-selected-check"><Check size={13}/></span>}
      </button>)}
      {!products.length&&<div className="kiosk-loading">{loading?'Loading products…':'No published products found'}</div>}
@@ -394,7 +403,7 @@ export default function KioskExperience(){
        {stream&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
        <div className="kiosk-generation-effects" aria-hidden="true"><i className="orbit-a"/><i className="orbit-b"/><i className="scan-a"/><i className="scan-b"/><i className="star-a">✦</i><i className="star-b">✧</i><i className="star-c">✦</i><i className="star-d">✧</i><i className="star-e">✦</i></div>
        <div className="kiosk-generation-caption"><Sparkles size={24}/><b>{job.status==='queued'?'Preparing your fitting room':'Creating your look'}</b><span>{job.provider_stage==='request_started'?'Applying the selected garment and refining the fit':'Scanning your selected view and applying the item'}</span><small>{job.provider_current_view?VIEW_LABEL[job.provider_current_view]||job.provider_current_view:'Virtual Try-On in progress'}</small></div>
-      </div>:job?.status==='succeeded'?Object.keys(resultSources).length?<div className={'kiosk-stage-results '+(Object.keys(resultSources).length===1?'single':'multi')}>{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{VIEW_LABEL[view]||view}</b><img src={url} alt={(VIEW_LABEL[view]||view)+' fitting preview'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={async()=>{try{const response=await fetch(url);const blob=await response.blob();const file=new File([blob],'menmozhi-tryon-'+view+'.png',{type:blob.type||'image/png'});if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]})))await navigator.share({title:'Menmozhi Virtual Try-On',files:[file]});else setTryonError('Download the image to share it from this device.')}catch(e){if(e.name!=='AbortError')setTryonError('Unable to share this preview.')}}}><Share2 size={13}/> Share</button></div></article>)}</div>:<div className="kiosk-camera-placeholder"><RefreshCw className="spin"/><b>Loading your fitting preview…</b></div>
+      </div>:job?.status==='succeeded'?Object.keys(resultSources).length?<div className={'kiosk-stage-results '+(Object.keys(resultSources).length===1?'single':'multi')}><div className="kiosk-stage-result-grid">{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{VIEW_LABEL[view]||view}</b><img src={url} alt={(VIEW_LABEL[view]||view)+' fitting preview'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={async()=>{try{const response=await fetch(url);const blob=await response.blob();const file=new File([blob],'menmozhi-tryon-'+view+'.png',{type:blob.type||'image/png'});if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]})))await navigator.share({title:'Menmozhi Virtual Try-On',files:[file]});else setTryonError('Download the image to share it from this device.')}catch(e){if(e.name!=='AbortError')setTryonError('Unable to share this preview.')}}}><Share2 size={13}/> Share</button></div></article>)}</div><button type="button" className="kiosk-back-live" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button></div>:<div className="kiosk-camera-placeholder"><RefreshCw className="spin"/><b>Loading your fitting preview…</b></div>
       :job?.status==='failed'?<div className="kiosk-camera-placeholder kiosk-job-failed"><ImageIcon size={32}/><b>We couldn't complete this fitting</b><p>{job.error||'Please try capturing again.'}</p><button type="button" onClick={()=>{setJob(null);setPhotos({});setTryonError('')}}>Try again</button></div>
       :stream?<><span className="kiosk-live-pill"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="kiosk-physical-tip"><b>In-store capture</b><span>Hold the garment near the area where it would be worn, keeping your face and the item clearly visible.</span></div>}</>:
       <div className="kiosk-camera-placeholder"><Camera size={30}/><b>Live camera preview</b><p>Allow photo processing and the webcam will start automatically.</p></div>}
@@ -409,7 +418,7 @@ export default function KioskExperience(){
      {outputMode==='four'&&<div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} onClick={()=>setCaptureTarget(view)}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div>}
      <div className="kiosk-capture-actions">
       <button type="button" className="kiosk-capture-photo" onClick={()=>captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={17}/>{photos[currentView]?'Retake':'Capture'} {VIEW_LABEL[currentView]}</button>
-      <button type="button" className="kiosk-tryon-action" onClick={submitTryOn} disabled={!consent?.ai_photo_processing||!sessionReady||missingViews.length>0||tryonBusy||isGenerating||!stream||(source==='catalogue'&&(!selected||!selected.vto_eligible))}><Sparkles size={18}/><b>{tryonBusy?'Preparing…':isGenerating?'Generating…':'TryOn Now'}</b><span>→</span></button>
+      <button type="button" className="kiosk-tryon-action" onClick={submitTryOn} disabled={!consent?.ai_photo_processing||!sessionReady||missingViews.length>0||tryonBusy||isGenerating||!stream}><Sparkles size={18}/><b>{tryonBusy?'Preparing…':isGenerating?'Generating…':'TryOn Now'}</b><span>→</span></button>
      </div>
      {outputMode==='single'&&<small className="kiosk-capture-hint">{photos.front?'Front photo captured. Retake or press TryOn Now.':'Capture one front-facing photo before starting Try-On.'}</small>}
      {outputMode==='four'&&<small className="kiosk-capture-hint">{completedViews.length} of 4 views captured. Select each angle, turn accordingly and capture.</small>}
@@ -419,7 +428,7 @@ export default function KioskExperience(){
    </section>
 
    <aside className="kiosk-product-panel">
-    {source==='catalogue'&&selected?<><div className="kiosk-panel-heading"><div><small>SELECTED ITEM</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setProductDetailsOpen(true)} title="Product details"><Info size={18}/></button></div>
+    {source==='catalogue'&&!selected?<div className="kiosk-no-product-panel"><span><ShoppingBag size={22}/></span><b>Choose a product</b><small>Select an item from the left catalogue to view its details and start a fitting.</small></div>:source==='catalogue'&&selected?<><div className="kiosk-panel-heading"><div><small>SELECTED ITEM</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setProductDetailsOpen(true)} title="Product details"><Info size={18}/></button></div>
      <div className="kiosk-featured-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={32}/>}</div>
      <div className="kiosk-price-row"><span>Price</span><b>{money(selectedVariant?.selling_price||selected.selling_price,currency)}</b></div>
      {selected.mrp&&Number(selected.mrp)>Number(selected.selling_price)&&<div className="kiosk-mrp-row"><del>{money(selected.mrp,currency)}</del><span>Offer available</span></div>}
@@ -436,6 +445,7 @@ export default function KioskExperience(){
    </aside>
   </div>
 
+  {selectProductPrompt&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Select your product to try"><section className="kiosk-select-product-dialog"><button type="button" className="kiosk-select-product-close" aria-label="Close" onClick={()=>setSelectProductPrompt(false)}><X size={18}/></button><span><ShoppingBag size={24}/></span><h2>Select your product to try</h2><p>Choose a catalogue product from the left, or switch to In-store capture to try a garment you are holding.</p><div><button type="button" onClick={()=>setSelectProductPrompt(false)}>Choose a product</button><button type="button" onClick={()=>{setSource('physical');setSelected(null);setSelectedVariant(null);setSelectProductPrompt(false);setTryonError('')}}><Camera size={15}/> In-store capture</button></div></section></div>}
   {productDetailsOpen&&selected&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Product details"><section className="kiosk-details-dialog"><header><div><small>PRODUCT INFORMATION</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setProductDetailsOpen(false)} aria-label="Close details"><X size={20}/></button></header><div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={30}/>}</div><div><div className="kiosk-detail-price">{money(selectedVariant?.selling_price||selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p><dl><dt>SKU</dt><dd>{selectedVariant?.sku||selected.sku||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd></dl></div></div><footer><button type="button" className="kiosk-secondary-action" onClick={()=>setProductDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={()=>{addToCart();setProductDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer></section></div>}
   {topupOpen&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Try-On credit top-up"><section className="kiosk-topup-dialog"><header><div><small>SECURE IMAGE CREDIT TOP-UP</small><h2>Add Try-On credits</h2></div><button type="button" onClick={()=>setTopupOpen(false)}><X size={19}/></button></header><div className="kiosk-topup-fields"><label>Input images<input type="number" min="1" max="500" value={topupInput} onChange={e=>{setTopupInput(e.target.value);setTopupQuote(null)}}/></label><label>Output images<input type="number" min="1" max="500" value={topupOutput} onChange={e=>{setTopupOutput(e.target.value);setTopupQuote(null)}}/></label></div><button type="button" className="kiosk-quote-button" onClick={quoteTopup} disabled={topupBusy}>{topupBusy?'Calculating…':'Calculate total'}</button>{topupQuote&&<div className="kiosk-topup-quote">{[['Input images',topupQuote.input_images],['Output images',topupQuote.output_images],['Subtotal','₹'+Number(topupQuote.subtotal).toFixed(2)],['GST','₹'+Number(topupQuote.gst_amount).toFixed(2)],['Total','₹'+Number(topupQuote.total_amount).toFixed(2)]].map(([label,value])=><div key={label}><span>{label}</span><b>{value}</b></div>)}</div>}{topupError&&<p className="kiosk-camera-error">{topupError}</p>}<footer><button type="button" onClick={()=>setTopupOpen(false)}>Cancel</button><button type="button" onClick={payTopup} disabled={!topupQuote||topupBusy}>Pay securely with Razorpay</button></footer></section></div>}
   {settingsOpen&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Kiosk camera settings"><section className="kiosk-settings-dialog"><header><h2>Camera settings</h2><button type="button" onClick={()=>setSettingsOpen(false)}><X size={20}/></button></header><p>Choose the camera connected to this kiosk display.</p><select value={deviceId} onChange={e=>{setDeviceId(e.target.value);startCamera(e.target.value)}}><option value="">Default camera</option>{devices.map((device,index)=><option key={device.deviceId||index} value={device.deviceId}>{device.label||'Camera '+(index+1)}</option>)}</select><button className="kiosk-buy-action" type="button" onClick={()=>{startCamera(deviceId);setSettingsOpen(false)}}>Restart camera</button></section></div>}
