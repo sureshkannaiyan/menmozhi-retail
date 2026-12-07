@@ -187,7 +187,7 @@ def get_photo_consent(user:User=Depends(tryon_actor),db:Session=Depends(get_db))
             "withdrawn_at":row.withdrawn_at if row else None}
 
 @router.put("/consent")
-def update_photo_consent(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def update_photo_consent(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     ai=payload.get("ai_photo_processing"); storage=payload.get("photo_server_storage",False)
     if not isinstance(ai,bool) or not isinstance(storage,bool):
         raise HTTPException(400,"Both consent choices must be explicit true/false values")
@@ -207,7 +207,7 @@ def update_photo_consent(payload:dict,user:User=Depends(current_user),db:Session
             "policy_version":row.policy_version,"updated_at":row.updated_at,"withdrawn_at":row.withdrawn_at}
 
 @router.delete("/my-data")
-def delete_my_tryon_data(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def delete_my_tryon_data(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     """Revoke photo permissions and delete this customer's retained originals and generated previews."""
     from app.models import UserPrivacyConsent
     now=datetime.now(timezone.utc)
@@ -251,7 +251,7 @@ async def create_job(
     selected_views:str=Form("[\"front\"]"),
     garment_image:UploadFile|None=File(None),
     idempotency_key:str=Header(...,alias="Idempotency-Key"),
-    user:User=Depends(current_user),db:Session=Depends(get_db)
+    user:User=Depends(tryon_actor),db:Session=Depends(get_db)
 ):
     if user.role.code not in ("customer","admin","super_admin","end_user"): raise HTTPException(403,"Your account role is not permitted to use Virtual Try-On")
     consent=db.scalar(select(UserPrivacyConsent).where(UserPrivacyConsent.user_id==user.id))
@@ -362,7 +362,7 @@ async def create_job(
     return {"job_id":job.id,"status":job.status,"selected_views":views,"reserved_image_credits":paid_units,"included_daily_views":free_units,"paid_views":paid_units,"used":used,"pending":free_pending+free_units,"limit":cfg.daily_limit,"remaining":max(0,free_remaining-free_units)}
 
 @router.get("/jobs/{job_id}")
-def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_status(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     urls={v:f"/tryon/jobs/{job.id}/results/{v}" for v in (job.result_images or {})}
@@ -374,7 +374,7 @@ def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
             "provider_completed_views":provider.get("completed_views",[]),"provider_error":provider.get("error")}
 
 @router.get("/jobs/{job_id}/events")
-def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")):
         raise HTTPException(404,"Job not found")
@@ -394,7 +394,7 @@ def job_events(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
         headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
 
 @router.get("/jobs/{job_id}/results/{view}")
-def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_view_result(job_id:str,view:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     path=(job.result_images or {}).get(view)
@@ -404,7 +404,7 @@ def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Sessi
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}-{view}.png")
 
 @router.get("/jobs/{job_id}/result")
-def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def job_result(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
     if job.status!="succeeded" or not job.result_image_path: raise HTTPException(404,"Try-On result is not available")
@@ -413,7 +413,7 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
 
 @router.get("/history")
-def tryon_history(page:int=1,page_size:int=12,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def tryon_history(page:int=1,page_size:int=12,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     """Return recent try-on jobs; retailers/admins can inspect this deployment, customers see only their own."""
     page=max(1,page)
     page_size=min(50,max(1,page_size))
@@ -446,7 +446,7 @@ def tryon_history(page:int=1,page_size:int=12,user:User=Depends(current_user),db
     return {"items":items,"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size}
 
 @router.get("/me/usage")
-def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     cfg=quota_config(db); today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
@@ -476,14 +476,14 @@ def _ai_wallet(db, owner_id, lock=False):
     return wallet
 
 @router.get("/credits/me")
-def my_ai_credits(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def my_ai_credits(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     wallet=_ai_wallet(db,user.id)
     db.commit()
     txs=db.scalars(select(AICreditTransaction).where(AICreditTransaction.wallet_id==wallet.id).order_by(AICreditTransaction.created_at.desc()).limit(30)).all()
     return {"balance":str(wallet.balance),"transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]}
 
 @router.get("/admin/credits/wallets")
-def list_ai_credit_wallets(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     if user.role.code not in ("admin","super_admin","end_user"):
         raise HTTPException(403,"Insufficient role permissions")
     if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
@@ -502,7 +502,7 @@ def list_ai_credit_wallets(user:User=Depends(current_user),db:Session=Depends(ge
     return {"own_balance":str(own.balance),"users":rows}
 
 @router.post("/admin/credits/allocate")
-def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def allocate_ai_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     target_id=str(payload.get("user_id") or "")
     try: amount=Decimal(str(payload.get("credits")))
     except Exception: raise HTTPException(400,"Enter a valid credit amount")
@@ -532,7 +532,7 @@ def allocate_ai_credits(payload:dict,user:User=Depends(current_user),db:Session=
     return {"allocated":str(amount),"recipient":target.email,"recipient_balance":str(dest.balance),"remaining_balance":str(_ai_wallet(db,user.id).balance)}
 
 @router.get("/admin/credits/transactions")
-def ai_credit_transactions(user:User=Depends(current_user),db:Session=Depends(get_db)):
+def ai_credit_transactions(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     if user.role.code not in ("admin","super_admin","end_user"):
         raise HTTPException(403,"Insufficient role permissions")
     wallet=_ai_wallet(db,user.id)
