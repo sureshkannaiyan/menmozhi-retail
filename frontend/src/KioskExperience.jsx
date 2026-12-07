@@ -29,7 +29,7 @@ export default function KioskExperience(){
 
  useEffect(()=>{
   Promise.all([api.get('/storefront/config'),api.get('/storefront/products',{params:{page:1,page_size:100,sort:'newest'}})])
-   .then(([c,p])=>{setConfig(c.data||{});setProducts(p.data.items||[]);setSelected(p.data.items?.[0]||null);setSelectedVariant(p.data.items?.[0]?.variants?.[0]||null)})
+   .then(([c,p])=>{setConfig(c.data||{});setProducts(p.data.items||[]);setSelected(p.data.items?.[0]||null);setSelectedVariant(p.data.items?.[0]?.variants?.find(v=>v.in_stock!==false)||p.data.items?.[0]?.variants?.[0]||null)})
    .catch(()=>setNotice('Unable to load the catalogue. Please refresh the kiosk.'))
    .finally(()=>setLoading(false));
  },[]);
@@ -114,7 +114,7 @@ export default function KioskExperience(){
    window.location.href='/try-on?source=physical&mode=kiosk';
   }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
  }
- function selectProduct(product){setSelected(product);setSelectedVariant(product?.variants?.[0]||null);setDetailsOpen(false);setNotice('')}
+ function selectProduct(product){setSelected(product);setSelectedVariant(product?.variants?.find(v=>v.in_stock!==false)||product?.variants?.[0]||null);setDetailsOpen(false);setNotice('')}
  const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?(`${p.stock} available`):'In stock');
 
  return <main className="kiosk-shell" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
