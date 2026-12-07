@@ -16,6 +16,7 @@ from app.models import User, Role, Permission, RolePermission, UserPermission, U
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
+from app.services.device_analytics import classify_device_type
 router=APIRouter()
 def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=u.role.code,is_active=u.is_active)
 def audit(db, actor, action, typ, rid=None, before=None, after=None, request=None):
@@ -87,7 +88,8 @@ def login(data:LoginIn,request:Request,db:Session=Depends(get_db)):
             raise HTTPException(status_code=403, detail="Email verification is required. Request a verification code.")
         raise HTTPException(status_code=401,detail="Invalid email or password")
     raw=uuid4().hex+uuid4().hex
-    session=UserSession(user_id=user.id,refresh_token_hash=sha256(raw.encode()).hexdigest(),device=request.headers.get('x-device-name','Web browser'),ip_address=request.client.host if request.client else None,user_agent=request.headers.get('user-agent'),expires_at=datetime.now(timezone.utc)+timedelta(days=settings.REFRESH_TOKEN_DAYS))
+    device_type=classify_device_type(request.headers.get('user-agent'),request.headers.get('x-device-type'),request.headers.get('x-device-mode'))
+    session=UserSession(user_id=user.id,refresh_token_hash=sha256(raw.encode()).hexdigest(),device=request.headers.get('x-device-name','Web browser'),device_type=device_type,ip_address=request.client.host if request.client else None,user_agent=request.headers.get('user-agent'),expires_at=datetime.now(timezone.utc)+timedelta(days=settings.REFRESH_TOKEN_DAYS))
     db.add(session); audit(db,user,'auth.login','user',user.id,request=request); db.commit()
     return TokenOut(access_token=create_access_token(user.id,user.role.code),refresh_token=raw,user=user_out(user))
 @router.post('/auth/otp/request')
@@ -112,7 +114,10 @@ def reset_password(data: PasswordResetIn, db: Session = Depends(get_db)):
     if not user: raise HTTPException(status_code=400, detail="Verification code is invalid or expired")
     consume_otp(db, email, "password_reset", data.code)
     user.password_hash = hash_password(data.new_password)
-    for session in db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))).all(): session.revoked_at = datetime.now(timezone.utc)
+    ended=datetime.now(timezone.utc)
+    for session in db.scalars(select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))).all():
+        session.revoked_at=ended
+        session.ended_at=ended
     audit(db, user, "auth.password_reset", "user", user.id); db.commit(); return {"ok": True, "message": "Password updated. Please sign in again."}
 
 @router.post('/auth/refresh')
@@ -154,7 +159,10 @@ def change_profile_password(data:dict, user:User=Depends(current_user), db:Sessi
     if not validate_password_strength(new): raise HTTPException(400,"New password must be at least 10 characters and include mixed character types")
     user.password_hash=hash_password(new)
     sessions=db.scalars(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))).all()
-    for session in sessions: session.revoked_at=datetime.now(timezone.utc)
+    ended=datetime.now(timezone.utc)
+    for session in sessions:
+        session.revoked_at=ended
+        session.ended_at=ended
     db.commit()
     return {"ok":True,"message":"Password updated. Please sign in again."}
 
@@ -167,14 +175,17 @@ def heartbeat(user:User=Depends(current_user),db:Session=Depends(get_db)):
         db.commit()
         publish_event("retail:live-operations","session_heartbeat",{
             "session_id":s.id,"user_id":user.id,"name":user.full_name,"email":user.email,
-            "role":user.role.code,"device":s.device,"ip":s.ip_address,"last_seen_at":now.isoformat()
+            "role":user.role.code,"device":s.device,"device_type":s.device_type,"ip":s.ip_address,
+            "created_at":s.created_at.isoformat(),"last_seen_at":now.isoformat()
         })
     return {"ok":True,"last_seen_at":now}
 @router.post('/auth/logout')
 def logout(user:User=Depends(current_user),db:Session=Depends(get_db),request:Request=None):
     sessions=db.scalars(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))).all()
     revoked_at=datetime.now(timezone.utc)
-    for s in sessions: s.revoked_at=revoked_at
+    for s in sessions:
+        s.revoked_at=revoked_at
+        s.ended_at=revoked_at
     audit(db,user,'auth.logout','user_session',None,request=request); db.commit()
     for s in sessions:
         publish_event("retail:live-operations","session_logout",{"session_id":s.id,"user_id":user.id})
@@ -278,7 +289,10 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         if not has_permission(db,user,'user.disable'): raise HTTPException(403,'Missing permission: user.disable')
         target.is_active=payload['is_active']
         if not target.is_active:
-            for sess in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all(): sess.revoked_at=datetime.now(timezone.utc)
+            ended=datetime.now(timezone.utc)
+            for sess in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
+                sess.revoked_at=ended
+                sess.ended_at=ended
     if 'branch_ids' in payload:
         ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
         if len(found)!=len(set(ids)): raise HTTPException(400,'One or more branches are invalid')
