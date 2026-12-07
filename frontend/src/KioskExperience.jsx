@@ -1,3 +1,4 @@
+import React from 'react';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {ArrowLeft,Camera,Check,ChevronLeft,ChevronRight,Home,Info,MonitorPlay,RefreshCw,RotateCcw,ShoppingBag,Tag,X,LogIn,Settings,Image as ImageIcon,Sparkles} from 'lucide-react';
