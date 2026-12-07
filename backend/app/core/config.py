@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     RETAILER_WHATSAPP_NUMBER: str = ""
     WHATSAPP_ACCESS_TOKEN: str = ""
     WHATSAPP_PHONE_NUMBER_ID: str = ""
-    WHATSAPP_API_VERSION: str = "v21.0"
+    WHATSAPP_API_VERSION: str = "v27.0"
     WHATSAPP_ORDER_TEMPLATE: str = "new_order_notification"
     WHATSAPP_APP_SECRET: str = ""
     WHATSAPP_VERIFY_TOKEN: str = ""
