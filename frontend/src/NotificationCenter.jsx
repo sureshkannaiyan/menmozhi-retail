@@ -7,7 +7,7 @@ export default function NotificationCenter({onOpenOrders}){
  useEffect(()=>{
   load();
   let active=true,controller=null,retryTimer=null,fallbackTimer=null,failures=0;
-  const base=(import.meta.env.VITE_API_URL||'/api/v1').const baseRaw=(import.meta.env.VITE_API_URL||'/api/v1');const base=baseRaw.endsWith('/')?baseRaw.slice(0,-1):baseRaw;;
+  const baseRaw=(import.meta.env.VITE_API_URL||'/api/v1');const base=baseRaw.endsWith('/')?baseRaw.slice(0,-1):baseRaw;
   const pause=ms=>new Promise(resolve=>{retryTimer=setTimeout(resolve,ms)});
   async function connect(){
    while(active){
