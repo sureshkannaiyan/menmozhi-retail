@@ -104,3 +104,59 @@ class RetailInvoice(Base):
     file_path: Mapped[str]=mapped_column(Text)
     supplier_snapshot: Mapped[dict]=mapped_column(JSON)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+
+
+class CommerceActivityEvent(Base):
+    __tablename__='commerce_activity_events'
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    user_id: Mapped[str]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
+    event_type: Mapped[str]=mapped_column(String(40),index=True)
+    product_id: Mapped[str|None]=mapped_column(ForeignKey('products.id',ondelete='SET NULL'),nullable=True,index=True)
+    variant_id: Mapped[str|None]=mapped_column(ForeignKey('product_variants.id',ondelete='SET NULL'),nullable=True)
+    product_name: Mapped[str]=mapped_column(String(220))
+    sku: Mapped[str|None]=mapped_column(String(80))
+    variant_name: Mapped[str|None]=mapped_column(String(160))
+    quantity: Mapped[int]=mapped_column(Integer,default=1)
+    unit_price: Mapped[float|None]=mapped_column(Numeric(14,2),nullable=True)
+    currency: Mapped[str]=mapped_column(String(3),default='INR')
+    extra_data: Mapped[dict|None]=mapped_column(JSON,nullable=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+
+
+class RetailOrderStatusEvent(Base):
+    __tablename__='retail_order_status_events'
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    order_id: Mapped[str]=mapped_column(ForeignKey('retail_orders.id',ondelete='CASCADE'),index=True)
+    actor_user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
+    previous_status: Mapped[str|None]=mapped_column(String(30),nullable=True)
+    new_status: Mapped[str]=mapped_column(String(30),index=True)
+    note: Mapped[str]=mapped_column(Text,default='')
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+
+
+class CustomerIssue(Base):
+    __tablename__='customer_issues'
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    issue_number: Mapped[str]=mapped_column(String(40),unique=True,index=True)
+    user_id: Mapped[str]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
+    order_id: Mapped[str|None]=mapped_column(ForeignKey('retail_orders.id',ondelete='SET NULL'),nullable=True,index=True)
+    assigned_to_user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
+    subject: Mapped[str]=mapped_column(String(180))
+    category: Mapped[str]=mapped_column(String(40),default='general',index=True)
+    description: Mapped[str]=mapped_column(Text)
+    status: Mapped[str]=mapped_column(String(30),default='open',index=True)
+    priority: Mapped[str]=mapped_column(String(20),default='normal',index=True)
+    resolution_note: Mapped[str|None]=mapped_column(Text,nullable=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,onupdate=now)
+    resolved_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+
+class CustomerIssueMessage(Base):
+    __tablename__='customer_issue_messages'
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    issue_id: Mapped[str]=mapped_column(ForeignKey('customer_issues.id',ondelete='CASCADE'),index=True)
+    sender_user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
+    message: Mapped[str]=mapped_column(Text)
+    is_internal: Mapped[bool]=mapped_column(Boolean,default=False)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)

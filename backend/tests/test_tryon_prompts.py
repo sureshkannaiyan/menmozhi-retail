@@ -47,5 +47,11 @@ class TryOnPromptTests(unittest.TestCase):
         self.assertNotEqual(result.getpixel((300, 760)), (120, 80, 40))
 
 
+    def test_generated_preview_uses_clean_studio_background_instead_of_original_room(self):
+        prompt = build_tryon_prompt("front")
+        self.assertIn("Remove or replace the original room/background", prompt)
+        self.assertIn("powder-blue fading into warm ivory", prompt)
+        self.assertIn("do not retain shelves, curtains", prompt)
+
 if __name__ == "__main__":
     unittest.main()
