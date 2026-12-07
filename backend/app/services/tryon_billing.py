@@ -27,3 +27,37 @@ def tryon_credit_quote(input_images: int, output_images: int) -> dict:
         "total_amount": str(total),
         "currency": "INR",
     }
+
+
+def verify_captured_payment(purchase, payment: dict) -> str:
+    """Validate a Razorpay capture against the immutable server-created purchase quote."""
+    payment_id = str(payment.get("id") or "")
+    expected_paise = int(Decimal(str(purchase.total_amount)) * 100)
+    if not payment_id:
+        raise ValueError("Razorpay response did not include a payment ID")
+    if payment.get("order_id") != purchase.gateway_order_id:
+        raise ValueError("Razorpay payment belongs to a different order")
+    try:
+        amount = int(payment.get("amount", -1))
+    except (TypeError, ValueError):
+        amount = -1
+    if amount != expected_paise or payment.get("currency") != purchase.currency:
+        raise ValueError("Razorpay payment amount or currency does not match the server quote")
+    if payment.get("status") != "captured":
+        raise ValueError("Razorpay payment is not captured")
+    return payment_id
+
+
+def apply_captured_image_credits(purchase, wallet, payment_id: str) -> bool:
+    """Apply an already-verified purchase once. Returns False for same-payment replay."""
+    if purchase.status == "captured":
+        if purchase.gateway_payment_id == payment_id:
+            return False
+        raise ValueError("This purchase has already been credited using another payment")
+    wallet.input_images_balance = int(wallet.input_images_balance or 0) + int(purchase.input_images)
+    wallet.output_images_balance = int(wallet.output_images_balance or 0) + int(purchase.output_images)
+    purchase.gateway_payment_id = payment_id
+    purchase.status = "captured"
+    from datetime import datetime, timezone
+    purchase.paid_at = datetime.now(timezone.utc)
+    return True
