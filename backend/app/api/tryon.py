@@ -2,7 +2,7 @@ from datetime import datetime, timezone, date, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
-import uuid, hashlib, secrets, hmac
+import uuid, hashlib, secrets, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, StreamingResponse
@@ -515,7 +515,167 @@ def my_ai_credits(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     wallet=_ai_wallet(db,user.id)
     db.commit()
     txs=db.scalars(select(AICreditTransaction).where(AICreditTransaction.wallet_id==wallet.id).order_by(AICreditTransaction.created_at.desc()).limit(30)).all()
-    return {"balance":str(wallet.balance),"transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]}
+    purchases=db.scalars(select(TryOnCreditPurchase).where(TryOnCreditPurchase.owner_user_id==user.id).order_by(TryOnCreditPurchase.created_at.desc()).limit(20)).all()
+    return {
+        "balance":str(wallet.balance),
+        "input_images_balance":int(wallet.input_images_balance or 0),
+        "output_images_balance":int(wallet.output_images_balance or 0),
+        "available_purchased_views":min(int(wallet.input_images_balance or 0),int(wallet.output_images_balance or 0)),
+        "transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs],
+        "purchases":[{"id":p.id,"input_images":p.input_images,"output_images":p.output_images,"subtotal":str(p.subtotal),"gst_amount":str(p.gst_amount),"total_amount":str(p.total_amount),"status":p.status,"created_at":p.created_at,"paid_at":p.paid_at} for p in purchases],
+    }
+
+
+@router.post("/credits/quote")
+def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
+    try:
+        input_images=int(payload.get("input_images",0))
+        output_images=int(payload.get("output_images",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Enter valid input and output image counts")
+    return tryon_credit_quote(input_images,output_images)
+
+
+@router.post("/credits/orders")
+def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    try:
+        input_images=int(payload.get("input_images",0))
+        output_images=int(payload.get("output_images",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Enter valid input and output image counts")
+    quote=tryon_credit_quote(input_images,output_images)
+    payment_mode=(settings.PAYMENT_MODE or "").lower()
+    if payment_mode not in ("razorpay_test","razorpay_live"):
+        raise HTTPException(503,"Razorpay top-ups are not enabled. Ask the retailer to configure Razorpay Test or Live mode.")
+    creds=retailer_credentials(db)
+    if payment_mode=="razorpay_test" and creds["mode"]!="test":
+        raise HTTPException(503,"Razorpay Test mode requires test credentials in the retailer payment settings")
+    if payment_mode=="razorpay_live" and creds["mode"]!="live":
+        raise HTTPException(503,"Razorpay Live mode requires live credentials in the retailer payment settings")
+    if payment_mode=="razorpay_live" and settings.APP_ENV.lower()!="production":
+        raise HTTPException(503,"Live Razorpay top-ups require APP_ENV=production")
+    wallet=_ai_wallet(db,user.id,lock=True)
+    purchase_id=str(uuid.uuid4())
+    amount_paise=int(Decimal(quote["total_amount"])*100)
+    try:
+        response=requests.post(
+            "https://api.razorpay.com/v1/orders",
+            auth=(creds["key_id"],creds["key_secret"]),
+            json={
+                "amount":amount_paise,
+                "currency":"INR",
+                "receipt":("VTO-"+purchase_id[:20]),
+                "notes":{"purpose":"tryon_credit_topup","purchase_id":purchase_id,"owner_user_id":user.id},
+            },
+            timeout=20,
+        )
+        response.raise_for_status()
+        gateway_order=response.json()
+    except Exception:
+        raise HTTPException(502,"Unable to create a Razorpay order. No credits were added.")
+    purchase=TryOnCreditPurchase(
+        id=purchase_id,wallet_id=wallet.id,owner_user_id=user.id,
+        input_images=input_images,output_images=output_images,
+        subtotal=Decimal(quote["subtotal"]),gst_amount=Decimal(quote["gst_amount"]),
+        total_amount=Decimal(quote["total_amount"]),currency="INR",
+        gateway_order_id=gateway_order["id"],status="created",
+    )
+    db.add(purchase)
+    db.commit()
+    return {
+        "purchase_id":purchase.id,
+        "summary":quote,
+        "razorpay":{
+            "key_id":creds["key_id"],"order_id":gateway_order["id"],
+            "amount":gateway_order["amount"],"currency":gateway_order["currency"],
+            "mode":payment_mode,
+        },
+    }
+
+
+@router.post("/credits/verify")
+def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    purchase=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
+        TryOnCreditPurchase.owner_user_id==user.id,
+    ).with_for_update())
+    if not purchase:
+        raise HTTPException(404,"Try-On credit purchase not found")
+    payment_id=str(payload.get("razorpay_payment_id") or "")
+    signature=str(payload.get("razorpay_signature") or "")
+    if purchase.status=="captured":
+        if purchase.gateway_payment_id==payment_id:
+            wallet=_ai_wallet(db,user.id)
+            return {"verified":True,"already_credited":True,"input_images_balance":wallet.input_images_balance,"output_images_balance":wallet.output_images_balance}
+        raise HTTPException(409,"This purchase has already been verified with another payment")
+    if purchase.status!="created":
+        raise HTTPException(409,"This Try-On credit order is no longer payable")
+    if not payment_id or not signature:
+        raise HTTPException(400,"Razorpay payment details are incomplete")
+    creds=retailer_credentials(db)
+    expected=hmac.new(
+        creds["key_secret"].encode(),
+        f"{purchase.gateway_order_id}|{payment_id}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+    if not hmac.compare_digest(expected,signature):
+        raise HTTPException(400,"Razorpay signature verification failed")
+    try:
+        response=requests.get(
+            f"https://api.razorpay.com/v1/payments/{payment_id}",
+            auth=(creds["key_id"],creds["key_secret"]),timeout=15,
+        )
+        response.raise_for_status()
+        payment=response.json()
+    except Exception:
+        raise HTTPException(502,"Unable to confirm Razorpay payment. The purchase remains pending.")
+    expected_paise=int(Decimal(str(purchase.total_amount))*100)
+    if (
+        payment.get("order_id")!=purchase.gateway_order_id
+        or int(payment.get("amount",-1))!=expected_paise
+        or payment.get("currency")!="INR"
+        or payment.get("status")!="captured"
+    ):
+        raise HTTPException(409,"Razorpay payment is not captured or does not match this credit order")
+    wallet=_ai_wallet(db,user.id,lock=True)
+    existing=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.gateway_payment_id==payment_id,
+        TryOnCreditPurchase.id!=purchase.id,
+    ))
+    if existing:
+        raise HTTPException(409,"This Razorpay payment has already been applied to another credit order")
+    wallet.input_images_balance=int(wallet.input_images_balance or 0)+purchase.input_images
+    wallet.output_images_balance=int(wallet.output_images_balance or 0)+purchase.output_images
+    purchase.gateway_payment_id=payment_id
+    purchase.status="captured"
+    purchase.paid_at=datetime.now(timezone.utc)
+    db.add(AICreditTransaction(
+        wallet_id=wallet.id,actor_user_id=user.id,amount=Decimal(purchase.output_images),
+        balance_after=wallet.balance,kind="tryon_credit_purchase",reference=purchase.id,
+        description=f"Razorpay top-up captured: {purchase.input_images} input and {purchase.output_images} output image credits; total INR {purchase.total_amount}",
+    ))
+    db.commit()
+    return {
+        "verified":True,"already_credited":False,
+        "input_images_balance":wallet.input_images_balance,
+        "output_images_balance":wallet.output_images_balance,
+        "purchase_id":purchase.id,
+    }
+
+
+@router.post("/credits/failure")
+def fail_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    purchase=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
+        TryOnCreditPurchase.owner_user_id==user.id,
+    ).with_for_update())
+    if not purchase:
+        raise HTTPException(404,"Try-On credit purchase not found")
+    if purchase.status=="created":
+        purchase.status="failed"
+        db.commit()
+    return {"updated":True,"status":purchase.status}
+
 
 @router.get("/admin/credits/wallets")
 def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
