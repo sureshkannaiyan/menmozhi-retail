@@ -219,16 +219,35 @@ def put_business(data:BusinessIn,request:Request,user:User=Depends(allow_roles('
     return s.value
 @router.get('/branches')
 def list_branches(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    # Branch managers need the full branch selector; staff without branch.manage
+    # remain restricted to the branches explicitly assigned to their account.
     scope=allowed_branch_ids(db,user)
     query=select(Branch).order_by(Branch.name)
-    if scope is not None: query=query.where(Branch.id.in_(scope))
+    if scope is not None and not has_permission(db,user,'branch.manage'):
+        query=query.where(Branch.id.in_(scope))
     return [{"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active} for b in db.scalars(query).all()]
+
 @router.post('/branches')
-def create_branch(data:BranchIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
-    if user.role.code not in ('admin','super_admin') and not has_permission(db,user,'branch.manage'): raise HTTPException(403,'Missing permission: branch.manage')
-    if db.scalar(select(Branch).where(Branch.code==data.code)): raise HTTPException(409,'Branch code already exists')
-    b=Branch(**data.model_dump()); db.add(b); db.flush(); audit(db,user,'branch.create','branch',b.id,after=data.model_dump(),request=request); db.commit()
+def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code not in ('admin','super_admin') and not has_permission(db,user,'branch.manage'):
+        raise HTTPException(403,'Missing permission: branch.manage')
+    code=data.code.strip().upper()
+    name=data.name.strip()
+    if not code or not name:
+        raise HTTPException(400,'Branch code and name are required')
+    if db.scalar(select(Branch).where(Branch.code==code)):
+        raise HTTPException(409,'Branch code already exists')
+    values=data.model_dump()
+    values.update(code=code,name=name,email=str(data.email).strip() if data.email else None)
+    b=Branch(**values); db.add(b); db.flush()
+    audit(db,user,'branch.create','branch',b.id,after=values,request=request); db.commit()
     return {"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active}
+
+@router.get('/my/permissions')
+def my_permissions(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    codes=[permission.code for permission in db.scalars(select(Permission).order_by(Permission.code)).all()
+           if has_permission(db,user,permission.code)]
+    return {"role":user.role.code,"permissions":codes}
 @router.get('/operations/live/events')
 def live_ops_events(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     db.close()
