@@ -6,7 +6,7 @@ const roleLabel=role=>({super_admin:'Super Admin',admin:'Retailer',end_user:'Sta
 
 export default function ProfileMenu({canManageSettings}){
  const user=useAuth(s=>s.user),logout=useAuth(s=>s.logout); const [settingsAccess,setSettingsAccess]=useState(canManageSettings??['admin','super_admin'].includes(user?.role));
- useEffect(()=>{if(canManageSettings!==undefined){setSettingsAccess(!!canManageSettings);return}if(!user)return;api.get('/my/permissions').then(({data})=>setSettingsAccess((data.permissions||[]).includes('storefront.manage'))).catch(()=>setSettingsAccess(['admin','super_admin'].includes(user?.role))},[canManageSettings,user?.id]);
+ useEffect(()=>{if(canManageSettings!==undefined){setSettingsAccess(!!canManageSettings);return}if(!user)return;api.get('/my/permissions').then(({data})=>setSettingsAccess((data.permissions||[]).includes('storefront.manage'))).catch(()=>setSettingsAccess(['admin','super_admin'].includes(user?.role)))},[canManageSettings,user?.id]);
  const [open,setOpen]=useState(false),[tab,setTab]=useState('profile'),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[err,setErr]=useState('');
  const ref=useRef(null);
  const [form,setForm]=useState({full_name:'',phone:'',door_number:'',building_name:'',street_name:'',city:'',state:'',pincode:'',country:'India'});
