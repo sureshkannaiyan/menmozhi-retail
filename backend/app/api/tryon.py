@@ -17,7 +17,7 @@ from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Produ
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import retailer_credentials
-from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits
+from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
@@ -74,6 +74,7 @@ def tryon_actor(
     if not session:
         raise HTTPException(401, "Kiosk session expired. Start a new Try-On session.")
     session.last_seen_at = datetime.now(timezone.utc)
+    db.commit()
     user = db.get(User, session.user_id)
     if not user or not user.is_active or user.role.code != "customer":
         raise HTTPException(401, "Kiosk session is no longer available")
@@ -145,13 +146,13 @@ def end_guest_session(request: Request, response: Response, db: Session = Depend
     raw_token = request.cookies.get(GUEST_COOKIE)
     if raw_token:
         session = db.scalar(select(TryOnGuestSession).where(
-            TryOnGuestSession.token_hash == hashlib.sha256(raw_token.encode()).hexdigest(),
+            TryOnGuestSession.token_hash == guest_token_digest(raw_token),
             TryOnGuestSession.revoked_at.is_(None),
         ))
         if session:
             session.revoked_at = datetime.now(timezone.utc)
             db.commit()
-    response.delete_cookie(GUEST_COOKIE, path="/api/v1/tryon")
+    response.delete_cookie(GUEST_COOKIE, path=GUEST_COOKIE_PATH)
     return {"ended": True}
 
 
@@ -315,13 +316,15 @@ async def create_job(
         # Existing assigned AI credits remain an all-in per-output allowance.
         # New bundles count each edit input (customer plus product/garment reference)
         # separately from each generated output.
-        legacy_available=max(0,int(Decimal(str(ai_wallet.balance))))
-        legacy_paid_units=min(paid_units,legacy_available)
-        purchased_output_units=paid_units-legacy_paid_units
-        purchased_input_units=purchased_output_units*2
-        available_input=max(0,int(ai_wallet.input_images_balance or 0))
-        available_output=max(0,int(ai_wallet.output_images_balance or 0))
-        if available_input<purchased_input_units or available_output<purchased_output_units:
+        reservation=calculate_purchased_reservation(
+            paid_units,ai_wallet.balance,ai_wallet.input_images_balance,ai_wallet.output_images_balance
+        )
+        legacy_paid_units=reservation["legacy_used"]
+        purchased_input_units=reservation["purchased_input_images"]
+        purchased_output_units=reservation["purchased_output_images"]
+        available_input=reservation["available_input_images"]
+        available_output=reservation["available_output_images"]
+        if not reservation["sufficient"]:
             for f in saved: f.unlink(missing_ok=True)
             raise HTTPException(402,detail={
                 "message":"Your assigned Virtual Try-On credits have been used. Add image credits to continue.",
