@@ -549,7 +549,7 @@ def my_ai_credits(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
         "balance":str(wallet.balance),
         "input_images_balance":int(wallet.input_images_balance or 0),
         "output_images_balance":int(wallet.output_images_balance or 0),
-        "available_purchased_views":min(int(wallet.input_images_balance or 0),int(wallet.output_images_balance or 0)),
+        "available_purchased_views":min(max(0,int(wallet.input_images_balance or 0))//2,max(0,int(wallet.output_images_balance or 0))),
         "transactions":[{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs],
         "purchases":[{"id":p.id,"input_images":p.input_images,"output_images":p.output_images,"subtotal":str(p.subtotal),"gst_amount":str(p.gst_amount),"total_amount":str(p.total_amount),"status":p.status,"created_at":p.created_at,"paid_at":p.paid_at} for p in purchases],
     }
