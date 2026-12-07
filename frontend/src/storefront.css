@@ -383,3 +383,21 @@
     max-height: clamp(320px, 54vh, 560px) !important;
   }
 }
+
+
+/* Apparel size selection and quantity safeguards on the product detail page. */
+.shop-detail .detail-sizes{display:grid;gap:7px;margin:9px 0}
+.shop-detail .detail-sizes>b{color:#35577d;font-size:11px;font-weight:850}
+.shop-detail .size-choice-list{display:flex;flex-wrap:wrap;gap:7px}
+.shop-detail .size-choice-list button{min-width:42px;min-height:36px;padding:7px 11px;border:1px solid #d5e2f1;border-radius:9px;background:#fff;color:#446381;font-size:11px;font-weight:850}
+.shop-detail .size-choice-list button.selected{border-color:#126bd1;background:linear-gradient(110deg,#eaf4ff,#e8faff);color:#135eae;box-shadow:0 0 0 2px rgba(34,113,203,.1)}
+.shop-detail .size-choice-list button:disabled{opacity:.45;cursor:not-allowed}
+.quantity-confirm-backdrop{position:fixed;inset:0;z-index:2600;display:grid;place-items:center;padding:16px;background:rgba(5,24,55,.58);backdrop-filter:blur(5px)}
+.quantity-confirm-dialog{width:min(100%,420px);padding:25px 22px 20px;border:1px solid #d9e8f8;border-radius:20px;background:linear-gradient(145deg,#fff,#f1f8ff);box-shadow:0 25px 75px rgba(7,33,76,.28);text-align:center}
+.quantity-confirm-icon{width:52px;height:52px;display:grid;place-items:center;margin:0 auto 12px;border-radius:16px;background:linear-gradient(135deg,#e5f4ff,#e9f0ff);color:#176bd1}
+.quantity-confirm-dialog h3{margin:0 0 8px;color:#1d4675;font-size:18px;font-weight:950}
+.quantity-confirm-dialog p{margin:0;color:#617e9e;font-size:12px;line-height:1.55}
+.quantity-confirm-dialog>div{display:flex;justify-content:center;gap:9px;margin-top:19px}
+.quantity-confirm-dialog button{min-height:40px;padding:9px 15px;border-radius:10px;font-size:11px;font-weight:850}
+.quantity-confirm-cancel{border:1px solid #d5e2f1;background:#fff;color:#54708e}
+.quantity-confirm-accept{border:0;background:linear-gradient(100deg,#0b6ed6,#0796bd);color:#fff;box-shadow:0 6px 15px rgba(15,100,186,.2)}
