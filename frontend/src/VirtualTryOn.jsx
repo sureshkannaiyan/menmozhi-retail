@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
@@ -188,7 +188,11 @@ export default function VirtualTryOn(){
  const availableViews=Number(usage?.available_views??(Number(usage?.remaining||0)+Number(usage?.ai_credits||0)));
 
  return <main className="tryon-page kiosk-tryon tryon-pro">
-  <header className="tryon-pro-header"><div><span className="tryon-eyebrow"><Sparkles size={15}/> VIRTUAL FITTING ROOM</span><h1>See the look before you buy.</h1><p>Choose a garment, capture your photo and create your fitting preview.</p></div><div className="tryon-credit-pill"><span>{usage?.is_unlimited_daily?'Super Admin allowance':usage?.is_wallet_only?'Allocated AI credits':'Daily images remaining'}</span><strong>{usage?.is_unlimited_daily?'Unlimited':usage?.is_wallet_only?Number(usage?.ai_credits||0).toLocaleString('en-IN'):usage?usage.remaining:'—'} <small>{usage?.is_unlimited_daily?'daily cap':usage?.is_wallet_only?'image views':'/ '+(usage?.daily_limit??'—')}</small></strong></div></header>
+  <header className="tryon-pro-header">
+   <div className="tryon-brand-lockup"><span className="tryon-brand-symbol">M</span><span><b>Menmozhi</b><small>Technologies</small></span></div>
+   <div className="tryon-title-block"><span className="tryon-eyebrow"><Sparkles size={15}/> VIRTUAL FITTING ROOM</span><h1>Virtual Try-On</h1><p>See the look before you buy.</p></div>
+   <div className="tryon-header-actions"><div className="tryon-credit-pill"><span>{usage?.is_unlimited_daily?'Super Admin allowance':usage?.is_wallet_only?'Allocated AI credits':'Daily images remaining'}</span><strong>{usage?.is_unlimited_daily?'Unlimited':usage?.is_wallet_only?Number(usage?.ai_credits||0).toLocaleString('en-IN'):usage?usage.remaining:'—'} <small>{usage?.is_unlimited_daily?'daily cap':usage?.is_wallet_only?'image views':'/ '+(usage?.daily_limit??'—')}</small></strong></div><button type="button" title="Home" onClick={()=>window.location.href='/'}><Home size={20}/></button><button type="button" title="Sign out" onClick={()=>useAuth.getState().logout().then(()=>window.location.href='/login')}><LogOut size={20}/></button></div>
+  </header>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<div className="tryon-notice tryon-notice-warn"><AlertCircle size={19}/><div><b>Virtual Try-On permission is not enabled</b><p>This permission is collected during account creation. Please contact the store to update your account consent before using this feature.</p></div></div>:null}
   <div className="tryon-product-rail" aria-label="Select a catalogue product">
    <div className="tryon-product-rail-title"><b>Choose your product</b><small>{products.length} virtual try-on items</small></div>
