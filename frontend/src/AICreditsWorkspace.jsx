@@ -53,8 +53,8 @@ export default function AICreditsWorkspace(){
  const eligible=(data.users||[]).filter(x=>isSuper?(['admin','end_user'].includes(x.role)||(x.role==='super_admin'&&x.email===user?.email)):x.role==='customer');
  return <div className="content-area">
   <div className="welcome-row"><div><h3>Virtual Try-On AI Credits</h3><p>{isSuper?'Provision platform credits to retailer admin and staff accounts.':'Transfer available retailer credits to customer accounts.'}</p></div><button className="btn btn-outline-primary" onClick={load} disabled={loading}>{loading?'Refreshing…':'Refresh balances'}</button></div>
-  {error&&<div className="alert alert-danger" role="alert">{error}</div>}
-  {message&&<div className="alert alert-success" role="status">{message}</div>}
+  {error&&<div className="alert alert-danger d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
+  {message&&<div className="alert alert-success d-flex align-items-center justify-content-between gap-2" role="status"><span>{message}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={()=>setMessage('')}/></div>}
   <div className="panel-card mb-3">
    <small className="text-muted">Your available AI credit balance</small>
    <div className="display-5 fw-bold">{Number(data.own_balance||0).toLocaleString('en-IN')}</div>
