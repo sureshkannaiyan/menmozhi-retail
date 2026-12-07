@@ -352,6 +352,10 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
                 sess.ended_at=ended
     if 'branch_ids' in payload:
         ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
+        if user.role.code == 'admin':
+            tenant_id=user.retailer_id or user.id
+            found=[b for b in found if b.retailer_id in (tenant_id,None)]
+            if len(found)!=len(set(ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
         if len(found)!=len(set(ids)): raise HTTPException(400,'One or more branches are invalid')
         for old in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all(): db.delete(old)
         for bid in ids: db.add(UserBranchAccess(user_id=target.id,branch_id=bid))
