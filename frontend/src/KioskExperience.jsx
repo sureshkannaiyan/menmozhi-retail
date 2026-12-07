@@ -9,7 +9,7 @@ import {
 import './storefront.css';
 
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
-const photo=url=>url?(url.startsWith('http')?url:\`\${window.location.origin}\${url}\`):'';
+const photo=url=>url?(url.startsWith('http')?url:`${window.location.origin}${url}`):'';
 const VIEW_LABEL={front:'Front',back:'Back',left:'Left',right:'Right'};
 const VIEW_ORDER=['front','back','left','right'];
 const MAX_IMAGE_BYTES=12*1024*1024;
@@ -190,7 +190,7 @@ export default function KioskExperience(){
   context.drawImage(node,0,0,canvas.width,canvas.height);
   canvas.toBlob(blob=>{
    if(!blob){setTryonError('Unable to capture this view. Please try again.');return}
-   const file=new File([blob],\`kiosk-\${view}-\${Date.now()}.jpg\`,{type:'image/jpeg'});
+   const file=new File([blob],`kiosk-${view}-${Date.now()}.jpg`,{type:'image/jpeg'});
    if(file.size>MAX_IMAGE_BYTES){setTryonError('Captured image exceeds 12 MB. Please move closer and try again.');return}
    setPhotos(previous=>({...previous,[view]:file}));
    const nextViews=outputMode==='four'?VIEW_ORDER:['front'];
@@ -219,7 +219,7 @@ export default function KioskExperience(){
   if(!product||product.in_stock===false){setNotice('This product is currently out of stock.');return}
   if(product.variants?.length&&!variant){setNotice('Please choose a product option before adding it to cart.');setProductDetailsOpen(true);return}
   if(variant?.in_stock===false){setNotice('This product option is out of stock.');return}
-  const key=\`\${product.id}:\${variant?.id||'base'}\`;
+  const key=`${product.id}:${variant?.id||'base'}`;
   const line={key,id:product.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:product.name,sku:variant?.sku||product.sku,price:variant?.selling_price||product.selling_price,image:variant?.image_url||product.images?.[0]?.image_url||'',quantity};
   const old=readLocalArray('menmozhi_shop_cart');
   const found=old.find(item=>item.key===key);
@@ -227,7 +227,7 @@ export default function KioskExperience(){
   localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
   if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
-  setNotice(\`\${product.name} added to cart\`);
+  setNotice(`${product.name} added to cart`);
  }
  function buyNow(){
   if(!selected||!available)return;
@@ -240,7 +240,7 @@ export default function KioskExperience(){
   const saved=wishlist.includes(product.id);
   const next=saved?wishlist.filter(id=>id!==product.id):[...wishlist,product.id];
   setWishlist(next);localStorage.setItem('menmozhi_shop_wishlist',JSON.stringify(next));
-  if(token)api.post(\`/commerce/wishlist/\${product.id}\`).then(({data})=>{
+  if(token)api.post(`/commerce/wishlist/${product.id}`).then(({data})=>{
    setWishlist(items=>data.saved?[...new Set([...items,product.id])]:items.filter(id=>id!==product.id));
   }).catch(()=>setNotice('Wishlist saved locally; sign in again to sync it.'));
   setNotice(saved?'Removed from wishlist':'Added to wishlist');
@@ -296,7 +296,7 @@ export default function KioskExperience(){
    if(!consent?.ai_photo_processing)throw new Error('Accept photo-processing permission before starting Virtual Try-On.');
    if(source==='catalogue'&&(!selected||!selected.vto_eligible))throw new Error('Select a catalogue item enabled for Virtual Try-On, or choose In-store capture.');
    const missing=views.filter(view=>!photos[view]);
-   if(missing.length)throw new Error(\`Capture the following views first: \${missing.map(view=>VIEW_LABEL[view]).join(', ')}.\`);
+   if(missing.length)throw new Error(`Capture the following views first: ${missing.map(view=>VIEW_LABEL[view]).join(', ')}.`);
    const body=new FormData();
    if(source==='catalogue')body.append('product_id',selected.id);
    body.append('selected_views',JSON.stringify(views));
@@ -332,7 +332,7 @@ export default function KioskExperience(){
    if(!active)return;
    if(Date.now()>=deadline){setTryonError('This fitting is taking longer than expected. Check your history or retry the fitting.');return}
    try{
-    const {data}=await api.get(\`/tryon/jobs/\${id}\`);
+    const {data}=await api.get(`/tryon/jobs/${id}`);
     if(!active)return;
     setJob(previous=>previous?.job_id===id?({...previous,...data}):previous);
     if(['succeeded','failed'].includes(data.status)){
@@ -347,7 +347,7 @@ export default function KioskExperience(){
   return()=>{active=false;if(timer)clearTimeout(timer)};
  },[job?.job_id,job?.status]);
 
- const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?\`\${p.stock} available\`:'In stock');
+ const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?`${p.stock} available`:'In stock');
  const availableViews=Number(usage?.available_views??(Number(usage?.remaining||0)+Number(usage?.ai_credits||0)));
 
  return <main className="kiosk-shell mm-kiosk-v2" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
