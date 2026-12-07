@@ -2,6 +2,8 @@ import unittest
 from decimal import Decimal
 from types import SimpleNamespace
 
+from fastapi import HTTPException
+
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation
 from app.services.guest_sessions import new_guest_token, guest_token_digest
 from app.services.privacy import validate_registration_photo_consents
