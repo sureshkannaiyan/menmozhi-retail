@@ -895,7 +895,7 @@ def allocate_ai_image_credits(payload:dict,user:User=Depends(tryon_actor),db:Ses
         tenant_id=user.retailer_id or user.id
         if target.role.code!="customer" or not (target.retailer_id==tenant_id or target.parent_user_id==user.id):
             raise HTTPException(403,"Retailers can allocate image credits only to their own customers")
-        kind="retailer_customer_image_allocation"
+        kind="retailer_image_alloc"
     else:
         raise HTTPException(403,"This account cannot allocate image credits")
     source=None
