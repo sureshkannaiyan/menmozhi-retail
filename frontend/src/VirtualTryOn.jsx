@@ -29,16 +29,26 @@ export default function VirtualTryOn(){
 
  useEffect(()=>{
   api.get('/storefront/products?page_size=100').then(r=>setProducts((r.data.items||[]).filter(p=>p.vto_eligible))).catch(()=>setError('Unable to load products. Please refresh and try again.'));
-  // Physical item selected in kiosk mode is handed over as a compressed, session-only image.
+  // Kiosk passes camera and physical-product images through session-only storage.
   try{
-   const saved=sessionStorage.getItem('menmozhi_kiosk_garment');
-   if(saved){
-    const handoff=JSON.parse(saved);sessionStorage.removeItem('menmozhi_kiosk_garment');
+   const personSaved=sessionStorage.getItem('menmozhi_kiosk_person_front');
+   if(personSaved){
+    const personHandoff=JSON.parse(personSaved);sessionStorage.removeItem('menmozhi_kiosk_person_front');
+    if(personHandoff?.data){
+     fetch(personHandoff.data).then(r=>r.blob()).then(blob=>setPhotos(prev=>({...prev,front:new File([blob],personHandoff.name||'kiosk-customer-front.jpg',{type:'image/jpeg'})}))).catch(()=>setError('The kiosk camera photo could not be loaded. Please capture the front view again.'));
+    }
+   }
+   const garmentSaved=sessionStorage.getItem('menmozhi_kiosk_garment');
+   if(garmentSaved){
+    const handoff=JSON.parse(garmentSaved);sessionStorage.removeItem('menmozhi_kiosk_garment');
     if(handoff?.data){
      fetch(handoff.data).then(r=>r.blob()).then(blob=>setGarment(new File([blob],handoff.name||'kiosk-garment.jpg',{type:'image/jpeg'}))).catch(()=>setError('The physical product image could not be loaded. Please upload it again.'));
     }
    }
-  }catch{sessionStorage.removeItem('menmozhi_kiosk_garment')}
+  }catch{
+   sessionStorage.removeItem('menmozhi_kiosk_garment');
+   sessionStorage.removeItem('menmozhi_kiosk_person_front');
+  }
  },[]);
  useEffect(()=>{
   let active=true;
