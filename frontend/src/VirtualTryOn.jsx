@@ -193,5 +193,3 @@ export default function VirtualTryOn(){
  </div></main>;
 }
 
- </main>;
-}
