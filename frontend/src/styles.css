@@ -1580,3 +1580,115 @@ body { overflow-x: hidden; }
     padding: clamp(7px, .9vw, 15px) !important;
   }
 }
+
+
+/* Compact permission badge beside the dashboard profile control. */
+.role-type-pill{display:inline-flex;align-items:center;gap:7px;padding:7px 10px;border:1px solid #c9def5;border-radius:999px;background:linear-gradient(110deg,#f2f8ff,#e9f5ff);color:#175ca5;white-space:nowrap}
+.role-type-pill small{font-size:8px;letter-spacing:1px;font-weight:900;color:#7d94b1}
+.role-type-pill b{font-size:10px;font-weight:900;text-transform:capitalize}
+
+/* Professional account menu: identity header, clear tabs, readable form layout. */
+.profile-popover{width:min(455px,calc(100vw - 24px));border:1px solid #d6e5f6;border-radius:19px;box-shadow:0 24px 70px rgba(17,55,105,.24);background:linear-gradient(150deg,#fff,#f7fbff)}
+.profile-popover-head{padding:17px 18px;background:linear-gradient(110deg,#f0f7ff,#fff);border-bottom:1px solid #e5edf7}
+.profile-identity{display:flex;align-items:center;gap:12px;min-width:0}
+.profile-large-avatar{width:48px;height:48px;display:grid;place-items:center;flex:0 0 48px;border-radius:15px;background:linear-gradient(135deg,#1164cb,#13afd0);box-shadow:0 7px 18px rgba(22,103,191,.22);color:#fff;font-size:21px;font-weight:950}
+.profile-identity-copy{display:grid;gap:3px;min-width:0}
+.profile-identity-copy>b{color:#1b416d;font-size:14px;font-weight:900}
+.profile-identity-copy>span{overflow-wrap:anywhere;color:#8194ad;font-size:10px}
+.profile-identity-copy>small{display:inline-flex;align-items:center;gap:5px;width:max-content;padding:3px 8px;border:1px solid #c8e2fc;border-radius:99px;background:#edf7ff;color:#1767b4;font-size:9px;font-weight:850;text-transform:capitalize}
+.profile-popover .profile-close{width:32px;height:32px;display:grid;place-items:center;border:1px solid #dbe7f5;border-radius:10px;background:#fff;color:#67809c}
+.profile-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;padding:9px 12px;border-bottom:1px solid #e6eef8;background:#fff}
+.profile-tabs button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:7px;border:1px solid transparent;border-radius:10px;background:transparent;color:#6c819b;font-size:10px;font-weight:800}
+.profile-tabs button.active{border-color:#c8e0f8;background:linear-gradient(110deg,#edf6ff,#e9faff);color:#135eaa;box-shadow:0 3px 9px rgba(25,94,169,.07)}
+.profile-popover-body{padding:15px 17px;max-height:min(62vh,510px);overflow:auto}
+.profile-panel-intro{display:grid;gap:3px;margin:0 0 12px}
+.profile-panel-intro>b{color:#21466f;font-size:12px;font-weight:900}
+.profile-panel-intro>span{color:#8396ad;font-size:10px;line-height:1.45}
+.profile-popover-body label{display:block;margin:10px 0 5px;color:#496483;font-size:10px;font-weight:800}
+.profile-popover-body .form-control{min-height:38px;border:1px solid #d9e6f4;border-radius:10px;background:#fff;color:#28496e;font-size:11px;box-shadow:none}
+.profile-popover-body .form-control:focus{border-color:#72a9e6;box-shadow:0 0 0 3px rgba(37,119,206,.1)}
+.profile-popover-body .form-control[readonly]{background:#f5f8fc;color:#8294ab}
+.profile-field-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.profile-field-wide{grid-column:1/-1}
+.profile-save-btn{width:100%;min-height:40px;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:15px;border:0;border-radius:11px;background:linear-gradient(100deg,#0868d5,#078fbf);box-shadow:0 6px 15px rgba(13,105,195,.16);color:#fff;font-size:11px;font-weight:900}
+.profile-save-btn:disabled{opacity:.6;cursor:wait}
+.profile-password-hint{display:block;margin-top:7px;color:#8b9cb1;font-size:9px}
+.profile-popover-footer{display:flex;justify-content:space-between;gap:8px;padding:10px 13px;border-top:1px solid #e5edf7;background:#f8fbff}
+.profile-popover-footer button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:34px;padding:7px 10px;border:1px solid #dbe7f4;border-radius:9px;background:#fff;color:#456483;font-size:10px;font-weight:800}
+.profile-popover-footer .profile-signout-btn{border-color:#f2d6d6;background:#fff8f8;color:#b74747}
+@media(max-width:520px){.role-type-pill{display:none}.profile-popover{right:-4px;width:min(440px,calc(100vw - 16px))}.profile-popover-body{padding:12px}.profile-field-grid{grid-template-columns:minmax(0,1fr)}.profile-field-wide{grid-column:auto}}
+
+/* Consistent full-frame display for source imagery and webcam across all Try-On entry points. */
+.product-photo img,
+.detail-image img,
+.detail-thumbs img,
+.kiosk-product-thumb img,
+.kiosk-featured-image img,
+.kiosk-details-image img,
+.kiosk-camera-selected-product img,
+.tryon-product-tile-image img,
+.tryon-product-mini-list img,
+.tryon-capture-thumb img,
+.tryon-history-thumb img,
+.tryon-result-image,
+.tryon-output-tile img,
+.tryon-stage-results img,
+.kiosk-stage-results img,
+.kiosk-history-mini img,
+.catalog-grid img {
+  object-fit:contain !important;
+  object-position:center center !important;
+}
+.kiosk-featured-image img,
+.kiosk-details-image img,
+.kiosk-camera-selected-product img,
+.detail-image img,
+.tryon-output-tile img,
+.tryon-stage-results img,
+.kiosk-stage-results img {
+  width:100% !important;
+  height:100% !important;
+  max-width:100% !important;
+  max-height:100% !important;
+}
+.kiosk-camera-stage>video,
+.tryon-inline-camera-stage>video,
+.tryon-generation-stage>video {
+  width:100% !important;
+  height:100% !important;
+  max-width:100% !important;
+  max-height:100% !important;
+  object-fit:contain !important;
+  object-position:center center !important;
+  background:#10243b !important;
+}
+.tryon-inline-camera-stage {
+  min-height:clamp(300px,46vh,640px) !important;
+  max-height:66vh !important;
+  aspect-ratio:16 / 9 !important;
+}
+.kiosk-camera-stage {
+  min-height:clamp(300px,52vh,720px) !important;
+  aspect-ratio:16 / 10 !important;
+}
+@media(max-width:900px){
+ .tryon-inline-camera-stage{min-height:clamp(250px,42svh,460px)!important;max-height:none!important;aspect-ratio:4 / 3!important}
+ .kiosk-camera-stage{min-height:clamp(280px,42svh,500px)!important;aspect-ratio:4 / 3!important}
+}
+
+/* Make the initial privacy consent compact so it does not push the camera far below the fold. */
+.tryon-consent-panel{align-items:center!important;padding:11px 14px!important;gap:12px!important;margin:8px 0 10px!important}
+.tryon-consent-copy{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto!important;column-gap:12px!important;align-items:center!important}
+.tryon-consent-copy>.tryon-eyebrow,
+.tryon-consent-copy>h2,
+.tryon-consent-copy>p{grid-column:1/-1!important}
+.tryon-consent-copy>h2{font-size:15px!important;margin:2px 0 3px!important}
+.tryon-consent-copy>p{font-size:9px!important;margin:0 0 3px!important}
+.tryon-consent-copy>label{margin:3px 0!important;font-size:9px!important}
+.tryon-consent-copy>label small{font-size:8px!important}
+.tryon-consent-accept{grid-column:3!important;grid-row:4 / span 2!important;white-space:nowrap!important;margin:0!important}
+@media(max-width:700px){
+ .tryon-consent-copy{grid-template-columns:minmax(0,1fr)!important}
+ .tryon-consent-copy>.tryon-eyebrow,.tryon-consent-copy>h2,.tryon-consent-copy>p{grid-column:1!important}
+ .tryon-consent-accept{grid-column:1!important;grid-row:auto!important;justify-self:start!important;margin-top:6px!important}
+}
