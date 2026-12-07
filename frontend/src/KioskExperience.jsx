@@ -388,7 +388,7 @@ export default function KioskExperience(){
      </button>)}
      {!products.length&&<div className="kiosk-loading">{loading?'Loading products…':'No published products found'}</div>}
     </div>
-    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
+    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
    </aside>
 
    <section className="kiosk-camera-column">
