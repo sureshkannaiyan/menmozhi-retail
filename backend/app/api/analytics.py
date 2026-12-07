@@ -43,34 +43,31 @@ def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=Non
     a,b=bounds(start,end)
     page=max(1,page)
     page_size=min(100,max(1,page_size))
-    query=select(UserSession,User).join(User,User.id==UserSession.user_id).where(
-        UserSession.created_at>=a,UserSession.created_at<b
-    )
-    count_query=select(func.count(UserSession.id)).where(UserSession.created_at>=a,UserSession.created_at<b)
+    filters=[UserSession.created_at>=a,UserSession.created_at<b]
+    normalized=None
     if device_type:
         normalized=device_type.strip().lower().replace("-","_")
         if normalized not in DEVICE_TYPES:
             raise HTTPException(400,"Device type must be desktop, mobile, tablet, smart_tv or kiosk")
-        query=query.where(UserSession.device_type==normalized)
-        count_query=count_query.where(UserSession.device_type==normalized)
-    total=int(db.scalar(count_query) or 0)
+        filters.append(UserSession.device_type==normalized)
+    query=select(UserSession,User).join(User,User.id==UserSession.user_id).where(*filters)
+    total=int(db.scalar(select(func.count(UserSession.id)).where(*filters)) or 0)
+    unique_users=int(db.scalar(select(func.count(func.distinct(UserSession.user_id))).where(*filters)) or 0)
     now=datetime.now(timezone.utc)
     active_cutoff=now-timedelta(minutes=5)
+    active_filters=filters+[UserSession.revoked_at.is_(None),UserSession.expires_at>now,UserSession.last_seen_at>active_cutoff]
+    active_count=int(db.scalar(select(func.count(UserSession.id)).where(*active_filters)) or 0)
     trend_rows=db.execute(
         select(func.date(UserSession.created_at),func.count(UserSession.id))
-        .where(UserSession.created_at>=a,UserSession.created_at<b)
+        .where(*filters)
         .group_by(func.date(UserSession.created_at))
         .order_by(func.date(UserSession.created_at))
     ).all()
     device_rows=db.execute(
         select(UserSession.device_type,func.count(UserSession.id))
-        .where(UserSession.created_at>=a,UserSession.created_at<b)
+        .where(*filters)
         .group_by(UserSession.device_type)
     ).all()
-    active_filter=(UserSession.revoked_at.is_(None),UserSession.expires_at>now,UserSession.last_seen_at>active_cutoff)
-    active_count=int(db.scalar(select(func.count(UserSession.id)).where(
-        UserSession.created_at>=a,UserSession.created_at<b,*active_filter
-    )) or 0)
     rows=db.execute(query.order_by(UserSession.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     items=[]
     for session,visitor in rows:
@@ -99,7 +96,7 @@ def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=Non
         "period":{"start":a.isoformat(),"end":b.isoformat()},
         "total_sessions":total,
         "active_sessions":active_count,
-        "unique_users":len({row[1].id for row in rows}),
+        "unique_users":unique_users,
         "trend":[{"date":str(day),"sessions":int(count)} for day,count in trend_rows],
         "device_breakdown":[{"device_type":kind or "desktop","sessions":int(count)} for kind,count in device_rows],
         "items":items,
