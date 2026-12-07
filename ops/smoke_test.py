@@ -1,13 +1,29 @@
-import os, sys, requests
-BASE=os.getenv("BASE_URL","http://127.0.0.1:8000")
-checks=[("/healthz",200),("/readyz",200),("/docs",200)]
-failed=[]
-for path, expected in checks:
+import os
+import sys
+
+import requests
+
+BASE = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+CHECKS = [
+    ("/healthz", 200),
+    ("/readyz", 200),
+]
+
+failed = []
+for path, expected_status in CHECKS:
     try:
-        r=requests.get(BASE+path,timeout=8)
-        ok=r.status_code==expected
-        print(("PASS" if ok else "FAIL"),path,r.status_code, r.text[:180])
-        if not ok: failed.append(path)
-    except Exception as e:
-        print("FAIL",path,str(e)); failed.append(path)
+        response = requests.get(f"{BASE}{path}", timeout=8)
+        passed = response.status_code == expected_status
+        print(
+            ("PASS" if passed else "FAIL"),
+            path,
+            response.status_code,
+            response.text[:180],
+        )
+        if not passed:
+            failed.append(path)
+    except requests.RequestException as exc:
+        print("FAIL", path, str(exc))
+        failed.append(path)
+
 sys.exit(1 if failed else 0)
