@@ -576,6 +576,8 @@ def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
     if payment_mode not in ("razorpay_test","razorpay_live"):
         raise HTTPException(503,"Razorpay top-ups are not enabled. Ask the retailer to configure Razorpay Test or Live mode.")
     creds=retailer_credentials(db)
+    if not creds["webhook_secret"]:
+        raise HTTPException(503,"Configure the Razorpay webhook secret before enabling Virtual Try-On credit top-ups")
     if payment_mode=="razorpay_test" and creds["mode"]!="test":
         raise HTTPException(503,"Razorpay Test mode requires test credentials in the retailer payment settings")
     if payment_mode=="razorpay_live" and creds["mode"]!="live":
