@@ -334,7 +334,7 @@ def verify_client_credit_purchase(payload:dict,user:User=Depends(allow_roles('ad
 @router.post('/billing/credits/webhook')
 async def menmozhi_credit_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
     """Idempotently credit hit purchases from Menmozhi Razorpay captured-payment webhooks."""
-    creds=menmozhi_credentials()
+    creds=menmozhi_credentials(db)
     secret=creds.get('webhook_secret')
     if not secret or not signature:
         raise HTTPException(400,'Menmozhi Razorpay webhook secret/signature is not configured')
