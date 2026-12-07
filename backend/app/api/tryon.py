@@ -444,16 +444,35 @@ def job_result(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
 
 @router.get("/history")
-def tryon_history(page:int=1,page_size:int=12,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
-    """Return recent try-on jobs; retailers/admins can inspect this deployment, customers see only their own."""
+def tryon_history(
+    page:int=1,
+    page_size:int=4,
+    start_date:str|None=None,
+    end_date:str|None=None,
+    user:User=Depends(tryon_actor),
+    db:Session=Depends(get_db),
+):
+    """Return a small page of owned try-on history, with optional date filtering."""
     page=max(1,page)
-    page_size=min(50,max(1,page_size))
+    page_size=min(20,max(1,page_size))
+    date_filters=[]
+    try:
+        start=date.fromisoformat(start_date) if start_date else None
+        end=date.fromisoformat(end_date) if end_date else None
+    except ValueError:
+        raise HTTPException(400,"History dates must use YYYY-MM-DD")
+    if start and end and start>end:
+        raise HTTPException(400,"Start date must not be after end date")
+    if start:
+        date_filters.append(func.date(TryOnJob.created_at)>=start)
+    if end:
+        date_filters.append(func.date(TryOnJob.created_at)<=end)
     is_retail_admin=user.role.code in ("admin","super_admin")
-    count_query=select(func.count(TryOnJob.id))
-    query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id)
+    filters=list(date_filters)
     if not is_retail_admin:
-        count_query=count_query.where(TryOnJob.shopper_id==user.id)
-        query=query.where(TryOnJob.shopper_id==user.id)
+        filters.append(TryOnJob.shopper_id==user.id)
+    count_query=select(func.count(TryOnJob.id)).where(*filters)
+    query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id).where(*filters)
     total=int(db.scalar(count_query) or 0)
     rows=db.execute(query.order_by(TryOnJob.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     items=[]
@@ -461,20 +480,40 @@ def tryon_history(page:int=1,page_size:int=12,user:User=Depends(tryon_actor),db:
         result_urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
         if not result_urls and job.result_image_path:
             result_urls={"front":f"/tryon/jobs/{job.id}/result"}
+        is_guest=bool(shopper.email and shopper.email.endswith("@guest.menmozhi.invalid"))
         item={
             "job_id":job.id,
             "status":job.status,
             "product_name":product.name if product else "In-store garment",
             "selected_views":job.selected_views or ["front"],
+            "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
+            "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),
+            "legacy_credits_used":int(job.legacy_credit_units or job.credit_units or 0),
+            "purchased_input_credits_used":int(job.purchased_input_units or 0),
+            "purchased_output_credits_used":int(job.purchased_output_units or 0),
             "result_urls":result_urls,
             "created_at":job.created_at,
             "completed_at":job.completed_at,
             "error":job.error_message,
+            "is_guest":is_guest,
         }
         if is_retail_admin:
-            item.update({"shopper_id":shopper.id,"shopper_name":shopper.full_name,"shopper_email":shopper.email})
+            item.update({
+                "shopper_id":shopper.id,
+                "shopper_name":"Kiosk Guest" if is_guest else shopper.full_name,
+                "shopper_email":None if is_guest else shopper.email,
+            })
         items.append(item)
-    return {"items":items,"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size}
+    return {
+        "items":items,
+        "page":page,
+        "page_size":page_size,
+        "total":total,
+        "pages":(total+page_size-1)//page_size,
+        "start_date":start.isoformat() if start else None,
+        "end_date":end.isoformat() if end else None,
+    }
+
 
 @router.get("/me/usage")
 def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
