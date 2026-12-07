@@ -400,8 +400,9 @@ def notification_access(user:User=Depends(current_user),db:Session=Depends(get_d
  raise HTTPException(403,'Missing permission: orders.view')
 
 @router.get('/admin/notifications/events')
-def notification_events(user:User=Depends(notification_access)):
+def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
  initial={'connected':True,'user_id':user.id}
+ db.close()
  return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
   headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
