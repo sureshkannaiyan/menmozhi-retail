@@ -109,10 +109,17 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  if not role: raise HTTPException(500,'Customer role is not configured')
  user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
  db.add(user); db.flush()
-  consent=UserPrivacyConsent(user_id=user.id,ai_photo_processing=ai_ok,photo_server_storage=storage_ok,
-  policy_version='2026-12-06-v1',consented_at=datetime.now(timezone.utc) if ai_ok else None,
-  withdrawn_at=None if ai_ok else datetime.now(timezone.utc),source='registration',
-  ip_address=(request.client.host if request.client else None),user_agent=request.headers.get('user-agent','')[:1000])
+ consent=UserPrivacyConsent(
+  user_id=user.id,
+  ai_photo_processing=ai_ok,
+  photo_server_storage=storage_ok,
+  policy_version='2026-12-06-v1',
+  consented_at=datetime.now(timezone.utc),
+  withdrawn_at=None,
+  source='registration',
+  ip_address=(request.client.host if request.client else None),
+  user_agent=request.headers.get('user-agent','')[:1000],
+ )
  db.add(consent); db.commit()
  from app.api.routes import issue_otp
  challenge=issue_otp(db,email,'verify_email',request)
