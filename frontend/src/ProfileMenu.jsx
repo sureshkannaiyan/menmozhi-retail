@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {UserRound,Settings,LogOut,KeyRound,MapPin,ChevronDown,X,ShieldCheck,Save} from 'lucide-react';
 
-const roleLabel=role=>String(role||'user').replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
+const roleLabel=role=>({super_admin:'Super Admin',admin:'Retailer',end_user:'Staff',customer:'Customer'})[role]||String(role||'User').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 
 export default function ProfileMenu(){
  const user=useAuth(s=>s.user),logout=useAuth(s=>s.logout);
