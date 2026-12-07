@@ -1,7 +1,7 @@
 from pydantic import BaseModel, EmailStr, Field
 class LoginIn(BaseModel): email: EmailStr; password: str = Field(min_length=8); captcha_id: str | None = None; captcha_answer: str | None = None
 class UserOut(BaseModel): id: str; email: EmailStr; full_name: str; role: str; is_active: bool
-class TokenOut(BaseModel): access_token: str; refresh_token: str; token_type: str = "bearer"; user: UserOut
+class TokenOut(BaseModel): access_token: str; refresh_token: str; token_type: str = "bearer"; user: UserOut; session_id: str | None = None
 class RefreshIn(BaseModel): refresh_token: str
 class BranchIn(BaseModel): code: str = Field(min_length=2,max_length=30); name: str; phone: str|None=None; email: EmailStr|None=None; address: str|None=None; city: str|None=None; state: str|None=None; pincode: str|None=None
 class BusinessIn(BaseModel): display_name: str; legal_name: str|None=None; tagline: str|None=None; email: str|None=None; phone: str|None=None; website: str|None=None; gstin: str|None=None; currency: str="INR"; timezone: str="Asia/Kolkata"; logo_url: str|None=None
