@@ -4,7 +4,8 @@ import {api} from './store/auth';
 export default function NotificationCenter({onOpenOrders}){
  const [open,setOpen]=useState(false),[items,setItems]=useState([]),[unread,setUnread]=useState(0),[error,setError]=useState('');
  async function load(){try{const {data}=await api.get('/commerce/admin/notifications',{params:{limit:30}});setItems(data.items||[]);setUnread(data.unread_count||0);setError('')}catch(e){setError(e.response?.data?.detail||'Unable to load notifications')}}
- useEffect(()=>{load();const timer=setInterval(load,15000);return()=>clearInterval(timer)},[]);
+ useEffect(()=>{load();const timer=setInterval(()=>{if(document.visibilityState==='visible')load()},60000);const onVisibility=()=>{if(document.visibilityState==='visible')load()};document.addEventListener('visibilitychange',onVisibility);return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',onVisibility)}},[]);
+ useEffect(()=>{if(open)load()},[open]);
  async function markRead(n){try{await api.patch(`/commerce/admin/notifications/${n.id}/read`);await load();setOpen(false);onOpenOrders?.()}catch(e){setError(e.response?.data?.detail||'Unable to update notification')}}
  async function readAll(){try{await api.post('/commerce/admin/notifications/read-all');await load()}catch(e){setError('Unable to mark notifications read')}}
  return <div className="notification-center"><button className="icon-btn notification-trigger" aria-label={`Notifications, ${unread} unread`} onClick={()=>setOpen(v=>!v)}><Bell size={18}/>{unread>0&&<span className="notification-count">{unread>99?'99+':unread}</span>}</button>
