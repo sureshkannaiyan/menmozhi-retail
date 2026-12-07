@@ -1692,3 +1692,10 @@ body { overflow-x: hidden; }
  .tryon-consent-copy>.tryon-eyebrow,.tryon-consent-copy>h2,.tryon-consent-copy>p{grid-column:1!important}
  .tryon-consent-accept{grid-column:1!important;grid-row:auto!important;justify-self:start!important;margin-top:6px!important}
 }
+
+
+/* Shared checkbox chips for apparel sizes in the product editor. */
+.size-option-list{display:flex;flex-wrap:wrap;gap:7px}
+.size-option{display:inline-flex!important;align-items:center;gap:6px;margin:0!important;padding:7px 10px;border:1px solid #d6e4f3;border-radius:9px;background:#fff;color:#456584!important;font-size:10px!important;font-weight:850!important;cursor:pointer}
+.size-option:has(input:checked){border-color:#6aa5e1;background:linear-gradient(110deg,#eff7ff,#ecfbff);color:#155fac!important}
+.size-option input{width:14px;height:14px;accent-color:#176ed2}
