@@ -22,10 +22,10 @@ def upgrade():
         UPDATE user_sessions
         SET device_type = CASE
             WHEN COALESCE(device, '') ILIKE '%kiosk%' THEN 'kiosk'
-            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%smart-tv%', '%smarttv%', '%hbbtv%', '%tizen%', '%webos%', '%netcast%']) THEN 'smart_tv'
-            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%ipad%', '%tablet%', '%kindle%', '%silk%'])
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%smart-tv%', '%smarttv%', '%hbbtv%', '%tizen%', '%webos%', '%netcast%']::text[]) THEN 'smart_tv'
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%ipad%', '%tablet%', '%kindle%', '%silk%']::text[])
               OR (COALESCE(user_agent, '') ILIKE '%android%' AND COALESCE(user_agent, '') NOT ILIKE '%mobile%') THEN 'tablet'
-            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%iphone%', '%ipod%', '%android%', '%mobile%', '%windows phone%', '%blackberry%']) THEN 'mobile'
+            WHEN COALESCE(user_agent, '') ILIKE ANY (ARRAY['%iphone%', '%ipod%', '%android%', '%mobile%', '%windows phone%', '%blackberry%']::text[]) THEN 'mobile'
             ELSE 'desktop'
         END
     """)
