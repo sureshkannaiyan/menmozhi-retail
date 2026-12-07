@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
@@ -11,6 +11,7 @@ export default function VirtualTryOn(){
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overlayOpen,setOverlayOpen]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
+ const [infoProduct,setInfoProduct]=useState(null),[productNotice,setProductNotice]=useState('');
  const [jobStartedAt,setJobStartedAt]=useState(0),[pollTimedOut,setPollTimedOut]=useState(false),[checkingStatus,setCheckingStatus]=useState(false);
  const uploadInputs=useRef({}),garmentUpload=useRef(null);
  const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);if(garment)urls.garment=URL.createObjectURL(garment);return urls},[photos,garment]);
@@ -130,6 +131,35 @@ export default function VirtualTryOn(){
   finally{setCheckingStatus(false)}
  }
  function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);setError('')}
+ function addProductToCart(item){
+  if(!item)return;
+  if(item.in_stock===false){setProductNotice('This product is out of stock.');return}
+  const line={key:`${item.id}:base`,id:item.id,variant_id:null,variant_name:'',name:item.name,sku:item.sku,price:item.selling_price,image:item.images?.[0]?.image_url||'',quantity:1};
+  let old=[];try{old=JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')}catch{}
+  const found=old.find(x=>x.key===line.key);
+  const next=found?old.map(x=>x.key===line.key?{...x,quantity:Number(x.quantity||0)+1}:x):[...old,line];
+  localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
+  api.post('/commerce/cart/items',{product_id:item.id,quantity:1}).catch(()=>{});
+  setProductNotice(`${item.name} added to cart.`);
+ }
+ function buyProductNow(item){
+  if(!item||item.in_stock===false)return;
+  addProductToCart(item);
+  window.setTimeout(()=>{window.location.href='/checkout'},80);
+ }
+ async function shareResult(view,url){
+  try{
+   const response=await fetch(url);const blob=await response.blob();
+   const file=new File([blob],`menmozhi-tryon-${view}.png`,{type:blob.type||'image/png'});
+   if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
+    await navigator.share({title:'Menmozhi Virtual Try-On',text:'My virtual fitting preview',files:[file]});
+   }else if(navigator.clipboard){
+    await navigator.clipboard.writeText('Created with Menmozhi Technologies Virtual Try-On.');
+    setError('Share is not supported here. Brand credit copied to clipboard; use Download to share the image.');
+   }
+  }catch(e){if(e?.name!=='AbortError')setError('Unable to share from this browser. Please download the image instead.')}
+ }
+ function retryCurrent(){setJob(null);setOverlayOpen(false);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('');setOverlayOpen(true)}
  async function submit(e){e.preventDefault();setError('');setBusy(true);try{
   if(!consent?.ai_photo_processing)throw new Error('Virtual Try-On permission is not enabled for this account. Please contact the store to update your account consent.');
@@ -150,7 +180,18 @@ export default function VirtualTryOn(){
  return <main className="tryon-page kiosk-tryon tryon-pro">
   <header className="tryon-pro-header"><div><span className="tryon-eyebrow"><Sparkles size={15}/> VIRTUAL FITTING ROOM</span><h1>See the look before you buy.</h1><p>Choose a garment, capture your photo and create your fitting preview.</p></div><div className="tryon-credit-pill"><span>{usage?.is_unlimited_daily?'Super Admin allowance':usage?.is_wallet_only?'Allocated AI credits':'Daily images remaining'}</span><strong>{usage?.is_unlimited_daily?'Unlimited':usage?.is_wallet_only?Number(usage?.ai_credits||0).toLocaleString('en-IN'):usage?usage.remaining:'—'} <small>{usage?.is_unlimited_daily?'daily cap':usage?.is_wallet_only?'image views':'/ '+(usage?.daily_limit??'—')}</small></strong></div></header>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<div className="tryon-notice tryon-notice-warn"><AlertCircle size={19}/><div><b>Virtual Try-On permission is not enabled</b><p>This permission is collected during account creation. Please contact the store to update your account consent before using this feature.</p></div></div>:null}
-  <div className="tryon-pro-grid"><section className="tryon-pro-main"><form onSubmit={submit}>
+  <div className="tryon-product-rail" aria-label="Select a catalogue product">
+   <div className="tryon-product-rail-title"><b>Choose your product</b><small>{products.length} virtual try-on items</small></div>
+   <div className="tryon-product-strip">{products.map(p=><article className={`tryon-product-tile ${product===p.id&&source==='catalogue'?'selected':''}`} key={p.id}>
+    <button type="button" className="tryon-product-select" onClick={()=>{setProduct(p.id);setSource('catalogue');setGarment(null);setProductNotice('')}}>
+     <span className="tryon-product-tile-image">{p.images?.[0]?.image_url?<img src={p.images[0].image_url.startsWith('http')?p.images[0].image_url:new URL(p.images[0].image_url,window.location.origin).toString()} alt={p.name}/>:<ImageIcon size={22}/>}</span>
+     <b>{p.name}</b><small>₹{Number(p.selling_price||0).toLocaleString('en-IN')}</small>
+    </button>
+    <button type="button" className="tryon-product-info" onClick={()=>setInfoProduct(p)} aria-label={`Product details for ${p.name}`} title="Price, details and SKU"><Info size={15}/></button>
+    {product===p.id&&source==='catalogue'&&<span className="tryon-product-selected"><CheckCircle2 size={15}/></span>}
+   </article>)}</div>
+  </div>
+  <div className="tryon-pro-grid"><aside className="tryon-product-rail-side"><div><span className="tryon-eyebrow">SELECTED PRODUCT</span><b>{selectedProduct?.name||'Choose an item'}</b><small>₹{Number(selectedProduct?.selling_price||0).toLocaleString('en-IN')}</small></div>{selectedProductImageUrl&&<img src={selectedProductImageUrl} alt={selectedProduct?.name||'Selected product'}/>}<button type="button" onClick={()=>selectedProduct&&setInfoProduct(selectedProduct)} disabled={!selectedProduct}><Info size={15}/> Price & details</button></aside><section className="tryon-pro-main"><form onSubmit={submit}>
    <div className="tryon-pro-card"><div className="tryon-section-head"><span className="tryon-step-no">01</span><div><h2>Choose your garment</h2><p>Select an item from the collection or capture a garment in-store.</p></div></div>
     <div className="tryon-source-toggle"><button type="button" className={source==='catalogue'?'selected':''} onClick={()=>{setSource('catalogue');setGarment(null)}}><Shirt size={19}/> Catalogue item</button><button type="button" className={source==='physical'?'selected':''} onClick={()=>{setSource('physical');setProduct('')}}><Camera size={19}/> In-store garment</button></div>
     {source==='catalogue'?<div><label className="tryon-field"><span>Choose a product</span><select value={product} onChange={e=>setProduct(e.target.value)}><option value="">Select a product</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}{p.sku?` · ${p.sku}`:''}</option>)}</select></label>{selectedProductImageUrl&&<div className="tryon-selected-product"><img src={selectedProductImageUrl} alt={selectedProduct?.name||'Selected product'}/><div><b>{selectedProduct?.name}</b><span>Selected catalogue product</span></div></div>}</div>:<div className="tryon-upload-row"><div className="tryon-upload-icon"><ImageIcon size={22}/></div><div className="tryon-upload-copy"><b>{garment?'Garment photo ready':'Capture or upload the garment'}</b><span>Show the complete garment clearly, from top to bottom.</span></div><button type="button" className="tryon-secondary-btn" onClick={()=>openCamera('garment')}><Camera size={17}/>{garment?'Retake':'Open camera'}</button><button type="button" className="tryon-secondary-btn" onClick={()=>garmentUpload.current?.click()}><Upload size={16}/> Upload</button><input ref={garmentUpload} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],'garment');e.target.value=''}}/></div>}
@@ -166,7 +207,14 @@ export default function VirtualTryOn(){
     <div className="tryon-capture-list">{views.map(view=><div className="tryon-capture-item" key={view}><div className="tryon-capture-thumb">{previewUrls[view]?<img src={previewUrls[view]} alt={`${LABEL[view]} original photo`}/>:<Camera size={21}/>}</div><div className="tryon-capture-meta"><b>{LABEL[view]}</b><span>{photos[view]?(photos[view].name||'Photo ready to submit'):'No photo yet'}</span></div><button type="button" className="tryon-secondary-btn" onClick={()=>openCamera(view)}><Camera size={16}/>{photos[view]?'Retake':'Capture'}</button><button type="button" className="tryon-secondary-btn" onClick={()=>uploadInputs.current[view]?.click()}><Upload size={15}/> Upload</button><input ref={el=>{uploadInputs.current[view]=el}} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],view);e.target.value=''}}/></div>)}</div>
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
-   {camera&&<div className="tryon-camera-modal" role="dialog" aria-modal="true" aria-label="Camera capture"><div className="tryon-camera-dialog"><div className="tryon-camera-head"><div><b>{target==='garment'?'Capture garment':`Capture ${LABEL[target]} photo`}</b><span>{target==='garment'?'Keep the entire garment inside the frame.':'Step back until your head and full upper body are visible.'}</span></div><button type="button" aria-label="Close camera" onClick={closeCamera}><X size={20}/></button></div><div className="tryon-camera-stage"><video ref={video} autoPlay playsInline muted/><div className="tryon-camera-guide" aria-hidden="true"><span/></div>{target!=='garment'&&selectedProductImageUrl&&<div className="tryon-camera-product-reference"><img src={selectedProductImageUrl} alt={selectedProduct?.name||'Selected garment'}/><span>{selectedProduct?.name||'Selected garment'}</span></div>}</div><div className="tryon-camera-actions"><button type="button" className="tryon-secondary-btn" onClick={switchCamera}><RotateCcw size={17}/> Switch camera</button><button type="button" className="tryon-capture-btn" onClick={capture}><Camera size={19}/> Capture photo</button></div></div></div>}
+   <div className="tryon-inline-camera">
+    <div className="tryon-inline-camera-stage">
+     {stream&&camera?<video ref={video} autoPlay playsInline muted/>:previewUrls[target]||previewUrls.front?<img src={previewUrls[target]||previewUrls.front} alt="Customer camera preview"/>:<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>Enable the webcam or upload your front, back, left and right photos.</span><button type="button" onClick={()=>openCamera(target||'front')}><Camera size={16}/> Enable camera</button></div>}
+     <span className={`tryon-inline-live ${stream&&camera?'on':''}`}><i/> {stream&&camera?'LIVE CAMERA':'CAMERA PREVIEW'}</span>
+     {selectedProductImageUrl&&<div className="tryon-inline-product"><img src={selectedProductImageUrl} alt={selectedProduct?.name||'Selected product'}/><span><b>{selectedProduct?.name||'Selected product'}</b><small>SKU · {selectedProduct?.sku||'—'} · ₹{Number(selectedProduct?.selling_price||0).toLocaleString('en-IN')}</small></span><button type="button" onClick={()=>setInfoProduct(selectedProduct)} aria-label="View product information"><Info size={16}/></button></div>}
+    </div>
+    <div className="tryon-inline-camera-actions"><span>Capture target: <b>{target==='garment'?'Physical product':LABEL[target]}</b></span><div><button type="button" className="tryon-secondary-btn" onClick={()=>stream?switchCamera():openCamera(target||'front')}><RotateCcw size={15}/> {stream?'Switch camera':'Open webcam'}</button>{stream&&camera&&<><button type="button" className="tryon-secondary-btn" onClick={capture}><Camera size={15}/> Capture</button><button type="button" className="tryon-secondary-btn" onClick={closeCamera}><X size={15}/> Close camera</button></>}</div></div>
+   </div>
    {error&&<div className="tryon-error"><AlertCircle size={18}/><span>{String(error)}</span></div>}
    <button className="tryon-generate-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||(source==='catalogue'&&!product)||(source==='physical'&&!garment)||!usage||availableViews<views.length||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Submitting your photo…</>:<><Sparkles size={19}/> Generate {views.length} {views.length===1?'image':'images'}</>}</button>
   </form></section>
@@ -187,9 +235,10 @@ export default function VirtualTryOn(){
      {pollTimedOut&&<div className="tryon-poll-timeout"><Clock3 size={18}/><div><b>Still waiting for completion</b><p>Automatic status checks paused after 12 minutes. Check that the Try-On worker is running, then check the status again.</p><button type="button" className="tryon-secondary-btn" onClick={checkJobStatus} disabled={checkingStatus}>{checkingStatus?'Checking…':'Check status now'}</button></div></div>}
     </>}
     {job.status==='failed'&&<div className="tryon-error"><AlertCircle size={18}/><span>{job.error||'Generation failed. Please try again.'}</span><button type="button" className="btn btn-outline-primary btn-sm ms-auto" onClick={()=>{setJob(null);setOverlayOpen(false);setPollTimedOut(false)}}>Try again</button></div>}
-    {job.status==='succeeded'&&<div className="tryon-result-gallery">{Object.entries(resultSources).map(([view,url])=><article className="tryon-result-tile" key={view}><b>{LABEL[view]||view}</b><img className="tryon-result-image" src={url} alt={`${view} virtual try-on result`}/><a className="tryon-download-btn" href={url} download={`menmozhi-tryon-${view}.png`}><Download size={16}/> Download image</a></article>)}{!Object.keys(resultSources).length&&<div className="tryon-generating"><RefreshCw size={22} className="spin"/><b>Loading your saved result…</b></div>}</div>}
+    {job.status==='succeeded'&&<><div className="tryon-result-gallery">{Object.entries(resultSources).map(([view,url])=><article className="tryon-result-tile" key={view}><b>{LABEL[view]||view}</b><img className="tryon-result-image" src={url} alt={`${view} virtual try-on result`}/><div className="tryon-result-item-actions"><a className="tryon-download-btn" href={url} download={`menmozhi-tryon-${view}.png`}><Download size={16}/> Download</a><button type="button" className="tryon-download-btn" onClick={()=>shareResult(view,url)}><Share2 size={15}/> Share</button></div></article>)}{!Object.keys(resultSources).length&&<div className="tryon-generating"><RefreshCw size={22} className="spin"/><b>Loading your saved result…</b></div>}</div><div className="tryon-result-bottom-actions"><button type="button" onClick={()=>setOverlayOpen(false)}><X size={16}/> Close preview</button><button type="button" onClick={retryCurrent}><RotateCcw size={16}/> Try Again</button></div></>}
    </section>
   </div>}
+  {infoProduct&&<div className="tryon-product-info-backdrop" role="dialog" aria-modal="true" aria-label="Catalogue product details"><section className="tryon-product-info-dialog"><header><div><span className="tryon-eyebrow">PRODUCT INFORMATION</span><h2>{infoProduct.name}</h2></div><button type="button" onClick={()=>setInfoProduct(null)} aria-label="Close product information"><X size={20}/></button></header><div className="tryon-product-info-body">{(infoProduct.images||[]).length>0&&<img src={(infoProduct.images[0].image_url||'').startsWith('http')?infoProduct.images[0].image_url:new URL(infoProduct.images[0].image_url,window.location.origin).toString()} alt={infoProduct.name}/>}<div><strong>₹{Number(infoProduct.selling_price||0).toLocaleString('en-IN')}</strong><p>{infoProduct.description||'No product description available.'}</p><dl><dt>SKU</dt><dd>{infoProduct.sku||'—'}</dd><dt>Brand</dt><dd>{infoProduct.brand||'—'}</dd><dt>Availability</dt><dd>{infoProduct.in_stock===false?'Out of stock':'In stock'}</dd></dl></div></div><div className="tryon-product-info-actions"><button type="button" onClick={()=>addProductToCart(infoProduct)} disabled={infoProduct.in_stock===false}><ShoppingBag size={16}/> Add to Cart</button><button type="button" onClick={()=>buyProductNow(infoProduct)} disabled={infoProduct.in_stock===false}>Buy Now →</button></div>{productNotice&&<p className="tryon-product-notice" onClick={()=>setProductNotice('')}>{productNotice}</p>}</section></div>}
  </div></main>;
 }
 
