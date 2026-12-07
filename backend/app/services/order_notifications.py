@@ -95,6 +95,7 @@ def deliver_order_notification(notification_id: str):
         address = order.address_snapshot or {}
         item_lines = details.get("items") or []
         email_to = (profile.get("email") or "").strip()
+        delivery_errors = []
 
         if row.email_status in ("queued", "failed", "queue_failed", "pending"):
             if not (email_to and settings.SMTP_HOST and settings.SMTP_FROM):
@@ -117,6 +118,7 @@ def deliver_order_notification(notification_id: str):
                 except Exception as exc:
                     log.exception("Order email notification failed for %s", order.order_number)
                     row.email_status = "failed"
+                    delivery_errors.append(f"email: {exc}")
                     row.details = {**(row.details or {}), "email_error": str(exc)[:300]}
 
         if row.whatsapp_status in ("queued", "failed", "queue_failed", "pending"):
@@ -155,6 +157,7 @@ def deliver_order_notification(notification_id: str):
                 except Exception as exc:
                     log.exception("Order WhatsApp notification failed for %s", order.order_number)
                     row.whatsapp_status = "failed"
+                    delivery_errors.append(f"WhatsApp: {exc}")
                     row.details = {**(row.details or {}), "whatsapp_error": str(exc)[:300]}
 
         db.commit()
@@ -163,5 +166,7 @@ def deliver_order_notification(notification_id: str):
             "email_status": row.email_status,
             "whatsapp_status": row.whatsapp_status,
         })
+        if delivery_errors:
+            raise RuntimeError("; ".join(delivery_errors))
     finally:
         db.close()
