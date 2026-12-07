@@ -13,6 +13,7 @@ from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
+from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
 from app.services.realtime import redis_event_stream
 from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
 from app.models import (User, Role, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
@@ -333,28 +334,28 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
     finish_webhook(db,ledger,'ignored','No matching storefront or Try-On credit payment')
     return {'received':True,'matched':False}
    if event_type=='payment.captured':
-    expected_paise=int(Decimal(str(purchase.total_amount))*100)
-    if int(p.get('amount',0))!=expected_paise or p.get('currency')!=purchase.currency:
-     finish_webhook(db,ledger,'failed','Try-On top-up amount or currency does not match the server quote')
-     raise HTTPException(409,'Try-On top-up amount or currency does not match the server quote')
-    payment_id=str(p.get('id') or '')
+    try:
+     payment_id=verify_captured_payment(purchase,p)
+    except ValueError as error:
+     finish_webhook(db,ledger,'failed',str(error))
+     raise HTTPException(409,str(error))
     duplicate_payment=db.scalar(select(TryOnCreditPurchase).where(
      TryOnCreditPurchase.gateway_payment_id==payment_id,
      TryOnCreditPurchase.id!=purchase.id
-    )) if payment_id else None
+    ))
     if duplicate_payment:
      finish_webhook(db,ledger,'failed','Razorpay payment was already applied to another Try-On purchase')
      raise HTTPException(409,'Razorpay payment has already been applied')
-    if purchase.status!='captured':
-     wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
-     if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
-      finish_webhook(db,ledger,'failed','Try-On credit wallet is unavailable')
-      raise HTTPException(409,'Try-On credit wallet is unavailable')
-     wallet.input_images_balance=int(wallet.input_images_balance or 0)+purchase.input_images
-     wallet.output_images_balance=int(wallet.output_images_balance or 0)+purchase.output_images
-     purchase.gateway_payment_id=payment_id
-     purchase.status='captured'
-     purchase.paid_at=datetime.now(timezone.utc)
+    wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
+    if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
+     finish_webhook(db,ledger,'failed','Try-On credit wallet is unavailable')
+     raise HTTPException(409,'Try-On credit wallet is unavailable')
+    try:
+     applied=apply_captured_image_credits(purchase,wallet,payment_id)
+    except ValueError as error:
+     finish_webhook(db,ledger,'failed',str(error))
+     raise HTTPException(409,str(error))
+    if applied:
      db.add(AICreditTransaction(
       wallet_id=wallet.id,actor_user_id=purchase.owner_user_id,
       amount=Decimal(purchase.output_images),balance_after=wallet.balance,
