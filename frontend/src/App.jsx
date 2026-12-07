@@ -13,11 +13,13 @@ import NotificationCenter from './NotificationCenter';
 import ReviewsWorkspace from './ReviewsWorkspace';
 import AICreditsWorkspace from './AICreditsWorkspace';
 import CategoryWorkspace from './CategoryWorkspace';
+import VisitorsTrendWorkspace from './VisitorsTrendWorkspace';
+import KioskExperience from './KioskExperience';
 import Pagination from './Pagination';
 import {useEffect,useRef,useState} from 'react';
-import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck} from 'lucide-react';
+import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck,MonitorPlay} from 'lucide-react';
 import {api,useAuth} from './store/auth';
-const nav=[['Overview',LayoutDashboard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Products',Package],['Categories',Tags],['Inventory',Boxes],['Orders',ShoppingBag],['Billing',CreditCard],['CRM',Users],['Live Operations',Activity],['Reports',ChartNoAxesCombined],['AI Credits',CreditCard],['Settings',Settings]];
+const nav=[['Overview',LayoutDashboard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Products',Package],['Categories',Tags],['Inventory',Boxes],['Orders',ShoppingBag],['Billing',CreditCard],['CRM',Users],['Live Operations',Activity],['Reports',ChartNoAxesCombined],['Visitors Trend',Activity],['AI Credits',CreditCard],['Settings',Settings]];
 function Login(){
  const login=useAuth(s=>s.login),loading=useAuth(s=>s.loading);
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[captcha,setCaptcha]=useState(null),[answer,setAnswer]=useState(''),[mode,setMode]=useState('login'),[otp,setOtp]=useState(''),[newPassword,setNewPassword]=useState(''),[message,setMessage]=useState('');
@@ -32,10 +34,13 @@ function Login(){
 function App(){const {token,user,restore,logout}=useAuth();const [collapsed,setCollapsed]=useState(false),[mobileOpen,setMobileOpen]=useState(false),[active,setActive]=useState('Overview'),[adminListPage,setAdminListPage]=useState(1),[adminListSize,setAdminListSize]=useState(20),[summary,setSummary]=useState(null),[health,setHealth]=useState(null),[business,setBusiness]=useState({display_name:'',legal_name:'',tagline:'',email:'',phone:'',website:'',gstin:'',currency:'INR',timezone:'Asia/Kolkata'}),[branches,setBranches]=useState([]),[branch,setBranch]=useState({code:'',name:'',city:'',state:'',phone:'',email:'',address:'',pincode:''}),[notice,setNotice]=useState(''),[staff,setStaff]=useState([]),[roles,setRoles]=useState([]),[permissions,setPermissions]=useState([]),[staffForm,setStaffForm]=useState({email:'',full_name:'',password:'',phone:'',role_code:'end_user',branch_ids:[],permission_codes:[]}),[verifyEmail,setVerifyEmail]=useState(''),[verifyCode,setVerifyCode]=useState('');
 useEffect(()=>{restore()},[]);useEffect(()=>{if(token&&active==='Users & Roles')loadStaff()},[token,active]);useEffect(()=>{if(!token)return;const standaloneRoute=['/try-on','/shop','/checkout','/my-orders','/register'].includes(window.location.pathname);if(!standaloneRoute){api.get('/dashboard/summary').then(r=>setSummary(r.data)).catch(()=>{});api.get('/system/health').then(r=>setHealth(r.data)).catch(()=>{});api.get('/business').then(r=>setBusiness(v=>({...v,...r.data}))).catch(()=>{});api.get('/branches').then(r=>setBranches(r.data)).catch(()=>{})}const heartbeat=()=>{if(document.visibilityState==='visible')api.post('/auth/heartbeat').catch(()=>{})};const onVisibility=()=>{if(document.visibilityState==='visible')heartbeat()};const t=setInterval(heartbeat,60000);document.addEventListener('visibilitychange',onVisibility);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',onVisibility)}},[token]);
 if(window.location.pathname==='/shop')return <Storefront/>;
+if(window.location.pathname==='/kiosk')return <KioskExperience/>;
 if(window.location.pathname==='/register')return <Register/>;
-if(!token||!user)return <Login/>;
-if(user.role==='customer'&&window.location.pathname==='/')return <Storefront/>;
+if(window.location.pathname==='/login'&&(!token||!user))return <Login/>;
+if(window.location.pathname==='/try-on'&&(!token||!user))return <Login/>;
 if(window.location.pathname==='/try-on')return <VirtualTryOn/>;
+if(window.location.pathname==='/'&&(!token||user?.role==='customer'))return <Storefront/>;
+if(!token||!user)return <Storefront/>;
 if(window.location.pathname==='/checkout')return <Checkout/>;
 if(window.location.pathname==='/my-orders')return <CustomerOrders/>;
 if(window.location.pathname==='/storefront-settings')return <StorefrontSettings/>;
@@ -53,6 +58,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='CRM'&&<CRMWorkspace/>}
 {active==='Reviews'&&user.role==='super_admin'&&<ReviewsWorkspace/>}
 {active==='Reports'&&<AnalyticsWorkspace/>}
+{active==='Visitors Trend'&&['admin','super_admin'].includes(user.role)&&<VisitorsTrendWorkspace/>}
 {active==='AI Credits'&&<AICreditsWorkspace/>}
 {active==='Categories'&&<CategoryWorkspace/>}
 {active==='Settings'&&<StorefrontSettings/>}
@@ -65,7 +71,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='Inventory'&&<ProductWorkspace branches={branches} mode="inventory" notify={setNotice}/>}
 {active==='Orders'&&<OrdersWorkspace/>}
 {active==='Billing'&&<BillingWorkspace/>} 
-{!['Overview','Business Profile','Branches','Users & Roles','Products','Categories','Inventory','Orders','Billing','CRM','Live Operations','Reports','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card"><h4>{active}</h4><p className="text-muted mb-0">This section is not available for the current account or route.</p></div>}
+{!['Overview','Business Profile','Branches','Users & Roles','Products','Categories','Inventory','Orders','Billing','CRM','Live Operations','Reports','Visitors Trend','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card"><h4>{active}</h4><p className="text-muted mb-0">This section is not available for the current account or route.</p></div>}
 </div></main></div>}
 
 function ProductWorkspace({branches,mode,notify}){
