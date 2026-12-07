@@ -19,6 +19,16 @@ export default function VirtualTryOn(){
 
  useEffect(()=>{
   api.get('/storefront/products?page_size=100').then(r=>setProducts((r.data.items||[]).filter(p=>p.vto_eligible))).catch(()=>setError('Unable to load products. Please refresh and try again.'));
+  // Physical item selected in kiosk mode is handed over as a compressed, session-only image.
+  try{
+   const saved=sessionStorage.getItem('menmozhi_kiosk_garment');
+   if(saved){
+    const handoff=JSON.parse(saved);sessionStorage.removeItem('menmozhi_kiosk_garment');
+    if(handoff?.data){
+     fetch(handoff.data).then(r=>r.blob()).then(blob=>setGarment(new File([blob],handoff.name||'kiosk-garment.jpg',{type:'image/jpeg'}))).catch(()=>setError('The physical product image could not be loaded. Please upload it again.'));
+    }
+   }
+  }catch{sessionStorage.removeItem('menmozhi_kiosk_garment')}
   api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{});
   // Consent is collected during account creation. This page only reads the saved permission.
   api.get('/tryon/consent').then(r=>setConsent(r.data)).catch(()=>setConsent(null)).finally(()=>setConsentLoaded(true));
