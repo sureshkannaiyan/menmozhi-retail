@@ -553,25 +553,43 @@ def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
 
 def _ai_wallet(db, owner_id, lock=False):
     q=select(AICreditWallet).where(AICreditWallet.owner_user_id==owner_id)
-    if lock: q=q.with_for_update()
+    if lock:
+        q=q.with_for_update()
     wallet=db.scalar(q)
     if not wallet:
-        owner=db.get(User,owner_id)
         wallet=AICreditWallet(owner_user_id=owner_id,balance=Decimal("0.00"))
-        db.add(wallet); db.flush()
-        defaults=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
-        configured=defaults.value if defaults else {}
-        if owner and owner.role.code=="customer" and owner.is_verified:
+        db.add(wallet)
+        db.flush()
+
+    # A customer may have had a wallet created before email verification.
+    # Grant starter images at the first verified wallet access, exactly once.
+    owner=db.get(User,owner_id)
+    if owner and owner.role.code=="customer" and owner.is_verified:
+        starter_grant=db.scalar(
+            select(AICreditTransaction.id)
+            .where(
+                AICreditTransaction.wallet_id==wallet.id,
+                AICreditTransaction.kind=="starter_allocation",
+            )
+            .limit(1)
+        )
+        if not starter_grant:
+            defaults=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
+            configured=defaults.value if defaults else {}
             input_count=max(0,int(configured.get("initial_input_images",0) or 0))
             output_count=max(0,int(configured.get("initial_output_images",0) or 0))
             if input_count or output_count:
-                wallet.input_images_balance=input_count
-                wallet.output_images_balance=output_count
-                db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=owner_id,
-                    amount=Decimal("0.00"),balance_after=wallet.balance,kind="starter_allocation",
-                    reference="initial-customer-credits",description="Initial customer image credits allocated by platform policy",
+                wallet.input_images_balance=int(wallet.input_images_balance or 0)+input_count
+                wallet.output_images_balance=int(wallet.output_images_balance or 0)+output_count
+                db.add(AICreditTransaction(
+                    wallet_id=wallet.id,actor_user_id=owner_id,amount=Decimal("0.00"),
+                    balance_after=wallet.balance,kind="starter_allocation",
+                    reference="initial-customer-credits",
+                    description="Initial customer image credits allocated by platform policy",
                     input_images_delta=input_count,output_images_delta=output_count,
-                    input_images_after=input_count,output_images_after=output_count))
+                    input_images_after=int(wallet.input_images_balance),
+                    output_images_after=int(wallet.output_images_balance),
+                ))
     return wallet
 
 @router.get("/credits/me")
