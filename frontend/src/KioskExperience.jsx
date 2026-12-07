@@ -84,9 +84,28 @@ export default function KioskExperience(){
   addToCart(selected,1);
   window.setTimeout(()=>{window.location.href='/checkout'},80);
  }
- function startTryOn(){
-  if(!selected)return;
-  window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}`;
+ async function startTryOn(){
+  if(source==='catalogue'){
+   if(!selected)return;
+   if(!selected.vto_eligible){setNotice('This catalogue item is not enabled for Virtual Try-On.');return}
+   window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}`;
+   return;
+  }
+  if(!physicalImage){window.location.href='/try-on?source=physical';return}
+  try{
+   const dataUrl=await new Promise((resolve,reject)=>{
+    const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Unable to prepare the physical product image.'));reader.readAsDataURL(physicalImage);
+   });
+   const img=new Image();
+   await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=dataUrl});
+   const scale=Math.min(1,1440/img.width);
+   const canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
+   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
+   const compact=canvas.toDataURL('image/jpeg',.78);
+   if(compact.length>3_500_000)throw new Error('Physical product image is too large. Please upload a smaller photo (under 2.5 MB).');
+   sessionStorage.setItem('menmozhi_kiosk_garment',JSON.stringify({name:physicalImage.name,data:compact}));
+   window.location.href='/try-on?source=physical';
+  }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
  }
  function selectProduct(product){setSelected(product);setDetailsOpen(false);setNotice('')}
  const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?(`${p.stock} available`):'In stock');
@@ -139,7 +158,7 @@ export default function KioskExperience(){
      <button type="button" className="kiosk-mode-pill" onClick={()=>setNotice('Single-view fitting uses the front camera view.')}> <span className="kiosk-user-icon">◉</span> Single View</button>
      <button type="button" className="kiosk-mode-pill" onClick={()=>setNotice('Multiple-view fitting is available from the Virtual Try-On screen.')}> <span className="kiosk-multi-icon">◎</span> Multiple Views <small>Front · Left · Right · Back</small></button>
     </div>
-    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={!selected}><Camera size={30}/> <b>Try-On</b><span>→</span></button>
+    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!physicalImage}><Camera size={30}/> <b>Try-On</b><span>→</span></button>
     {!token&&<div className="kiosk-auth-hint">Sign in to your customer account before generating and saving Virtual Try-On results. <button type="button" onClick={()=>window.location.href='/login?mode=kiosk'}>Sign in</button></div>}
     {cameraError&&<div className="kiosk-camera-error">{cameraError}</div>}
    </section>
