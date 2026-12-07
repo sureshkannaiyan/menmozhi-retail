@@ -119,8 +119,8 @@ jobs:
           KNOWN_HOSTS_FILE="$RUNNER_TEMP/menmozhi-retail-known-hosts"
           trap 'rm -f "$KEY_FILE" "$KNOWN_HOSTS_FILE"' EXIT
           umask 077
-          printf '%s\\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
-          printf '%s\\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
           chmod 600 "$KEY_FILE" "$KNOWN_HOSTS_FILE"
 
           ARCHIVE="$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz"
