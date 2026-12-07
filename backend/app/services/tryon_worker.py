@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
 
+logging.basicConfig(level=getattr(logging,settings.LOG_LEVEL.upper(),logging.INFO),format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
 
 VIEW_PROMPTS = {
@@ -42,6 +43,7 @@ def process_tryon(job_id:str):
         requested_views=job.selected_views or ["front"]
         job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
         db.commit()
+        logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
         if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
         is_physical_garment=bool(job.garment_image_path)
         if is_physical_garment:
@@ -63,12 +65,14 @@ def process_tryon(job_id:str):
             person_path=_resolve_upload(customer_images[view])
             job.provider_usage={"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
+            logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
                 result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
                     prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
                             + VIEW_PROMPTS[view] + (" The physical-garment reference is a single in-store snapshot; the garment may be held in a hand, against the shoulder, or near the head. Identify the actual garment in that image, ignore the person's hand/body/background, and transfer only the visible garment onto the customer. " if is_physical_garment else "")
                             + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
                     size="1024x1024",quality="high")
+            logger.info("OpenAI image edit response received job_id=%s view=%s",job_id,view)
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
             raw=base64.b64decode(item.b64_json)
