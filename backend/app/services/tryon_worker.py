@@ -3,6 +3,8 @@ from pathlib import Path
 from decimal import Decimal
 import base64
 import logging
+from io import BytesIO
+from PIL import Image, ImageDraw, ImageFont
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from openai import OpenAI
@@ -53,6 +55,81 @@ def _publish_job(job):
         "completed_at": job.completed_at,
     })
 
+def build_tryon_prompt(view:str, product=None, is_physical_garment:bool=False) -> str:
+    """Make the image roles explicit: edit the customer photo using the selected product as reference."""
+    view_instruction = VIEW_PROMPTS.get(view)
+    if not view_instruction:
+        raise ValueError(f"Unsupported try-on view: {view}")
+    product_name = str(getattr(product, "name", "") or "").strip()
+    product_brand = str(getattr(product, "brand", "") or "").strip()
+    product_description = str(getattr(product, "description", "") or "").strip()
+    product_details = []
+    if product_name:
+        product_details.append(f"Selected catalogue item: {product_name}.")
+    if product_brand:
+        product_details.append(f"Item brand: {product_brand}.")
+    if product_description:
+        product_details.append(f"Item description: {product_description[:1200]}.")
+    context = " ".join(product_details)
+    garment_source = (
+        "Image 2 is a physical-garment reference photograph. Identify the actual garment in it; ignore hands, people, hangers, packaging and background. "
+        if is_physical_garment else
+        "Image 2 is the exact selected catalogue product reference. Match its visible colour, pattern, material, cut, embellishments and silhouette. "
+    )
+    return (
+        "Create one photorealistic retail virtual try-on EDIT. IMAGE 1 is the customer's original photograph and is the required base canvas. "
+        "IMAGE 2 is the selected item reference and is not the person to reproduce. "
+        + garment_source
+        + "You MUST visibly apply the item from IMAGE 2 to the person in IMAGE 1. Replace or add the corresponding clothing, jewellery or accessory on the customer, positioned naturally on the correct body area. "
+        "The result must be a transformed version of IMAGE 1 with the selected item clearly visible; NEVER return IMAGE 1 unchanged, and never substitute a generic item. "
+        "Preserve the customer's face, identity, skin tone, hair, body proportions, pose, camera angle and background. Keep the original person recognisably the same. "
+        + view_instruction + " "
+        + context
+        + " Use only design details visible in the product reference; do not invent hidden patterns or logos. "
+        "Make the item realistically fitted and scaled to the person. Do not add unrelated accessories, captions, watermarks or extra text."
+    )
+
+
+def add_brand_watermark(image_bytes:bytes) -> bytes:
+    """Add a subtle Menmozhi wordmark in a bottom band after image generation."""
+    image = Image.open(BytesIO(image_bytes)).convert("RGBA")
+    width, height = image.size
+    font_size = max(16, int(width * 0.022))
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", font_size)
+    except OSError:
+        font = ImageFont.load_default()
+    label = "MENMOZHI TECHNOLOGIES"
+    text_box = ImageDraw.Draw(Image.new("RGBA", (1, 1))).textbbox((0, 0), label, font=font)
+    text_width = text_box[2] - text_box[0]
+    text_height = text_box[3] - text_box[1]
+    pad_x = max(12, int(width * 0.018))
+    pad_y = max(8, int(width * 0.012))
+    band_width = min(width - 16, text_width + pad_x * 2)
+    band_height = text_height + pad_y * 2
+    left = max(8, (width - band_width) // 2)
+    top = max(8, height - band_height - max(10, int(height * 0.018)))
+    overlay = Image.new("RGBA", image.size, (0, 0, 0, 0))
+    draw = ImageDraw.Draw(overlay)
+    draw.rounded_rectangle(
+        (left, top, left + band_width, top + band_height),
+        radius=max(8, int(width * 0.012)),
+        fill=(13, 38, 68, 150),
+        outline=(255, 255, 255, 85),
+        width=max(1, width // 900),
+    )
+    draw.text(
+        (left + (band_width - text_width) // 2 - text_box[0], top + pad_y - text_box[1]),
+        label,
+        font=font,
+        fill=(255, 255, 255, 245),
+    )
+    result = Image.alpha_composite(image, overlay).convert("RGB")
+    buffer = BytesIO()
+    result.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
 def process_tryon(job_id:str):
     db:Session=SessionLocal(); job=db.get(TryOnJob,job_id)
     if not job or job.status in ("succeeded","failed"): db.close(); return
@@ -74,6 +151,10 @@ def process_tryon(job_id:str):
             img=db.scalar(select(ProductImage).where(ProductImage.product_id==product.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order))
             if not img: raise RuntimeError("Product has no image configured for Virtual Try-On")
             garment_path=_resolve_upload(img.image_url)
+            logger.info(
+                "Loaded catalogue VTO reference job_id=%s product_id=%s product_name=%s image_path=%s",
+                job_id, product.id, product.name, garment_path.name
+            )
         customer_images=job.customer_images or {"front":job.customer_image_path}
         views=job.selected_views or list(customer_images.keys()) or ["front"]
         if len(views)!=len(customer_images): raise RuntimeError("Customer capture is missing for one or more selected views")
@@ -88,15 +169,21 @@ def process_tryon(job_id:str):
             _publish_job(job)
             logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
-                result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
-                    prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
-                            + VIEW_PROMPTS[view] + (" The physical-garment reference is a single in-store snapshot; the garment may be held in a hand, against the shoulder, or near the head. Identify the actual garment in that image, ignore the person's hand/body/background, and transfer only the visible garment onto the customer. " if is_physical_garment else "")
-                            + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
-                    size="1024x1024",quality="high")
+                result=client.images.edit(
+                    model=settings.OPENAI_IMAGE_MODEL,
+                    # Keep the customer first: it is the image to transform. The chosen product is
+                    # second and serves only as the garment/accessory reference.
+                    image=[person,garment],
+                    prompt=build_tryon_prompt(view, product=product if not is_physical_garment else None,
+                                              is_physical_garment=is_physical_garment),
+                    size="1024x1024",
+                    quality="high",
+                )
             logger.info("OpenAI image edit response received job_id=%s view=%s",job_id,view)
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
             raw=base64.b64decode(item.b64_json)
+            raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]
             job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
