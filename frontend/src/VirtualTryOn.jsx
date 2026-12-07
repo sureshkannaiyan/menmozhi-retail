@@ -29,7 +29,7 @@ export default function VirtualTryOn(){
   let active=true,terminal=false,fallback=false,controller=null,timer=null;
   let streamFailures=0;
   const deadline=(jobStartedAt||Date.now())+12*60*1000;
-  const base=(import.meta.env.VITE_API_URL||'/api/v1').replace(/\\/$/,'');
+  const base=(import.meta.env.VITE_API_URL||'/api/v1').const baseRaw=(import.meta.env.VITE_API_URL||'/api/v1');const base=baseRaw.endsWith('/')?baseRaw.slice(0,-1):baseRaw;;
   const pause=ms=>new Promise(resolve=>{timer=setTimeout(resolve,ms)});
   function applyEvent(payload){
    if(!payload||payload.job_id!==id)return;
@@ -51,9 +51,9 @@ export default function VirtualTryOn(){
     if(done)break;
     buffer+=decoder.decode(value,{stream:true});
     let boundary;
-    while((boundary=buffer.indexOf('\\n\\n'))>=0){
+    while((boundary=buffer.indexOf('\n\n'))>=0){
      const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
-     const data=frame.split('\\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).join('\\n');
+     const data=frame.split('\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).join('\n');
      if(data){try{applyEvent(JSON.parse(data))}catch{}}
     }
    }
