@@ -506,3 +506,13 @@ body { overflow-x: hidden; }
  .tryon-title-block h1{font-size:26px!important}
  .tryon-inline-camera-stage{min-height:275px}
 }
+
+
+.kiosk-variant-select{display:grid;gap:5px;margin:10px 0;color:#55779e;font-size:10px;font-weight:800}
+.kiosk-variant-select select{width:100%;min-height:39px;padding:7px 10px;border:1px solid #cbdcf1;border-radius:9px;background:#fff;color:#254c7b;font-size:10px}
+.tryon-product-mini-list>button{grid-template-rows:45px minmax(20px,auto) auto}
+.tryon-product-mini-list>button>span{grid-row:1/4}
+.tryon-product-mini-list>button b{grid-column:2;grid-row:1/3}
+.tryon-product-mini-list>button small{grid-column:2;grid-row:3}
+.tryon-product-mini-list>button>svg{grid-column:3;grid-row:1/4}
+@media(min-width:901px) and (orientation:landscape){.tryon-product-mini-list>button{min-height:63px}.tryon-product-mini-list{max-height:calc(100svh - 400px)}}
