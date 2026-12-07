@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
-from app.models import CommunicationLog, OrderNotification
+from app.models import CommunicationLog, OrderNotification, CRMLead, CRMActivity
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.realtime import publish_event
 
@@ -58,7 +58,56 @@ async def whatsapp_webhook(
         for entry in payload.get("entry", []) or []:
             for change in entry.get("changes", []) or []:
                 value = change.get("value") or {}
-                incoming_messages += len(value.get("messages") or [])
+                contacts = value.get("contacts") or []
+                for message in value.get("messages", []) or []:
+                    provider_id = message.get("id")
+                    sender = str(message.get("from") or "").strip()
+                    if not provider_id or not sender:
+                        continue
+                    existing_message = db.scalar(select(CommunicationLog).where(
+                        CommunicationLog.provider_message_id == provider_id
+                    ))
+                    if existing_message:
+                        continue
+                    contact = next((item for item in contacts if str(item.get("wa_id") or "") == sender), contacts[0] if contacts else {})
+                    display_name = str((contact.get("profile") or {}).get("name") or sender).strip()[:180]
+                    lead = db.scalar(select(CRMLead).where(CRMLead.phone == sender).order_by(CRMLead.updated_at.desc()))
+                    if not lead:
+                        lead = CRMLead(name=display_name or sender, phone=sender, source="whatsapp", stage="New")
+                        db.add(lead)
+                        db.flush()
+                    message_type = str(message.get("type") or "unknown")
+                    content = ""
+                    if message_type == "text":
+                        content = str((message.get("text") or {}).get("body") or "")
+                    elif message_type == "interactive":
+                        interactive = message.get("interactive") or {}
+                        reply = interactive.get("button_reply") or interactive.get("list_reply") or {}
+                        content = str(reply.get("title") or reply.get("description") or "[Interactive WhatsApp reply]")
+                    elif message_type == "button":
+                        content = str((message.get("button") or {}).get("text") or "[WhatsApp button reply]")
+                    else:
+                        detail = message.get(message_type) or {}
+                        content = str(detail.get("caption") or f"[{message_type} message received]")
+                    log_row = CommunicationLog(
+                        lead_id=lead.id,
+                        channel="whatsapp",
+                        recipient=sender,
+                        subject=None,
+                        body=content[:5000] or f"[{message_type} message received]",
+                        status="received",
+                        provider_message_id=provider_id,
+                    )
+                    db.add(log_row)
+                    db.add(CRMActivity(
+                        lead_id=lead.id,
+                        activity_type="whatsapp_inbound",
+                        channel="whatsapp",
+                        title="Incoming WhatsApp message",
+                        details={"provider_message_id": provider_id, "message_type": message_type,
+                                 "message_preview": content[:1000]},
+                    ))
+                    incoming_messages += 1
                 for status_item in value.get("statuses", []) or []:
                     provider_id = status_item.get("id")
                     status = str(status_item.get("status") or "").lower()
@@ -89,7 +138,7 @@ async def whatsapp_webhook(
         finish_webhook(db, ledger, "processed")
         if updated:
             publish_event("retail:notifications", "notification_delivery", {"provider": "whatsapp", "updated": updated})
-        return {"received": True, "updated_statuses": updated, "incoming_messages_acknowledged": incoming_messages}
+        return {"received": True, "updated_statuses": updated, "incoming_messages_stored": incoming_messages}
     except Exception as exc:
         db.rollback()
         row = db.get(type(ledger), ledger.id)
