@@ -17,7 +17,7 @@ from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Produ
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import retailer_credentials
-from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation
+from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
@@ -563,22 +563,14 @@ def _require_tryon_credit_role(user: User):
 @router.post("/credits/quote")
 def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
     _require_tryon_credit_role(user)
-    try:
-        input_images=int(payload.get("input_images",0))
-        output_images=int(payload.get("output_images",0))
-    except (TypeError,ValueError):
-        raise HTTPException(400,"Enter valid input and output image counts")
+    input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
     return tryon_credit_quote(input_images,output_images)
 
 
 @router.post("/credits/orders")
 def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     _require_tryon_credit_role(user)
-    try:
-        input_images=int(payload.get("input_images",0))
-        output_images=int(payload.get("output_images",0))
-    except (TypeError,ValueError):
-        raise HTTPException(400,"Enter valid input and output image counts")
+    input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
     quote=tryon_credit_quote(input_images,output_images)
     payment_mode=(settings.PAYMENT_MODE or "").lower()
     if payment_mode not in ("razorpay_test","razorpay_live"):
