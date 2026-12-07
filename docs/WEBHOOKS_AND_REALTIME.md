@@ -36,6 +36,6 @@ SSE uses the existing Valkey connection and carries no bearer token in the URL. 
 
 ## Worker requirement
 
-RQ workers must run with the same `VALKEY_URL` and `DATABASE_URL` as the API. Notification sending now runs on the `notifications` queue. Try-On jobs remain on the `tryon` queue. Ensure the production worker listens to `notifications`, `tryon`, and `default` queues (the repository's `python -m app.worker` does so).
+RQ workers must run with the same `VALKEY_URL` and `DATABASE_URL` as the API. Notification sending now runs on the `notifications` queue. Try-On jobs remain on the `tryon` queue. Ensure the production worker listens to `notifications`, `tryon`, and `default` queues (the repository's `python -m app.worker` does so) and has the same environment variables/storage access as the API. For a non-Docker VPS, use `deploy/menmozhi-retail-worker.service.example` as a starting point for a separate systemd unit. Set its OS user, release directory, virtualenv and shared `.env` path to exactly match your API deployment, then enable/restart it after deployment. The worker enables the RQ scheduler so notification retries can run.
 
 SMTP does not provide delivery webhooks. Email is queued asynchronously with RQ retries, but final delivery/bounce callbacks require an email provider that exposes webhooks. Outbound WhatsApp accepted/sent states are updated later from Meta delivery callbacks.
