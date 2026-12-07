@@ -119,9 +119,10 @@ async def create_job(
         return {"job_id":existing.id,"status":existing.status,"reused":True}
     try: views=__import__("json").loads(selected_views)
     except Exception: raise HTTPException(400,"Selected views must be valid JSON")
-    allowed_views={"front","back","left","right"}
-    if not isinstance(views,list) or not views or len(views)>4 or len(set(views))!=len(views) or any(v not in allowed_views for v in views):
-        raise HTTPException(400,"Select one or more valid views: front, back, left and right")
+    single_view=["front"]
+    four_views=["front","back","left","right"]
+    if not isinstance(views,list) or views not in (single_view,four_views):
+        raise HTTPException(400,"Choose either Single view (Front) or Four views (Front, Back, Left and Right)")
     if len(customer_images)!=len(views): raise HTTPException(400,"Capture one customer photo for each selected view")
     cfg=quota_config(db)
     if not cfg.enabled: raise HTTPException(503,"Virtual Try-On is temporarily unavailable")
@@ -266,6 +267,39 @@ def job_result(job_id:str,user:User=Depends(current_user),db:Session=Depends(get
     result=Path(job.result_image_path).resolve(); allowed=TRYON_RESULTS.resolve()
     if result.parent!=allowed or not result.is_file(): raise HTTPException(404,"Try-On result is not available")
     return FileResponse(result,media_type="image/png",filename=f"tryon-{job.id}.png")
+
+@router.get("/history")
+def tryon_history(page:int=1,page_size:int=12,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Return recent try-on jobs; retailers/admins can inspect this deployment, customers see only their own."""
+    page=max(1,page)
+    page_size=min(50,max(1,page_size))
+    is_retail_admin=user.role.code in ("admin","super_admin")
+    count_query=select(func.count(TryOnJob.id))
+    query=select(TryOnJob,User,Product).join(User,User.id==TryOnJob.shopper_id).outerjoin(Product,Product.id==TryOnJob.product_id)
+    if not is_retail_admin:
+        count_query=count_query.where(TryOnJob.shopper_id==user.id)
+        query=query.where(TryOnJob.shopper_id==user.id)
+    total=int(db.scalar(count_query) or 0)
+    rows=db.execute(query.order_by(TryOnJob.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+    items=[]
+    for job,shopper,product in rows:
+        result_urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
+        if not result_urls and job.result_image_path:
+            result_urls={"front":f"/tryon/jobs/{job.id}/result"}
+        item={
+            "job_id":job.id,
+            "status":job.status,
+            "product_name":product.name if product else "In-store garment",
+            "selected_views":job.selected_views or ["front"],
+            "result_urls":result_urls,
+            "created_at":job.created_at,
+            "completed_at":job.completed_at,
+            "error":job.error_message,
+        }
+        if is_retail_admin:
+            item.update({"shopper_id":shopper.id,"shopper_name":shopper.full_name,"shopper_email":shopper.email})
+        items.append(item)
+    return {"items":items,"page":page,"page_size":page_size,"total":total,"pages":(total+page_size-1)//page_size}
 
 @router.get("/me/usage")
 def my_usage(user:User=Depends(current_user),db:Session=Depends(get_db)):
