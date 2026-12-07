@@ -8,7 +8,8 @@ from app.core.database import get_db
 from app.api.deps import allow_roles, current_user, has_permission
 from app.services.payment_accounts import menmozhi_credentials, save_retailer_credentials, retailer_credentials
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
-from app.models import BusinessSetting, User, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
+from app.models import BusinessSetting, User, UserSession, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
+from app.services.device_analytics import DEVICE_TYPES, session_duration_seconds
 router=APIRouter(tags=['Analytics, GST & AI Billing'])
 STAFF=('admin','super_admin','manager','staff')
 def d(v): return float(v or 0)
@@ -31,6 +32,83 @@ def overview(start:str|None=None,end:str|None=None,user:User=Depends(report_acce
     refunds=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).join(RetailPayment,RetailRefund.payment_id==RetailPayment.id).join(RetailOrder,RetailPayment.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailRefund.status=='processed')) or 0
     customers=db.scalar(select(func.count(func.distinct(RetailOrder.user_id))).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)) or 0
     return {'period':{'start':a.isoformat(),'end':b.isoformat()},'orders':len(orders),'paid_orders':len(paid_orders),'pending_orders':sum(1 for o in orders if o.payment_status!='paid'),'sales_gross':round(sum(d(o.total) for o in paid_orders),2),'refunds':round(d(refunds),2),'sales_net':round(sum(d(o.total) for o in paid_orders)-d(refunds),2),'customers':customers,'tryon_success':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='succeeded',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0,'tryon_failed':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='failed',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0}
+
+@router.get('/analytics/visitors')
+def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=None,
+                  page:int=1,page_size:int=25,
+                  user:User=Depends(current_user),db:Session=Depends(get_db)):
+    """Session visitor trend and device/login details for Super Admin and retailer Admin."""
+    if user.role.code not in ("admin","super_admin"):
+        raise HTTPException(403,"Visitor analytics is available to Super Admin and retailer Admin accounts only")
+    a,b=bounds(start,end)
+    page=max(1,page)
+    page_size=min(100,max(1,page_size))
+    query=select(UserSession,User).join(User,User.id==UserSession.user_id).where(
+        UserSession.created_at>=a,UserSession.created_at<b
+    )
+    count_query=select(func.count(UserSession.id)).where(UserSession.created_at>=a,UserSession.created_at<b)
+    if device_type:
+        normalized=device_type.strip().lower().replace("-","_")
+        if normalized not in DEVICE_TYPES:
+            raise HTTPException(400,"Device type must be desktop, mobile, tablet, smart_tv or kiosk")
+        query=query.where(UserSession.device_type==normalized)
+        count_query=count_query.where(UserSession.device_type==normalized)
+    total=int(db.scalar(count_query) or 0)
+    now=datetime.now(timezone.utc)
+    active_cutoff=now-timedelta(minutes=5)
+    trend_rows=db.execute(
+        select(func.date(UserSession.created_at),func.count(UserSession.id))
+        .where(UserSession.created_at>=a,UserSession.created_at<b)
+        .group_by(func.date(UserSession.created_at))
+        .order_by(func.date(UserSession.created_at))
+    ).all()
+    device_rows=db.execute(
+        select(UserSession.device_type,func.count(UserSession.id))
+        .where(UserSession.created_at>=a,UserSession.created_at<b)
+        .group_by(UserSession.device_type)
+    ).all()
+    active_filter=(UserSession.revoked_at.is_(None),UserSession.expires_at>now,UserSession.last_seen_at>active_cutoff)
+    active_count=int(db.scalar(select(func.count(UserSession.id)).where(
+        UserSession.created_at>=a,UserSession.created_at<b,*active_filter
+    )) or 0)
+    rows=db.execute(query.order_by(UserSession.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+    items=[]
+    for session,visitor in rows:
+        is_active=(session.revoked_at is None and session.expires_at>now and session.last_seen_at>active_cutoff)
+        ended=session.ended_at or session.revoked_at
+        duration=session_duration_seconds(
+            session.created_at,session.last_seen_at,ended_at=ended,now=now,active=is_active
+        )
+        items.append({
+            "session_id":session.id,
+            "user_id":visitor.id,
+            "name":visitor.full_name,
+            "email":visitor.email,
+            "role":visitor.role.code,
+            "device":session.device,
+            "device_type":session.device_type or "desktop",
+            "ip_address":session.ip_address,
+            "user_agent":session.user_agent,
+            "login_at":session.created_at,
+            "last_seen_at":session.last_seen_at,
+            "logout_at":session.ended_at or session.revoked_at,
+            "duration_seconds":duration,
+            "is_active":is_active,
+        })
+    return {
+        "period":{"start":a.isoformat(),"end":b.isoformat()},
+        "total_sessions":total,
+        "active_sessions":active_count,
+        "unique_users":len({row[1].id for row in rows}),
+        "trend":[{"date":str(day),"sessions":int(count)} for day,count in trend_rows],
+        "device_breakdown":[{"device_type":kind or "desktop","sessions":int(count)} for kind,count in device_rows],
+        "items":items,
+        "page":page,
+        "page_size":page_size,
+        "pages":(total+page_size-1)//page_size,
+        "privacy_note":"IP addresses are visible only to Super Admin and retailer Admin users. This deployment contains one retailer's data store."
+    }
+
 
 @router.get('/reports/gst-summary')
 def gst_summary(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
