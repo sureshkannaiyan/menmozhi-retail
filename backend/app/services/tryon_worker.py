@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from decimal import Decimal
 import base64
+import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from openai import OpenAI
@@ -9,6 +10,8 @@ from app.core.database import SessionLocal
 from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
+
+logger = logging.getLogger(__name__)
 
 VIEW_PROMPTS = {
     "front": "Show the customer from the FRONT, preserving the front-facing camera pose and applying the garment naturally.",
@@ -35,7 +38,10 @@ def process_tryon(job_id:str):
     if not job or job.status in ("succeeded","failed"): db.close(); return
     generated=[]
     try:
-        job.status="processing"; job.started_at=datetime.now(timezone.utc); db.commit()
+        job.status="processing"; job.started_at=datetime.now(timezone.utc)
+        requested_views=job.selected_views or ["front"]
+        job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
+        db.commit()
         if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
         is_physical_garment=bool(job.garment_image_path)
         if is_physical_garment:
@@ -55,6 +61,8 @@ def process_tryon(job_id:str):
         for view in views:
             if view not in VIEW_PROMPTS or view not in customer_images: raise RuntimeError(f"Missing {view} customer capture")
             person_path=_resolve_upload(customer_images[view])
+            job.provider_usage={"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
+            db.commit()
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
                 result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
                     prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
@@ -64,9 +72,14 @@ def process_tryon(job_id:str):
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
             raw=base64.b64decode(item.b64_json)
+            completed_views=[v for v in views if v in result_map]+[view]
+            job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
+            db.commit()
             db.refresh(job)
             if job.status!="processing": raise RuntimeError("Try-On cancelled because customer withdrew photo-processing consent")
             output=out/f"{job.id}-{view}.png"; output.write_bytes(raw); generated.append(output); result_map[view]=str(output)
+            job.provider_usage={"stage":"saving_results","requested_views":views,"completed_views":list(result_map.keys()),"current_view":view}
+            db.commit()
         charge=Decimal(str(job.charge_amount or 0))
         wallet=None
         if charge > 0:
@@ -81,14 +94,17 @@ def process_tryon(job_id:str):
         if charge > 0 and wallet:
             db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
-        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"model":settings.OPENAI_IMAGE_MODEL,"views":views,"image_count":len(views)}
+        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":"openai","model":settings.OPENAI_IMAGE_MODEL,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views)}
         db.commit()
     except Exception as exc:
+        logger.exception("Virtual Try-On generation failed job_id=%s",job_id)
         db.rollback()
         for f in generated: f.unlink(missing_ok=True)
         job=db.get(TryOnJob,job_id)
         if job:
             job.status="failed"; job.error_message=str(exc)[:500]; job.completed_at=datetime.now(timezone.utc)
+            previous_provider=job.provider_usage or {}
+            job.provider_usage={**previous_provider,"stage":"failed","error":str(exc)[:500]}
             reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_reservation"))
             refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_refund"))
             if reserved and not refunded and int(job.credit_units or 0)>0:
