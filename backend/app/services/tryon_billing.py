@@ -80,3 +80,22 @@ def calculate_purchased_reservation(paid_outputs: int, legacy_balance, input_bal
         "available_output_images": available_outputs,
         "sufficient": available_inputs >= purchased_inputs and available_outputs >= purchased_outputs,
     }
+
+
+def parse_image_counts(input_value, output_value) -> tuple[int, int]:
+    """Reject booleans and fractional image counts instead of silently truncating them."""
+    try:
+        values=[]
+        for raw in (input_value, output_value):
+            if isinstance(raw, bool):
+                raise ValueError
+            parsed=Decimal(str(raw))
+            if not parsed.is_finite() or parsed != parsed.to_integral_value():
+                raise ValueError
+            values.append(int(parsed))
+    except (ValueError, TypeError, ArithmeticError):
+        raise HTTPException(400, "Image counts must be whole numbers")
+    input_images, output_images=values
+    if not (1 <= input_images <= 500 and 1 <= output_images <= 500):
+        raise HTTPException(400, "Choose between 1 and 500 input images and 1 and 500 output images")
+    return input_images, output_images
