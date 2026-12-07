@@ -7,6 +7,9 @@ BASE = os.getenv("BASE_URL", "http://127.0.0.1:8000").rstrip("/")
 CHECKS = [
     ("/healthz", 200),
     ("/readyz", 200),
+    # The public storefront must serve product and tenant branding data without login.
+    ("/api/v1/storefront/config", 200),
+    ("/api/v1/storefront/products?page=1&page_size=1", 200),
 ]
 
 failed = []
