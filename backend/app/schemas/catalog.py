@@ -27,6 +27,7 @@ class ProductIn(BaseModel):
     hsn_sac: str | None = Field(default=None, max_length=20)
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
     vto_eligible: bool = True
+    cod_enabled: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
     initial_stock: int = Field(default=0, ge=0)
     branch_id: str | None = None
@@ -55,7 +56,7 @@ class ImageIn(BaseModel):
 class StockAdjustmentIn(BaseModel):
     product_id: str
     variant_id: str | None = None
-    branch_id: str
+    branch_id: str | None = None
     quantity_delta: int
     movement_type: str = Field(
         default="adjustment",

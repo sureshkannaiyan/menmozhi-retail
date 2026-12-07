@@ -6,7 +6,7 @@ from app.models.commerce import CustomerAddress, ShoppingCartItem, WishlistItem,
 from app.models.crm import CRMLead, CRMActivity, CustomerCommunicationPreference, CommunicationTemplate, CommunicationLog, AutomationRule
 
 from app.models.crm import CRMLead, CRMActivity, CustomerCommunicationPreference, CommunicationTemplate, CommunicationLog, AutomationRule
-from app.models.monetisation import ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, AICreditWallet, AICreditTransaction, TryOnCreditPurchase
+from app.models.monetisation import ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, AICreditWallet, AICreditTransaction, TryOnCreditPurchase, RetailerAICreditSubscription
 
 from app.models.notifications import OrderNotification
 from app.models.webhooks import WebhookEvent

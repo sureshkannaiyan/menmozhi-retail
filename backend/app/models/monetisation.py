@@ -97,6 +97,10 @@ class AICreditTransaction(Base):
     actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     amount: Mapped[float] = mapped_column(Numeric(14, 2))
     balance_after: Mapped[float] = mapped_column(Numeric(14, 2))
+    input_images_delta: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_images_delta: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    input_images_after: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    output_images_after: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     kind: Mapped[str] = mapped_column(String(30))
     reference: Mapped[str | None] = mapped_column(String(100), index=True)
     description: Mapped[str] = mapped_column(String(255), default="")
@@ -119,3 +123,21 @@ class TryOnCreditPurchase(Base):
     status: Mapped[str] = mapped_column(String(30), default="created", index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class RetailerAICreditSubscription(Base):
+    __tablename__ = "retailer_ai_credit_subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    razorpay_plan_id: Mapped[str] = mapped_column(String(120))
+    razorpay_subscription_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="created", index=True)
+    monthly_fee: Mapped[float] = mapped_column(Numeric(14, 2), default=499)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    current_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    current_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_charge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
