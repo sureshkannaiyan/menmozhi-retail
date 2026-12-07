@@ -91,9 +91,8 @@ def retailer_credentials(db: Session, retailer_id: str | None = None):
     row = None
     if retailer_id:
         row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == f"retailer_razorpay:{retailer_id}"))
-    if row is None:
-        # Compatibility with existing single-retailer deployments. New retailer accounts
-        # save their own credentials under a tenant-specific setting key.
+    if row is None and retailer_id is None:
+        # Legacy fallback is reserved for explicitly unscoped legacy orders only.
         row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "retailer_razorpay"))
     return _decrypt_row(row, "Retailer")
 
