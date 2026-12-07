@@ -29,7 +29,7 @@ export default function VirtualTryOn(){
   let active=true,terminal=false,fallback=false,controller=null,timer=null;
   let streamFailures=0;
   const deadline=(jobStartedAt||Date.now())+12*60*1000;
-  const base=(import.meta.env.VITE_API_URL||'/api/v1').const baseRaw=(import.meta.env.VITE_API_URL||'/api/v1');const base=baseRaw.endsWith('/')?baseRaw.slice(0,-1):baseRaw;;
+  const baseRaw=(import.meta.env.VITE_API_URL||'/api/v1');const base=baseRaw.endsWith('/')?baseRaw.slice(0,-1):baseRaw;
   const pause=ms=>new Promise(resolve=>{timer=setTimeout(resolve,ms)});
   function applyEvent(payload){
    if(!payload||payload.job_id!==id)return;
