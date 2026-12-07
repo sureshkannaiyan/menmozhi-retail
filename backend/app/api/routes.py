@@ -4,6 +4,7 @@ from email.message import EmailMessage
 from hashlib import sha256
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import select, func
 from redis import Redis
@@ -14,6 +15,7 @@ from app.core.security import verify_password, create_access_token, hash_passwor
 from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
+from app.services.realtime import publish_event, redis_event_stream
 router=APIRouter()
 def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=u.role.code,is_active=u.is_active)
 def audit(db, actor, action, typ, rid=None, before=None, after=None, request=None):
@@ -158,9 +160,13 @@ def change_profile_password(data:dict, user:User=Depends(current_user), db:Sessi
 
 @router.post('/auth/heartbeat')
 def heartbeat(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    s=db.scalar(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None),UserSession.expires_at>datetime.now(timezone.utc)).order_by(UserSession.last_seen_at.desc()))
-    if s: s.last_seen_at=datetime.now(timezone.utc); db.commit()
-    return {"ok":True,"last_seen_at":datetime.now(timezone.utc)}
+    now=datetime.now(timezone.utc)
+    s=db.scalar(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None),UserSession.expires_at>now).order_by(UserSession.last_seen_at.desc()))
+    if s:
+        s.last_seen_at=now
+        db.commit()
+        publish_event("retail:live-operations","session_heartbeat",{"user_id":user.id,"last_seen_at":now.isoformat()})
+    return {"ok":True,"last_seen_at":now}
 @router.post('/auth/logout')
 def logout(user:User=Depends(current_user),db:Session=Depends(get_db),request:Request=None):
     sessions=db.scalars(select(UserSession).where(UserSession.user_id==user.id,UserSession.revoked_at.is_(None))).all()
@@ -198,6 +204,12 @@ def create_branch(data:BranchIn,request:Request,user:User=Depends(allow_roles('a
     if db.scalar(select(Branch).where(Branch.code==data.code)): raise HTTPException(409,'Branch code already exists')
     b=Branch(**data.model_dump()); db.add(b); db.flush(); audit(db,user,'branch.create','branch',b.id,after=data.model_dump(),request=request); db.commit()
     return {"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active}
+@router.get('/operations/live/events')
+def live_ops_events(user:User=Depends(allow_roles('admin','super_admin'))):
+    return StreamingResponse(redis_event_stream("retail:live-operations",{"connected":True}),
+        media_type="text/event-stream",
+        headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
+
 @router.get('/operations/live')
 def live_ops(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     cutoff=datetime.now(timezone.utc)-timedelta(minutes=5)
