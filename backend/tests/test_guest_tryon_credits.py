@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation
+from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import new_guest_token, guest_token_digest
 from app.services.privacy import validate_registration_photo_consents
 
@@ -32,6 +32,14 @@ class TryOnCreditPricingTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as context:
             tryon_credit_quote(1, 501)
         self.assertEqual(context.exception.status_code, 400)
+
+
+    def test_parse_image_counts_rejects_fractional_and_boolean_values(self):
+        self.assertEqual(parse_image_counts("2", "3"), (2, 3))
+        for values in ((1.5, 2), (True, 2), ("1.25", 2), (None, 2)):
+            with self.assertRaises(HTTPException) as context:
+                parse_image_counts(*values)
+            self.assertEqual(context.exception.status_code, 400)
 
 
     def test_two_input_images_are_reserved_for_each_paid_output(self):
