@@ -88,10 +88,10 @@ export default function KioskExperience(){
   if(source==='catalogue'){
    if(!selected)return;
    if(!selected.vto_eligible){setNotice('This catalogue item is not enabled for Virtual Try-On.');return}
-   window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}`;
+   window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}&mode=kiosk`;
    return;
   }
-  if(!physicalImage){window.location.href='/try-on?source=physical';return}
+  if(!physicalImage){window.location.href='/try-on?source=physical&mode=kiosk';return}
   try{
    const dataUrl=await new Promise((resolve,reject)=>{
     const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Unable to prepare the physical product image.'));reader.readAsDataURL(physicalImage);
@@ -104,7 +104,7 @@ export default function KioskExperience(){
    const compact=canvas.toDataURL('image/jpeg',.78);
    if(compact.length>3_500_000)throw new Error('Physical product image is too large. Please upload a smaller photo (under 2.5 MB).');
    sessionStorage.setItem('menmozhi_kiosk_garment',JSON.stringify({name:physicalImage.name,data:compact}));
-   window.location.href='/try-on?source=physical';
+   window.location.href='/try-on?source=physical&mode=kiosk';
   }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
  }
  function selectProduct(product){setSelected(product);setDetailsOpen(false);setNotice('')}
