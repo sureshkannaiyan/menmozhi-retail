@@ -11,16 +11,10 @@ from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import publish_event
+from app.services.tryon_prompts import VIEW_PROMPTS, add_brand_watermark, build_tryon_prompt
 
 logging.basicConfig(level=getattr(logging,settings.LOG_LEVEL.upper(),logging.INFO),format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
-
-VIEW_PROMPTS = {
-    "front": "Show the customer from the FRONT, preserving the front-facing camera pose and applying the garment naturally.",
-    "back": "Show the customer from the BACK. Use the supplied back-facing customer photo as the pose and body reference. Apply the garment's back design faithfully.",
-    "left": "Show the customer from the LEFT SIDE. Use the supplied left-profile customer photo as the pose and body reference. Apply the garment naturally.",
-    "right": "Show the customer from the RIGHT SIDE. Use the supplied right-profile customer photo as the pose and body reference. Apply the garment naturally.",
-}
 
 def _resolve_upload(value: str) -> Path:
     raw=str(value or "")
@@ -74,6 +68,10 @@ def process_tryon(job_id:str):
             img=db.scalar(select(ProductImage).where(ProductImage.product_id==product.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order))
             if not img: raise RuntimeError("Product has no image configured for Virtual Try-On")
             garment_path=_resolve_upload(img.image_url)
+            logger.info(
+                "Loaded catalogue VTO reference job_id=%s product_id=%s product_name=%s image_path=%s",
+                job_id, product.id, product.name, garment_path.name
+            )
         customer_images=job.customer_images or {"front":job.customer_image_path}
         views=job.selected_views or list(customer_images.keys()) or ["front"]
         if len(views)!=len(customer_images): raise RuntimeError("Customer capture is missing for one or more selected views")
@@ -88,15 +86,21 @@ def process_tryon(job_id:str):
             _publish_job(job)
             logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
             with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
-                result=client.images.edit(model=settings.OPENAI_IMAGE_MODEL,image=[person,garment],
-                    prompt=("Create a realistic retail virtual try-on image. Preserve the customer's identity, face, body proportions, clothing fit and exact camera angle from the customer reference photo. "
-                            + VIEW_PROMPTS[view] + (" The physical-garment reference is a single in-store snapshot; the garment may be held in a hand, against the shoulder, or near the head. Identify the actual garment in that image, ignore the person's hand/body/background, and transfer only the visible garment onto the customer. " if is_physical_garment else "")
-                            + " Apply the selected garment accurately, including its visible colour, pattern, fabric and design. Do not invent unseen garment details. Do not add text, logos or accessories."),
-                    size="1024x1024",quality="high")
+                result=client.images.edit(
+                    model=settings.OPENAI_IMAGE_MODEL,
+                    # Keep the customer first: it is the image to transform. The chosen product is
+                    # second and serves only as the garment/accessory reference.
+                    image=[person,garment],
+                    prompt=build_tryon_prompt(view, product=product if not is_physical_garment else None,
+                                              is_physical_garment=is_physical_garment),
+                    size="1024x1024",
+                    quality="high",
+                )
             logger.info("OpenAI image edit response received job_id=%s view=%s",job_id,view)
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
             raw=base64.b64decode(item.b64_json)
+            raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]
             job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
             db.commit()

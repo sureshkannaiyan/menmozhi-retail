@@ -85,13 +85,19 @@ def product_dict(p, db):
     return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
-def categories(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    rows=db.scalars(select(Category).where(Category.is_active.is_(True)).order_by(Category.sort_order,Category.name)).all()
-    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order} for c in rows]
+def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    query=select(Category)
+    if include_inactive:
+        if user.role.code not in ('admin','super_admin') and not has_permission(db,user,'category.manage'):
+            raise HTTPException(403,'Missing permission: category.manage')
+    else:
+        query=query.where(Category.is_active.is_(True))
+    rows=db.scalars(query.order_by(Category.sort_order,Category.name)).all()
+    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active} for c in rows]
 
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require(user,db,'product.create')
+    require(user,db,'category.manage')
     if db.scalar(select(Category).where(Category.slug==data.slug)): raise HTTPException(409,'Category slug already exists')
     if data.parent_id and not db.get(Category,data.parent_id): raise HTTPException(400,'Parent category not found')
     c=Category(**data.model_dump());db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
@@ -99,7 +105,7 @@ def create_category(data:CategoryIn,request:Request,user:User=Depends(current_us
 
 @router.patch('/categories/{category_id}')
 def update_category(category_id:str,data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    require(user,db,'product.edit');c=db.get(Category,category_id)
+    require(user,db,'category.manage');c=db.get(Category,category_id)
     if not c: raise HTTPException(404,'Category not found')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
     if db.scalar(select(Category).where(Category.slug==data.slug,Category.id!=category_id)): raise HTTPException(409,'Category slug already exists')

@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://menmozhi:menmozhi_dev_password@localhost:5432/menmozhi_retail"
     VALKEY_URL: str = "redis://localhost:6379/0"
     ADMIN_EMAIL: str = "admin@example.com"
+    # Explicitly promote an existing, operator-designated account at startup.
+    SUPER_ADMIN_EMAIL: str = ""
     ADMIN_PASSWORD: str = "ChangeThis-Immediately-123!"
     ADMIN_FULL_NAME: str = "Initial Administrator"
     DISPLAY_TZ: str = "Asia/Kolkata"
@@ -16,7 +18,7 @@ class Settings(BaseSettings):
     OTP_RESEND_SECONDS: int = 60
     CAPTCHA_TTL_MINUTES: int = 5
     OPENAI_API_KEY: str = ""
-    OPENAI_IMAGE_MODEL: str = "gpt-image-1"
+    OPENAI_IMAGE_MODEL: str = "gpt-image-2.6-sunburst"
     OPENAI_TIMEOUT_SECONDS: int = 150
     OPENAI_MAX_RETRIES: int = 1
     PAYMENT_MODE: str = "simulation"  # simulation | razorpay_test | razorpay_live
