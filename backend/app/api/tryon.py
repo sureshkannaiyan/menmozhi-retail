@@ -815,14 +815,19 @@ def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get
     if user.role.code=="super_admin":
         users=[u for u in candidates if u.role.code in ("admin","end_user") or (u.role.code=="super_admin" and u.id==user.id)]
     else:
-        users=[u for u in candidates if u.role.code=="customer"]
+        tenant_id=user.retailer_id or user.id
+        users=[u for u in candidates if u.role.code=="customer" and (u.retailer_id==tenant_id or u.parent_user_id==user.id)]
     rows=[]
     for target in users:
         wallet=_ai_wallet(db,target.id)
-        rows.append({"user_id":target.id,"name":target.full_name,"email":target.email,"role":target.role.code,"balance":str(wallet.balance)})
+        rows.append({"user_id":target.id,"name":target.full_name,"email":target.email,"role":target.role.code,
+            "balance":str(wallet.balance),"input_images_balance":int(wallet.input_images_balance or 0),
+            "output_images_balance":int(wallet.output_images_balance or 0)})
     own=_ai_wallet(db,user.id)
     db.commit()
-    return {"own_balance":str(own.balance),"users":rows}
+    return {"own_balance":str(own.balance),
+        "own_input_images_balance":int(own.input_images_balance or 0),
+        "own_output_images_balance":int(own.output_images_balance or 0),"users":rows}
 
 @router.post("/admin/credits/allocate-images")
 def allocate_ai_image_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
