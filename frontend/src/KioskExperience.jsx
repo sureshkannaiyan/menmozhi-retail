@@ -22,7 +22,6 @@ export default function KioskExperience(){
  const [detailsOpen,setDetailsOpen]=useState(false);
  const [settingsOpen,setSettingsOpen]=useState(false);
  const [notice,setNotice]=useState('');
- const [physicalImage,setPhysicalImage]=useState(null);
  const [source,setSource]=useState('catalogue');
  const [kioskOutputMode,setKioskOutputMode]=useState('single');
  const [cartCount,setCartCount]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]').reduce((n,x)=>n+Number(x.quantity||0),0));
@@ -108,8 +107,16 @@ export default function KioskExperience(){
   return true;
  }
  async function startTryOn(){
+  if(source==='physical'&&(!stream||!video.current?.videoWidth)){
+   setNotice('Enable the live camera, stand in frame and hold the garment where it would be worn.');
+   return;
+  }
   try{
    if(stream&&video.current?.videoWidth)captureKioskPerson();
+   else if(source==='physical'){
+    setNotice('Enable the live camera and hold the garment in-frame before starting Try-On.');
+    return;
+   }
   }catch(e){setNotice(e.message||'Unable to capture the customer photo.');return}
   if(source==='catalogue'){
    if(!selected)return;
@@ -117,21 +124,8 @@ export default function KioskExperience(){
    window.location.href=`/try-on?product_id=${encodeURIComponent(selected.id)}&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;
    return;
   }
-  if(!physicalImage){window.location.href=`/try-on?source=physical&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;return}
-  try{
-   const dataUrl=await new Promise((resolve,reject)=>{
-    const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Unable to prepare the physical product image.'));reader.readAsDataURL(physicalImage);
-   });
-   const img=new Image();
-   await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;img.src=dataUrl});
-   const scale=Math.min(1,1440/img.width);
-   const canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);
-   canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);
-   const compact=canvas.toDataURL('image/jpeg',.78);
-   if(compact.length>3_500_000)throw new Error('Physical product image is too large. Please upload a smaller photo (under 2.5 MB).');
-   sessionStorage.setItem('menmozhi_kiosk_garment',JSON.stringify({name:physicalImage.name,data:compact}));
-   window.location.href=`/try-on?source=physical&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;
-  }catch(e){setNotice(e.message||'Unable to pass the physical product image to Virtual Try-On.')}
+  // The one front-camera image includes both the customer and the physical item held in-frame.
+  window.location.href=`/try-on?source=physical&mode=kiosk&view_mode=${kioskOutputMode==='four'?'four':'single'}`;
  }
  function selectProduct(product){setSelected(product);setSelectedVariant(product?.variants?.find(v=>v.in_stock!==false)||product?.variants?.[0]||null);setDetailsOpen(false);setNotice('')}
  const fmtStock=p=>p?.in_stock===false?'Out of stock':(p?.stock!==undefined?(`${p.stock} available`):'In stock');
@@ -170,30 +164,25 @@ export default function KioskExperience(){
      <button type="button" className={source==='catalogue'?'active':''} onClick={()=>{setSource('catalogue');setPhysicalImage(null)}}><ShoppingBag size={19}/> Use Catalog</button>
      <button type="button" className={source==='physical'?'active':''} onClick={()=>setSource('physical')}><Camera size={19}/> Use Physical Product</button>
     </div>
-    {source==='physical'&&<div className="kiosk-physical-upload">
-     <label><ImageIcon size={16}/> {physicalImage?physicalImage.name:'Upload a physical product reference'}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>setPhysicalImage(e.target.files?.[0]||null)}/></label>
-     {physicalImage&&<button type="button" onClick={()=>setPhysicalImage(null)}><X size={14}/> Clear</button>}
-    </div>}
     <div className="kiosk-camera-stage">
      {stream?<video ref={video} autoPlay playsInline muted/>:<div className="kiosk-camera-placeholder"><span><Camera size={42}/></span><b>Live camera preview</b><p>Enable the in-store camera to begin the virtual fitting experience.</p><button type="button" onClick={()=>startCamera()} disabled={cameraBusy}>{cameraBusy?<RefreshCw className="spin"/>:<Camera size={18}/>} {cameraBusy?'Opening camera…':'Enable live camera'}</button></div>}
      <div className="kiosk-live-pill"><i/> {stream?'LIVE':'CAMERA OFF'}</div>
      {stream&&<button className="kiosk-camera-switch" type="button" onClick={switchCamera} title="Switch camera"><RotateCcw size={21}/></button>}
      <div className="kiosk-camera-guides" aria-hidden="true"><i/><b/><em/><span/></div>
-     {selected&&<div className="kiosk-camera-selected-product"><img src={image||undefined} alt={selected.name}/><span><b>{selected.name}</b><small>{money(selected.selling_price,currency)}</small></span><button type="button" onClick={()=>setDetailsOpen(true)} aria-label="Product details"><Info size={18}/></button></div>}
+     {selected&&source==='catalogue'&&<div className="kiosk-camera-selected-product"><img src={image||undefined} alt={selected.name}/><span><b>{selected.name}</b><small>{money(selected.selling_price,currency)}</small></span><button type="button" onClick={()=>setDetailsOpen(true)} aria-label="Product details"><Info size={18}/></button></div>}
     </div>
     <div className="kiosk-mode-actions">
      <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='single'?'chosen':''}`} onClick={()=>setKioskOutputMode('single')}> <span className="kiosk-user-icon">◉</span> Single View</button>
      <button type="button" className={`kiosk-mode-pill ${kioskOutputMode==='four'?'chosen':''}`} onClick={()=>setKioskOutputMode('four')}> <span className="kiosk-multi-icon">◎</span> Multiple Views <small>Front · Left · Right · Back</small></button>
     </div>
-    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!physicalImage}><Camera size={30}/> <b>TryOn Now</b><span>→</span></button>
+    <button type="button" className="kiosk-tryon-action" onClick={startTryOn} disabled={source==='catalogue'?!selected:!stream}><Camera size={30}/> <b>TryOn Now</b><span>→</span></button>
     {!token&&<div className="kiosk-auth-hint">No sign-in required. Your fitting previews and credits stay with this kiosk browser session.</div>}
     {cameraError&&<div className="kiosk-camera-error">{cameraError}</div>}
    </section>
 
    <aside className="kiosk-product-panel">
-    <div className="kiosk-panel-heading"><div><small>SELECTED ITEM</small><h2>{selected?.name||'Choose a product'}</h2></div><button type="button" onClick={()=>setDetailsOpen(true)} disabled={!selected} title="View product details"><Info size={19}/></button></div>
-    {selected&&<>
-     <div className="kiosk-featured-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={42}/>}</div>
+    <div className="kiosk-panel-heading"><div><small>{source==='physical'?'IN-STORE GARMENT':'SELECTED ITEM'}</small><h2>{source==='physical'?'Hold the garment in-frame':selected?.name||'Choose a product'}</h2></div><button type="button" onClick={()=>setDetailsOpen(true)} disabled={!selected} title="View product details"><Info size={19}/></button></div>
+    {source==='physical'?<div className="kiosk-physical-guidance"><span><Camera size={28}/></span><b>One camera photo is enough</b><p>Stand in front of the camera and hold the garment where it would be worn. Keep the item clearly visible. The same photo captures you and the garment.</p></div>:selected&&<>{image?<img src={image} alt={selected.name}/>:<ImageIcon size={42}/>}</div>
      <div className="kiosk-price-row"><span>Price</span><b>{money(selectedVariant?.selling_price||selected.selling_price,currency)}</b></div>
      {selected.mrp&&Number(selected.mrp)>Number(selected.selling_price)&&<div className="kiosk-mrp-row"><del>{money(selected.mrp,currency)}</del><span>Offer available</span></div>}
      {hasVariants&&<label className="kiosk-variant-select"><span>Choose product option</span><select value={selectedVariant?.id||''} onChange={e=>setSelectedVariant(selected.variants.find(v=>v.id===e.target.value)||null)}><option value="">Choose option</option>{selected.variants.map(v=><option key={v.id} value={v.id} disabled={v.in_stock===false}>{v.name||Object.values(v.attributes||{}).join(' / ')||v.sku||'Variant'}{v.selling_price?` · ${money(v.selling_price,currency)}`:''}{v.in_stock===false?' · Sold out':''}</option>)}</select></label>}

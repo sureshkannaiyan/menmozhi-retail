@@ -51,11 +51,23 @@ class TryOnCreditPricingTests(unittest.TestCase):
         self.assertTrue(reservation["sufficient"])
 
     def test_insufficient_input_or_output_balance_is_reported_separately(self):
-        from app.services.tryon_billing import calculate_purchased_reservation
         reservation = calculate_purchased_reservation(2, Decimal("0"), 3, 2)
         self.assertEqual(reservation["purchased_input_images"], 4)
         self.assertEqual(reservation["purchased_output_images"], 2)
         self.assertFalse(reservation["sufficient"])
+
+    def test_single_image_physical_tryon_reserves_one_input_per_output(self):
+        reservation = calculate_purchased_reservation(
+            3, Decimal("0"), 3, 3, inputs_per_output=1
+        )
+        self.assertEqual(reservation["purchased_input_images"], 3)
+        self.assertEqual(reservation["purchased_output_images"], 3)
+        self.assertTrue(reservation["sufficient"])
+
+    def test_catalogue_tryon_defaults_to_two_inputs_per_output(self):
+        reservation = calculate_purchased_reservation(2, Decimal("0"), 4, 2)
+        self.assertEqual(reservation["purchased_input_images"], 4)
+        self.assertEqual(reservation["purchased_output_images"], 2)
 
 
 class GuestSessionTokenTests(unittest.TestCase):

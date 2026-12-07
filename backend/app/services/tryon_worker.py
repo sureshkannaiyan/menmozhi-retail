@@ -59,11 +59,15 @@ def process_tryon(job_id:str):
         _publish_job(job)
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
         if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
-        is_physical_garment=bool(job.garment_image_path)
-        if is_physical_garment:
+        product=None
+        single_image_physical=not job.product_id and not job.garment_image_path
+        is_physical_garment=bool(job.garment_image_path) or single_image_physical
+        garment_path=None
+        if job.garment_image_path:
+            # Backward compatibility for jobs queued by the previous two-photo flow.
             garment_path=_resolve_upload(job.garment_image_path)
-        else:
-            product=db.get(Product,job.product_id) if job.product_id else None
+        elif job.product_id:
+            product=db.get(Product,job.product_id)
             if not product: raise RuntimeError("Selected catalogue product is unavailable")
             img=db.scalar(select(ProductImage).where(ProductImage.product_id==product.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order))
             if not img: raise RuntimeError("Product has no image configured for Virtual Try-On")
@@ -85,17 +89,35 @@ def process_tryon(job_id:str):
             db.commit()
             _publish_job(job)
             logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
-            with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
-                result=client.images.edit(
-                    model=settings.OPENAI_IMAGE_MODEL,
-                    # Keep the customer first: it is the image to transform. The chosen product is
-                    # second and serves only as the garment/accessory reference.
-                    image=[person,garment],
-                    prompt=build_tryon_prompt(view, product=product if not is_physical_garment else None,
-                                              is_physical_garment=is_physical_garment),
-                    size="1024x1024",
-                    quality="high",
-                )
+            if single_image_physical:
+                # The customer photo also contains the held garment. Send this image once;
+                # the prompt tells the model to identify and apply the visible item in-frame.
+                with open(person_path,"rb") as person:
+                    result=client.images.edit(
+                        model=settings.OPENAI_IMAGE_MODEL,
+                        image=person,
+                        prompt=build_tryon_prompt(
+                            view,
+                            is_physical_garment=True,
+                            physical_garment_in_same_image=True,
+                        ),
+                        size="1024x1024",
+                        quality="high",
+                    )
+            else:
+                with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
+                    result=client.images.edit(
+                        model=settings.OPENAI_IMAGE_MODEL,
+                        # Catalogue and historical physical jobs retain their two-image input.
+                        image=[person,garment],
+                        prompt=build_tryon_prompt(
+                            view,
+                            product=product if not is_physical_garment else None,
+                            is_physical_garment=is_physical_garment,
+                        ),
+                        size="1024x1024",
+                        quality="high",
+                    )
             logger.info("OpenAI image edit response received job_id=%s view=%s",job_id,view)
             item=result.data[0]
             if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")

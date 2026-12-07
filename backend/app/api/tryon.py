@@ -253,8 +253,9 @@ async def create_job(
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
         if not product: raise HTTPException(404,"Product is not available for Virtual Try-On")
-    elif not garment_image:
-        raise HTTPException(400,"Choose a catalogue product or upload a photo of the physical garment")
+    # A physical in-store garment is now shown in the same customer photo. The
+    # optional garment_image field remains for compatibility with older clients.
+    single_image_physical = product is None and garment_image is None
     if product and garment_image:
         raise HTTPException(400,"Choose either a catalogue product or a physical garment image, not both")
     uploads={}; saved=[]
@@ -317,7 +318,8 @@ async def create_job(
         # New bundles count each edit input (customer plus product/garment reference)
         # separately from each generated output.
         reservation=calculate_purchased_reservation(
-            paid_units,ai_wallet.balance,ai_wallet.input_images_balance,ai_wallet.output_images_balance
+            paid_units,ai_wallet.balance,ai_wallet.input_images_balance,ai_wallet.output_images_balance,
+            inputs_per_output=1 if single_image_physical else 2,
         )
         legacy_paid_units=reservation["legacy_used"]
         purchased_input_units=reservation["purchased_input_images"]
@@ -343,7 +345,7 @@ async def create_job(
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
         photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
         legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_input_units,
-        purchased_output_units=purchased_output_units,input_image_count=len(views)*2,
+        purchased_output_units=purchased_output_units,input_image_count=len(views)*(1 if single_image_physical else 2),
         output_image_count=len(views),quota_date=today
     )
     db.add(job); db.flush()

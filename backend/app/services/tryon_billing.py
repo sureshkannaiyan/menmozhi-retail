@@ -63,13 +63,14 @@ def apply_captured_image_credits(purchase, wallet, payment_id: str) -> bool:
     return True
 
 
-def calculate_purchased_reservation(paid_outputs: int, legacy_balance, input_balance: int, output_balance: int) -> dict:
-    """Use legacy all-in credits first, then reserve two source images and one output per edit."""
+def calculate_purchased_reservation(paid_outputs: int, legacy_balance, input_balance: int, output_balance: int, inputs_per_output: int = 2) -> dict:
+    """Use legacy credits first, then reserve the required source images and outputs per edit."""
     paid_outputs = max(0, int(paid_outputs))
     legacy_available = max(0, int(Decimal(str(legacy_balance or 0))))
     legacy_used = min(paid_outputs, legacy_available)
     purchased_outputs = paid_outputs - legacy_used
-    purchased_inputs = purchased_outputs * 2
+    inputs_per_output = max(1, int(inputs_per_output))
+    purchased_inputs = purchased_outputs * inputs_per_output
     available_inputs = max(0, int(input_balance or 0))
     available_outputs = max(0, int(output_balance or 0))
     return {
