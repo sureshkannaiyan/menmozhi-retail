@@ -31,14 +31,6 @@ def bootstrap():
             if not db.scalar(select(Permission).where(Permission.code == code)):
                 db.add(Permission(code=code, description=description))
         db.commit()
-        # Only an explicitly configured existing account can be promoted to Super Admin.
-        # This avoids hard-coding privileged email addresses in application code.
-        if settings.SUPER_ADMIN_EMAIL.strip():
-            super_admin = db.scalar(select(User).where(User.email == settings.SUPER_ADMIN_EMAIL.strip().lower()))
-            super_admin_role = db.scalar(select(Role).where(Role.code == "super_admin"))
-            if super_admin and super_admin_role and super_admin.role_id != super_admin_role.id:
-                super_admin.role_id = super_admin_role.id
-                db.commit()
         # Seed practical retail categories so the product form is usable on a fresh install.
         default_categories = [('Sarees','sarees'),('Clothing','clothing'),('Jewellery','jewellery'),('Beauty & Personal Care','beauty-personal-care'),('Accessories','accessories'),('Footwear','footwear'),('Home & Living','home-living'),('Others','others')]
         for order, (name, slug) in enumerate(default_categories):
@@ -56,3 +48,11 @@ def bootstrap():
         if not admin:
             role=db.scalar(select(Role).where(Role.code=='admin'))
             db.add(User(email=settings.ADMIN_EMAIL.lower(),full_name=settings.ADMIN_FULL_NAME,password_hash=hash_password(settings.ADMIN_PASSWORD),role_id=role.id,is_active=True,is_verified=True)); db.commit()
+        # Only an explicitly configured existing account can be promoted to Super Admin.
+        # This avoids hard-coding privileged email addresses in application code.
+        if settings.SUPER_ADMIN_EMAIL.strip():
+            super_admin = db.scalar(select(User).where(User.email == settings.SUPER_ADMIN_EMAIL.strip().lower()))
+            super_admin_role = db.scalar(select(Role).where(Role.code == "super_admin"))
+            if super_admin and super_admin_role and super_admin.role_id != super_admin_role.id:
+                super_admin.role_id = super_admin_role.id
+                db.commit()
