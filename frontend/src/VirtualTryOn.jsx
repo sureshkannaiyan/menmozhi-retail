@@ -1,5 +1,5 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {api} from './store/auth';
+import {api,useAuth} from './store/auth';
 import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
@@ -25,21 +25,64 @@ export default function VirtualTryOn(){
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
   const id=job?.job_id;
-  if(!id||['succeeded','failed'].includes(job?.status)||pollTimedOut)return;
-  let active=true,timer;
+  if(!id||['succeeded','failed'].includes(job?.status))return;
+  let active=true,terminal=false,fallback=false,controller=null,timer=null;
+  let streamFailures=0;
   const deadline=(jobStartedAt||Date.now())+12*60*1000;
-  const poll=async()=>{
-   if(!active)return;
-   if(Date.now()>=deadline){setPollTimedOut(true);return}
-   if(document.visibilityState==='hidden'){timer=setTimeout(poll,15000);return}
-   let delay=15000;
-   try{const {data}=await api.get(`/tryon/jobs/${id}`);if(!active)return;setJob(data);if(['succeeded','failed'].includes(data.status))return;delay=data.status==='queued'?7000:9000}
-   catch{delay=15000}
-   timer=setTimeout(poll,delay);
-  };
-  timer=setTimeout(poll,3000);
-  return()=>{active=false;clearTimeout(timer)};
- },[job?.job_id,jobStartedAt,pollTimedOut]);
+  const base=(import.meta.env.VITE_API_URL||'/api/v1').replace(/\\/$/,'');
+  const pause=ms=>new Promise(resolve=>{timer=setTimeout(resolve,ms)});
+  function applyEvent(payload){
+   if(!payload||payload.job_id!==id)return;
+   setJob(previous=>previous?.job_id===id?({...previous,...payload}):previous);
+   if(['succeeded','failed'].includes(payload.status))terminal=true;
+   if(payload.status==='succeeded'||payload.status==='failed')api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{});
+  }
+  async function readStream(){
+   const token=useAuth.getState().token;
+   controller=new AbortController();
+   const response=await fetch(`${base}/tryon/jobs/${id}/events`,{
+    method:'GET',headers:{Authorization:`Bearer ${token}`,Accept:'text/event-stream'},signal:controller.signal
+   });
+   if(!response.ok||!response.body)throw new Error(`Event stream unavailable (${response.status})`);
+   const reader=response.body.getReader(),decoder=new TextDecoder();
+   let buffer='';
+   while(active&&!terminal){
+    const {value,done}=await reader.read();
+    if(done)break;
+    buffer+=decoder.decode(value,{stream:true});
+    let boundary;
+    while((boundary=buffer.indexOf('\\n\\n'))>=0){
+     const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);
+     const data=frame.split('\\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trim()).join('\\n');
+     if(data){try{applyEvent(JSON.parse(data))}catch{}}
+    }
+   }
+   try{reader.releaseLock()}catch{}
+  }
+  async function pollFallback(){
+   fallback=true;
+   while(active&&!terminal){
+    if(Date.now()>=deadline){setPollTimedOut(true);return}
+    try{const {data}=await api.get(`/tryon/jobs/${id}`);applyEvent(data)}
+    catch{}
+    if(!terminal)await pause(10000);
+   }
+  }
+  async function connect(){
+   while(active&&!terminal&&!fallback){
+    try{await readStream();streamFailures=0;if(terminal)return;throw new Error('Event stream closed')}
+    catch(error){
+     if(!active||error?.name==='AbortError')return;
+     streamFailures+=1;
+     if(streamFailures>=3){pollFallback();return}
+     await pause(Math.min(6000,1500*streamFailures));
+    }
+   }
+  }
+  connect();
+  const deadlineTimer=setTimeout(()=>{if(active&&!terminal)setPollTimedOut(true)},Math.max(0,deadline-Date.now()));
+  return()=>{active=false;clearTimeout(timer);clearTimeout(deadlineTimer);controller?.abort()};
+ },[job?.job_id,job?.status]);
  useEffect(()=>{let active=true;const made=[];async function load(){const entries=await Promise.all(Object.entries(job?.result_urls||{}).map(async([view,url])=>{try{const r=await api.get(url,{responseType:'blob'});const objectUrl=URL.createObjectURL(r.data);made.push(objectUrl);return [view,objectUrl]}catch{return [view,'']}}));if(active)setResultSources(Object.fromEntries(entries.filter(([,url])=>url)))}if(job?.status==='succeeded')load();else setResultSources({});return()=>{active=false;made.forEach(URL.revokeObjectURL)}},[job?.status,job?.job_id,JSON.stringify(job?.result_urls||{})]);
 
  async function openCamera(which,cameraFacing=facing){setError('');setTarget(which);try{stream?.getTracks().forEach(t=>t.stop());const media=await navigator.mediaDevices?.getUserMedia({audio:false,video:{facingMode:{ideal:cameraFacing},width:{ideal:1280},height:{ideal:1600},aspectRatio:{ideal:0.8}}});if(!media)throw new Error('Camera is unavailable. Please use HTTPS and allow camera access.');setStream(media);setCamera(true)}catch(e){setError(e.message||'Unable to open the camera. Check browser camera permission.')}}
