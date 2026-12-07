@@ -163,3 +163,198 @@
  .shop-detail .detail-grid{grid-template-columns:minmax(0,1fr)!important}
  .shop-detail .detail-image{height:220px!important;min-height:220px!important;max-height:220px!important}
 }
+
+
+/* PR #10 follow-up — showroom navigation responsive header */
+.shop-header{
+ display:grid!important;
+ grid-template-columns:minmax(190px,270px) minmax(220px,1fr) auto!important;
+ grid-template-areas:"brand search actions"!important;
+ align-items:center!important;justify-content:stretch!important;
+ gap:clamp(9px,1.35vw,22px)!important;
+ width:100%!important;height:76px!important;min-height:76px!important;
+ padding:0 clamp(14px,3.3vw,58px)!important;
+ box-sizing:border-box!important;overflow:visible!important;
+}
+.shop-brand{
+ grid-area:brand!important;display:flex!important;align-items:center!important;
+ width:100%!important;min-width:0!important;max-width:100%!important;
+ gap:10px!important;padding:0!important;overflow:hidden!important;
+ white-space:nowrap!important;text-align:left!important;
+}
+.shop-brand-copy{
+ display:flex!important;flex:1 1 auto!important;flex-direction:column!important;
+ align-items:flex-start!important;justify-content:center!important;gap:2px!important;
+ min-width:0!important;overflow:hidden!important;white-space:nowrap!important
+}
+.shop-brand-name-full{
+ display:block!important;max-width:100%!important;overflow:hidden!important;
+ text-overflow:ellipsis!important;white-space:nowrap!important;
+ font-size:clamp(13px,1.15vw,17px)!important;line-height:1.15!important
+}
+.shop-brand-name-compact{display:none!important}
+.shop-brand-copy>small{
+ display:block!important;max-width:100%!important;overflow:hidden!important;
+ text-overflow:ellipsis!important;white-space:nowrap!important;
+ font-size:10px!important;line-height:1.2!important
+}
+.shop-search{
+ grid-area:search!important;display:flex!important;align-items:center!important;
+ width:100%!important;min-width:0!important;max-width:none!important;
+ height:44px!important;min-height:44px!important;margin:0!important;padding:0 14px!important;
+ box-sizing:border-box!important
+}
+.shop-search>svg{flex:0 0 auto!important}
+.shop-search input{
+ display:block!important;min-width:0!important;width:100%!important;
+ font-size:clamp(12px,1vw,15px)!important
+}
+.shop-actions{
+ grid-area:actions!important;display:flex!important;align-items:center!important;
+ justify-content:flex-end!important;flex-wrap:nowrap!important;
+ width:auto!important;min-width:0!important;gap:clamp(5px,.75vw,12px)!important;
+ margin:0!important;padding:0!important;white-space:nowrap!important
+}
+.shop-actions>button{
+ position:relative!important;display:inline-flex!important;flex:0 0 auto!important;
+ align-items:center!important;justify-content:center!important;gap:6px!important;
+ min-width:0!important;min-height:38px!important;height:38px!important;
+ margin:0!important;padding:6px 9px!important;border:1px solid transparent!important;
+ border-radius:11px!important;background:transparent!important;
+ color:#294866!important;font-size:12px!important;font-weight:650!important;
+ white-space:nowrap!important
+}
+.shop-actions>button>svg{display:block!important;flex:0 0 auto!important}
+.shop-actions>button>span{display:inline!important}
+.shop-actions>button>i{
+ position:relative!important;top:auto!important;right:auto!important;
+ display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ min-width:19px!important;height:19px!important;margin:0!important;padding:1px 5px!important;
+ border-radius:99px!important;font-size:10px!important;font-style:normal!important
+}
+.shop-actions>.shop-kiosk-link{
+ padding:8px 12px!important;border:1px solid #c7e0f5!important;
+ background:linear-gradient(145deg,#f1f8ff,#e8f4ff)!important;
+ color:#1764ba!important;font-weight:850!important
+}
+.shop-actions>.shop-kiosk-link:hover,.shop-actions>button:not(.shop-kiosk-link):hover{
+ background:#f0f6ff!important;border-color:#d8e7f7!important
+}
+.shop-actions .profile-menu-wrap{
+ position:relative!important;display:flex!important;flex:0 0 auto!important;
+ align-items:center!important;margin:0!important;padding:0!important
+}
+.shop-actions .profile-avatar-trigger{
+ display:flex!important;align-items:center!important;justify-content:center!important;
+ gap:4px!important;min-width:42px!important;height:40px!important;padding:3px 6px!important;
+ border:1px solid #e0eaf6!important;border-radius:999px!important;background:#fff!important
+}
+.shop-actions .profile-avatar-trigger span{
+ display:grid!important;place-items:center!important;width:30px!important;height:30px!important;
+ flex:0 0 30px!important;font-size:12px!important
+}
+.shop-actions .profile-avatar-trigger>svg{width:13px!important;height:13px!important}
+.shop-actions .profile-popover{z-index:80!important}
+@media(min-width:761px) and (max-width:1100px){
+ .shop-header{
+  grid-template-columns:minmax(145px,205px) minmax(135px,1fr) auto!important;
+  gap:8px!important;padding:0 13px!important
+ }
+ .shop-brand{gap:7px!important}
+ .shop-logo,.shop-logo-image{width:36px!important;height:36px!important;flex-basis:36px!important}
+ .shop-brand-name-full{display:none!important}
+ .shop-brand-name-compact{display:block!important;max-width:100%!important;overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;font-size:15px!important;font-weight:850!important;line-height:1.15!important}
+ .shop-brand-copy>small{font-size:8px!important}
+ .shop-actions{gap:4px!important}
+ .shop-actions>button{gap:4px!important;padding:5px 6px!important;font-size:10px!important}
+ .shop-actions>button>svg{width:17px!important;height:17px!important}
+ .shop-actions>.shop-kiosk-link{padding:6px 8px!important}
+ .shop-actions .profile-avatar-trigger{min-width:36px!important;height:36px!important}
+}
+@media(max-width:760px),(orientation:portrait) and (max-width:900px){
+ .shop-header{
+  display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;
+  grid-template-rows:auto auto!important;
+  grid-template-areas:"brand actions" "search search"!important;
+  align-items:center!important;justify-content:stretch!important;
+  height:auto!important;min-height:108px!important;
+  gap:9px 8px!important;padding:9px 12px 10px!important;
+  overflow:visible!important
+ }
+ .shop-brand{
+  grid-column:1!important;grid-row:1!important;
+  width:100%!important;min-width:0!important;max-width:none!important;
+  gap:7px!important;overflow:hidden!important
+ }
+ .shop-logo,.shop-logo-image{
+  width:35px!important;height:39px!important;min-width:35px!important;
+  flex:0 0 35px!important;border-radius:11px!important
+ }
+ .shop-brand-name-full{display:none!important}
+ .shop-brand-name-compact{
+  display:block!important;max-width:100%!important;overflow:hidden!important;
+  text-overflow:ellipsis!important;white-space:nowrap!important;
+  font-size:16px!important;font-weight:900!important;line-height:1.1!important;
+  letter-spacing:-.25px!important
+ }
+ .shop-brand-copy{gap:0!important;min-width:0!important}
+ .shop-brand-copy>small{display:none!important}
+ .shop-actions{
+  grid-column:2!important;grid-row:1!important;
+  display:flex!important;align-items:center!important;justify-content:flex-end!important;
+  flex-wrap:nowrap!important;gap:4px!important;width:auto!important;min-width:0!important
+ }
+ .shop-actions>button{
+  display:inline-flex!important;align-items:center!important;justify-content:center!important;
+  width:34px!important;min-width:34px!important;height:36px!important;min-height:36px!important;
+  flex:0 0 34px!important;gap:0!important;padding:0!important;
+  border:1px solid transparent!important;border-radius:10px!important;background:transparent!important
+ }
+ .shop-actions>button>svg{width:19px!important;height:19px!important}
+ .shop-actions>button>span{display:none!important}
+ .shop-actions>button>i{
+  position:absolute!important;top:-4px!important;right:-4px!important;
+  min-width:16px!important;height:16px!important;padding:0 4px!important;
+  border:1.5px solid #fff!important;font-size:9px!important
+ }
+ .shop-actions>.shop-kiosk-link{
+  width:36px!important;min-width:36px!important;flex-basis:36px!important;
+  height:36px!important;padding:0!important;border:1px solid #c5dff4!important;
+  border-radius:11px!important;background:#edf7ff!important;color:#1766bf!important
+ }
+ .shop-actions>.shop-kiosk-link>svg{width:19px!important;height:19px!important}
+ .shop-actions .profile-menu-wrap{display:flex!important;flex:0 0 36px!important;margin:0!important}
+ .shop-actions .profile-avatar-trigger{
+  width:36px!important;min-width:36px!important;height:36px!important;
+  justify-content:center!important;gap:0!important;padding:2px!important
+ }
+ .shop-actions .profile-avatar-trigger span{width:29px!important;height:29px!important;flex-basis:29px!important}
+ .shop-actions .profile-avatar-trigger>svg{display:none!important}
+ .shop-actions .profile-popover{position:absolute!important;right:0!important;top:calc(100% + 8px)!important;width:min(360px,calc(100vw - 24px))!important}
+ .shop-search{
+  grid-column:1/-1!important;grid-row:2!important;
+  display:flex!important;width:100%!important;max-width:none!important;
+  height:42px!important;min-height:42px!important;margin:0!important;
+  padding:0 12px!important;border-radius:999px!important
+ }
+ .shop-search>svg{width:18px!important;height:18px!important}
+ .shop-search input{font-size:14px!important;min-width:0!important}
+}
+@media(max-width:390px){
+ .shop-header{padding-left:9px!important;padding-right:9px!important;gap:7px 5px!important}
+ .shop-logo,.shop-logo-image{width:32px!important;height:35px!important;min-width:32px!important;flex-basis:32px!important}
+ .shop-brand-name-compact{font-size:14px!important}
+ .shop-actions{gap:2px!important}
+ .shop-actions>button{width:31px!important;min-width:31px!important;flex-basis:31px!important;height:34px!important;min-height:34px!important}
+ .shop-actions>.shop-kiosk-link{width:33px!important;min-width:33px!important;flex-basis:33px!important;height:34px!important}
+ .shop-actions .profile-menu-wrap{flex-basis:33px!important}
+ .shop-actions .profile-avatar-trigger{width:33px!important;min-width:33px!important;height:34px!important}
+ .shop-search{height:40px!important;min-height:40px!important}
+ .shop-search input{font-size:12px!important}
+}
+@media(orientation:landscape) and (max-height:520px){
+ .shop-header{height:62px!important;min-height:62px!important;padding-left:14px!important;padding-right:14px!important}
+ .shop-logo,.shop-logo-image{width:34px!important;height:34px!important;min-width:34px!important;flex-basis:34px!important}
+ .shop-search{height:38px!important;min-height:38px!important}
+ .shop-actions>button{height:34px!important;min-height:34px!important}
+}
