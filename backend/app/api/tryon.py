@@ -507,12 +507,18 @@ def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     remaining=max(0,cfg.daily_limit-used-pending) if has_daily_allowance else 0
     purchased_views=min(int(wallet.input_images_balance or 0),int(wallet.output_images_balance or 0))
     available_views=remaining+int(wallet.balance)+purchased_views if has_daily_allowance else int(wallet.balance)+purchased_views
+    total_tryons=int(db.scalar(select(func.count(TryOnJob.id)).where(TryOnJob.shopper_id==user.id)) or 0)
+    successful_tryons=int(db.scalar(select(func.count(TryOnJob.id)).where(TryOnJob.shopper_id==user.id,TryOnJob.status=="succeeded")) or 0)
+    total_inputs=int(db.scalar(select(func.coalesce(func.sum(TryOnJob.input_image_count),0)).where(TryOnJob.shopper_id==user.id)) or 0)
+    total_outputs=int(db.scalar(select(func.coalesce(func.sum(TryOnJob.output_image_count),0)).where(TryOnJob.shopper_id==user.id,TryOnJob.status=="succeeded")) or 0)
     db.commit()
     return {"date":str(today),"daily_limit":cfg.daily_limit if has_daily_allowance else None,
             "used":used if has_daily_allowance else 0,"pending":pending if has_daily_allowance else 0,
             "remaining":remaining,"ai_credits":str(wallet.balance),"available_views":available_views,
             "input_images_balance":int(wallet.input_images_balance or 0),
             "output_images_balance":int(wallet.output_images_balance or 0),
+            "total_tryons":total_tryons,"successful_tryons":successful_tryons,
+            "total_input_images":total_inputs,"total_output_images":total_outputs,
             "is_guest":user.email.endswith("@guest.menmozhi.invalid"),
             "is_unlimited_daily":is_super_admin,"is_wallet_only":is_wallet_only}
 
@@ -543,8 +549,14 @@ def my_ai_credits(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     }
 
 
+def _require_tryon_credit_role(user: User):
+    if user.role.code not in ("customer","admin","super_admin","end_user"):
+        raise HTTPException(403,"Your account role is not permitted to purchase Virtual Try-On credits")
+
+
 @router.post("/credits/quote")
 def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
+    _require_tryon_credit_role(user)
     try:
         input_images=int(payload.get("input_images",0))
         output_images=int(payload.get("output_images",0))
@@ -555,6 +567,7 @@ def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
 
 @router.post("/credits/orders")
 def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
     try:
         input_images=int(payload.get("input_images",0))
         output_images=int(payload.get("output_images",0))
@@ -612,6 +625,7 @@ def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
 
 @router.post("/credits/verify")
 def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
     purchase=db.scalar(select(TryOnCreditPurchase).where(
         TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
         TryOnCreditPurchase.owner_user_id==user.id,
@@ -682,6 +696,7 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
 
 @router.post("/credits/failure")
 def fail_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    _require_tryon_credit_role(user)
     purchase=db.scalar(select(TryOnCreditPurchase).where(
         TryOnCreditPurchase.id==str(payload.get("purchase_id") or ""),
         TryOnCreditPurchase.owner_user_id==user.id,
