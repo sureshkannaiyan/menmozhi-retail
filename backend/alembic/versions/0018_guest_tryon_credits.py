@@ -45,7 +45,7 @@ def upgrade():
     op.execute("""
         UPDATE tryon_jobs
         SET legacy_credit_units = credit_units
-        WHERE credit_units > 0
+        WHERE credit_units > 0 AND status IN ('queued', 'processing')
     """)
     # Preserve the original single/four-view image count for historical jobs.
     op.execute("""
