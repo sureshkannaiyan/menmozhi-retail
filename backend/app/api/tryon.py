@@ -1,7 +1,7 @@
 from datetime import datetime, timezone, date, timedelta
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 import uuid, hashlib, secrets, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
@@ -17,6 +17,8 @@ from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Produ
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import retailer_credentials
+from app.services.tryon_billing import tryon_credit_quote
+from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
@@ -39,14 +41,7 @@ def quota_config(db):
 
 GUEST_COOKIE = "mm_tryon_guest"
 GUEST_TTL_DAYS = 30
-INPUT_IMAGE_PRICE = Decimal("1.30")
-OUTPUT_IMAGE_PRICE = Decimal("5.00")
-GST_RATE = Decimal("0.18")
-CENT = Decimal("0.01")
-
-
-def round_money(value: Decimal) -> Decimal:
-    return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
+GUEST_COOKIE_PATH = f"{settings.API_V1_PREFIX.rstrip('/')}/tryon"
 
 
 def tryon_actor(
@@ -70,7 +65,7 @@ def tryon_actor(
     raw_token = request.cookies.get(GUEST_COOKIE)
     if not raw_token:
         raise HTTPException(401, "Start a kiosk Try-On session to continue")
-    token_hash = hashlib.sha256(raw_token.encode()).hexdigest()
+    token_hash = guest_token_digest(raw_token)
     session = db.scalar(select(TryOnGuestSession).where(
         TryOnGuestSession.token_hash == token_hash,
         TryOnGuestSession.revoked_at.is_(None),
@@ -124,7 +119,7 @@ def start_guest_session(request: Request, response: Response, db: Session = Depe
     )
     db.add(user)
     db.flush()
-    raw_token = secrets.token_urlsafe(48)
+    raw_token = new_guest_token()
     session = TryOnGuestSession(
         user_id=user.id,
         token_hash=hashlib.sha256(raw_token.encode()).hexdigest(),
@@ -140,7 +135,7 @@ def start_guest_session(request: Request, response: Response, db: Session = Depe
     response.set_cookie(
         GUEST_COOKIE, raw_token, max_age=GUEST_TTL_DAYS * 86400,
         httponly=True, secure=settings.APP_ENV.lower() == "production",
-        samesite="lax", path="/api/v1/tryon",
+        samesite="lax", path=GUEST_COOKIE_PATH,
     )
     return {"guest": True, "guest_id": session.id, "user_id": user.id, "expires_at": session.expires_at}
 
@@ -158,23 +153,6 @@ def end_guest_session(request: Request, response: Response, db: Session = Depend
             db.commit()
     response.delete_cookie(GUEST_COOKIE, path="/api/v1/tryon")
     return {"ended": True}
-
-
-def tryon_credit_quote(input_images: int, output_images: int) -> dict:
-    if input_images < 1 or input_images > 500 or output_images < 1 or output_images > 500:
-        raise HTTPException(400, "Choose between 1 and 500 input images and 1 and 500 output images")
-    subtotal = round_money(INPUT_IMAGE_PRICE * input_images + OUTPUT_IMAGE_PRICE * output_images)
-    gst = round_money(subtotal * GST_RATE)
-    total = round_money(subtotal + gst)
-    return {
-        "input_images": input_images,
-        "output_images": output_images,
-        "subtotal": str(subtotal),
-        "gst_rate": "18%",
-        "gst_amount": str(gst),
-        "total_amount": str(total),
-        "currency": "INR",
-    }
 
 
 @router.get("/consent")
