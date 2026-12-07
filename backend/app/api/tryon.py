@@ -219,10 +219,13 @@ async def create_job(
 def job_status(job_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
     job=db.get(TryOnJob,job_id)
     if not job or (job.shopper_id!=user.id and user.role.code not in ("admin","super_admin")): raise HTTPException(404,"Job not found")
-    urls={v:f"/api/v1/tryon/jobs/{job.id}/results/{v}" for v in (job.result_images or {})}
-    if not urls and job.result_image_path: urls={"front":f"/api/v1/tryon/jobs/{job.id}/result"}
+    urls={v:f"/tryon/jobs/{job.id}/results/{v}" for v in (job.result_images or {})}
+    if not urls and job.result_image_path: urls={"front":f"/tryon/jobs/{job.id}/result"}
+    provider=job.provider_usage or {}
     return {"job_id":job.id,"status":job.status,"selected_views":job.selected_views or ["front"],"result_urls":urls,
-            "result_url":next(iter(urls.values()),None),"error":job.error_message,"created_at":job.created_at,"completed_at":job.completed_at}
+            "result_url":next(iter(urls.values()),None),"error":job.error_message,"created_at":job.created_at,"completed_at":job.completed_at,
+            "provider_stage":provider.get("stage","not_started"),"provider_current_view":provider.get("current_view"),
+            "provider_completed_views":provider.get("completed_views",[]),"provider_error":provider.get("error")}
 
 @router.get("/jobs/{job_id}/results/{view}")
 def job_view_result(job_id:str,view:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
