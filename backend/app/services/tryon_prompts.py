@@ -29,7 +29,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
     garment_source = (
         "Image 2 is a physical-garment reference photograph. Identify the actual garment in it; ignore hands, people, hangers, packaging and background. "
         if is_physical_garment else
-        "Image 2 is the exact selected catalogue product reference. Match its visible colour, pattern, material, cut, embellishments and silhouette. "
+        "IMAGE 2 is the exact selected catalogue product reference. Match its visible colour, pattern, material, cut, embellishments and silhouette. "
     )
     return (
         "Create one photorealistic retail virtual try-on EDIT. IMAGE 1 is the customer's original photograph and is the required base canvas. "
