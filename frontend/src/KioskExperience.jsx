@@ -29,7 +29,7 @@ export default function KioskExperience(){
 
  useEffect(()=>{
   Promise.all([api.get('/storefront/config'),api.get('/storefront/products',{params:{page:1,page_size:100,sort:'newest'}})])
-   .then(([c,p])=>{setConfig(c.data||{});setProducts(p.data.items||[]);setSelected(p.data.items?.[0]||null)})
+   .then(([c,p])=>{setConfig(c.data||{});setProducts(p.data.items||[]);setSelected(p.data.items?.[0]||null);setSelectedVariant(p.data.items?.[0]?.variants?.[0]||null)})
    .catch(()=>setNotice('Unable to load the catalogue. Please refresh the kiosk.'))
    .finally(()=>setLoading(false));
  },[]);
@@ -44,7 +44,8 @@ export default function KioskExperience(){
  const business=config.business||{},branding=config.branding||{},currency=config.currency||'INR';
  const image=photo(selectedVariant?.image_url||selected?.images?.find(x=>x.is_primary)?.image_url||selected?.images?.[0]?.image_url);
  const hasVariants=!!selected?.variants?.length;
- const available=selected?.in_stock!==false&&(!hasVariants||!!selectedVariant)&&(selectedVariant?.in_stock!==false);
+ const available=selected?.in_stock!==false&&(selectedVariant?.in_stock!==false);
+ const needsVariant=hasVariants&&!selectedVariant;
  const cart=useMemo(()=>{try{return JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')}catch{return []}},[]);
 
  async function startCamera(nextDevice=deviceId){
@@ -86,6 +87,7 @@ export default function KioskExperience(){
  }
  function buyNow(){
   if(!selected||!available)return;
+  if(needsVariant){setDetailsOpen(true);setNotice('Choose a product option before buying.');return}
   addToCart(selected,1);
   window.setTimeout(()=>{window.location.href='/checkout'},80);
  }
@@ -187,7 +189,7 @@ export default function KioskExperience(){
   {detailsOpen&&selected&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Product details">
    <section className="kiosk-details-dialog"><header><div><small>PRODUCT INFORMATION</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setDetailsOpen(false)} aria-label="Close details"><X size={21}/></button></header>
     <div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={34}/>}</div><div><div className="kiosk-detail-price">{money(selectedVariant?.selling_price||selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p>{hasVariants&&<label className="kiosk-variant-select"><span>Choose product option</span><select value={selectedVariant?.id||''} onChange={e=>setSelectedVariant(selected.variants.find(v=>v.id===e.target.value)||null)}><option value="">Choose option</option>{selected.variants.map(v=><option key={v.id} value={v.id} disabled={v.in_stock===false}>{v.name||Object.values(v.attributes||{}).join(' / ')||v.sku||'Variant'}</option>)}</select></label>}<dl><dt>SKU</dt><dd>{selectedVariant?.sku||selected.sku||'—'}</dd><dt>Brand</dt><dd>{selected.brand||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd>{Object.entries(selected.attributes||{}).map(([key,value])=><React.Fragment key={key}><dt>{key}</dt><dd>{String(value)}</dd></React.Fragment>)}</dl></div></div>
-    <footer><button type="button" className="kiosk-secondary-action" onClick={()=>setDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={()=>{addToCart();setDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer>
+    <footer><button type="button" className="kiosk-secondary-action" onClick={()=>setDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={()=>{if(needsVariant){setNotice('Choose a product option before adding it to cart.');return}addToCart();setDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer>
    </section>
   </div>}
 
