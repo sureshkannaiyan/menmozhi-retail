@@ -274,13 +274,19 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   inv.reserved_quantity+=ci.quantity; db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inv.id,quantity=ci.quantity,status='reserved'))
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  gateway_mode='simulation' if payment_mode=='simulation' and settings.APP_ENV.lower()!='production' else None
-  creds=None
-  if gateway_mode is None:
+  try:
+   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Simulation is only a local-development fallback when no retailer account
+   # has been configured; it never overrides stored gateway credentials.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
-  if gateway_mode=='simulation' and settings.APP_ENV.lower()=='production':
-   raise HTTPException(503,'Simulation payments are disabled in production')
+  except HTTPException as gateway_error:
+   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
+       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
+    creds=None
+    gateway_mode='simulation'
+   else:
+    raise
   if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
   if gateway_mode=='simulation':
