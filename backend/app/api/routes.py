@@ -211,7 +211,8 @@ def create_branch(data:BranchIn,request:Request,user:User=Depends(allow_roles('a
     b=Branch(**data.model_dump()); db.add(b); db.flush(); audit(db,user,'branch.create','branch',b.id,after=data.model_dump(),request=request); db.commit()
     return {"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active}
 @router.get('/operations/live/events')
-def live_ops_events(user:User=Depends(allow_roles('admin','super_admin'))):
+def live_ops_events(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    db.close()
     return StreamingResponse(redis_event_stream("retail:live-operations",{"connected":True}),
         media_type="text/event-stream",
         headers={"Cache-Control":"no-cache, no-transform","X-Accel-Buffering":"no","Connection":"keep-alive"})
