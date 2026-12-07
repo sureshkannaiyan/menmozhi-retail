@@ -11,13 +11,21 @@ on:
       - opened
       - synchronize
       - reopened
-      - closed
+  workflow_dispatch:
+    inputs:
+      confirm_production_deploy:
+        description: "Confirm deployment of the main branch to production"
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
 
+# CI is serialized per ref. Production deployments are additionally serialized
+# in the deploy job so two validated main runs cannot deploy concurrently.
 concurrency:
-  group: menmozhi-retail-${{ github.ref }}
+  group: menmozhi-retail-ci-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -71,15 +79,30 @@ jobs:
         run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
 
   deploy-production:
-    name: Deploy production after PR merge to main
+    name: Deploy production from validated main
     runs-on: ubuntu-latest
     needs:
       - frontend-build
       - backend-compile
-    if: github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true
+    # A deployment is allowed only from main, after both validation jobs pass.
+    # pull_request events (including PR close/merge) never deploy.
+    # Manual dispatch additionally requires the explicit confirmation input.
+    if: >-
+      ${{ success() &&
+          github.ref == 'refs/heads/main' &&
+          (
+            github.event_name == 'push' ||
+            (
+              github.event_name == 'workflow_dispatch' &&
+              inputs.confirm_production_deploy == true
+            )
+          ) }}
+    concurrency:
+      group: menmozhi-retail-production
+      cancel-in-progress: false
     timeout-minutes: 20
     steps:
-      - name: Checkout merged source
+      - name: Checkout validated main source
         uses: actions/checkout@v4
 
       - name: Download tested frontend build
