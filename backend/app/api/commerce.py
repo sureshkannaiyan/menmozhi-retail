@@ -11,6 +11,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.api.deps import current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
+from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
@@ -96,16 +97,18 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
  if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
  if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
- if not isinstance(data.get('ai_photo_processing_consent'), bool) or not isinstance(data.get('photo_server_storage_consent'), bool):
-  raise HTTPException(400,'Please make an explicit selection for both photo consent options')
- if data.get('ai_photo_processing_consent') is not True or data.get('photo_server_storage_consent') is not True:
-  raise HTTPException(400,'Both Virtual Try-On photo-processing and retailer photo-storage permissions are required to create an account')
+ try:
+  ai_ok,storage_ok=validate_registration_photo_consents(
+   data.get('ai_photo_processing_consent'),
+   data.get('photo_server_storage_consent'),
+  )
+ except ValueError as error:
+  raise HTTPException(400,str(error))
  role=db.scalar(select(Role).where(Role.code=='customer'))
  if not role: raise HTTPException(500,'Customer role is not configured')
  user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
  db.add(user); db.flush()
- ai_ok=bool(data['ai_photo_processing_consent']); storage_ok=bool(data['photo_server_storage_consent'])
- consent=UserPrivacyConsent(user_id=user.id,ai_photo_processing=ai_ok,photo_server_storage=storage_ok,
+  consent=UserPrivacyConsent(user_id=user.id,ai_photo_processing=ai_ok,photo_server_storage=storage_ok,
   policy_version='2026-12-06-v1',consented_at=datetime.now(timezone.utc) if ai_ok else None,
   withdrawn_at=None if ai_ok else datetime.now(timezone.utc),source='registration',
   ip_address=(request.client.host if request.client else None),user_agent=request.headers.get('user-agent','')[:1000])
