@@ -37,6 +37,8 @@ if(window.location.pathname==='/shop')return <Storefront/>;
 if(window.location.pathname==='/kiosk')return <KioskExperience/>;
 if(window.location.pathname==='/register')return <Register/>;
 if(window.location.pathname==='/login'&&(!token||!user))return <Login/>;
+if(window.location.pathname==='/login'&&user?.role==='customer')return <Storefront/>;
+if(['/checkout','/my-orders'].includes(window.location.pathname)&&(!token||!user))return <Login/>;
 if(window.location.pathname==='/try-on'&&(!token||!user))return <Login/>;
 if(window.location.pathname==='/try-on')return <VirtualTryOn/>;
 if(window.location.pathname==='/'&&(!token||user?.role==='customer'))return <Storefront/>;
