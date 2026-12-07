@@ -4,8 +4,9 @@ import {UserRound,Settings,LogOut,KeyRound,MapPin,ChevronDown,X,ShieldCheck,Save
 
 const roleLabel=role=>({super_admin:'Super Admin',admin:'Retailer',end_user:'Staff',customer:'Customer'})[role]||String(role||'User').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 
-export default function ProfileMenu(){
- const user=useAuth(s=>s.user),logout=useAuth(s=>s.logout);
+export default function ProfileMenu({canManageSettings}){
+ const user=useAuth(s=>s.user),logout=useAuth(s=>s.logout); const [settingsAccess,setSettingsAccess]=useState(canManageSettings??['admin','super_admin'].includes(user?.role));
+ useEffect(()=>{if(canManageSettings!==undefined){setSettingsAccess(!!canManageSettings);return}if(!user)return;api.get('/my/permissions').then(({data})=>setSettingsAccess((data.permissions||[]).includes('storefront.manage'))).catch(()=>setSettingsAccess(['admin','super_admin'].includes(user?.role))},[canManageSettings,user?.id]);
  const [open,setOpen]=useState(false),[tab,setTab]=useState('profile'),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[err,setErr]=useState('');
  const ref=useRef(null);
  const [form,setForm]=useState({full_name:'',phone:'',door_number:'',building_name:'',street_name:'',city:'',state:'',pincode:'',country:'India'});
@@ -84,7 +85,7 @@ export default function ProfileMenu(){
     </form>}
    </div>
    <footer className="profile-popover-footer">
-    <button type="button" onClick={()=>{setOpen(false);window.location.href='/storefront-settings'}}><Settings size={15}/> Storefront settings</button>
+    {settingsAccess&&<button type="button" onClick={()=>{setOpen(false);window.location.href='/storefront-settings'}}><Settings size={15}/> Storefront settings</button>}
     <button type="button" className="profile-signout-btn" onClick={logout}><LogOut size={15}/> Sign out</button>
    </footer>
   </section>}
