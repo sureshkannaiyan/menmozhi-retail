@@ -10,11 +10,12 @@ export default function VirtualTryOn(){
  const token=useAuth(s=>s.token);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
+ const initialViewMode=new URLSearchParams(window.location.search).get('view_mode')==='four'?'four':'single';
  const [guestSession,setGuestSession]=useState(null);
  const [guestBusy,setGuestBusy]=useState(false);
  const [processingConsent,setProcessingConsent]=useState(true);
  const [storageConsent,setStorageConsent]=useState(false);
- const [products,setProducts]=useState([]),[source,setSource]=useState(new URLSearchParams(window.location.search).get('product_id')?'catalogue':'physical'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[garment,setGarment]=useState(null),[photos,setPhotos]=useState({}),[views,setViews]=useState(['front']),[outputMode,setOutputMode]=useState('single');
+ const [products,setProducts]=useState([]),[source,setSource]=useState(new URLSearchParams(window.location.search).get('product_id')?'catalogue':'physical'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[garment,setGarment]=useState(null),[photos,setPhotos]=useState({}),[views,setViews]=useState(initialViewMode==='four'?['front','back','left','right']:['front']),[outputMode,setOutputMode]=useState(initialViewMode);
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false),[overlayOpen,setOverlayOpen]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
