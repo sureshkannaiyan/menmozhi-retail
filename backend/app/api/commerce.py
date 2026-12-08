@@ -35,7 +35,19 @@ def money(v): return Decimal(str(v)).quantize(CENT,rounding=ROUND_HALF_UP)
 def address_dict(a): return {k:getattr(a,k) for k in ['id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default']}
 def order_dict(o,db):
  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==o.id)).all()
- return {'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,'payment_method':o.payment_method,'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,'address':o.address_snapshot,'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],'created_at':o.created_at}
+ reservation_rows=db.execute(
+  select(OrderInventoryReservation,Inventory,Branch)
+  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .outerjoin(Branch,Branch.id==Inventory.branch_id)
+  .where(OrderInventoryReservation.order_id==o.id)
+ ).all()
+ fulfilment=[
+  {'product_id':inventory.product_id,'variant_id':inventory.variant_id,'branch_id':inventory.branch_id,
+   'branch_name':branch.name if branch else 'Unassigned stock','quantity':reservation.quantity,'reservation_status':reservation.status}
+  for reservation,inventory,branch in reservation_rows
+ ]
+ fulfilment_branches=sorted({row['branch_name'] for row in fulfilment})
+ return {'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,'payment_method':o.payment_method,'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,'address':o.address_snapshot,'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],'created_at':o.created_at}
 def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,extra_data=None):
  variant_name=(getattr(variant,'name',None) or '') if variant else None
  unit_price=getattr(variant,'selling_price',None) if variant else getattr(product,'selling_price',None)
