@@ -5,7 +5,7 @@ import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,Rotate
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
 const ALLOWED_MIME=['image/jpeg','image/png','image/webp'];
-const CAMERA_SIZE_KEY='menmozhi.tryon.camera-size.v1';
+const CAMERA_SIZE_KEY='menmozhi.tryon.customer-camera-size.v1';
 function readCameraSize(){
  try{
   const value=JSON.parse(localStorage.getItem(CAMERA_SIZE_KEY)||'null');
