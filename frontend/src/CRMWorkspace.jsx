@@ -108,7 +108,7 @@ export default function CRMWorkspace(){
    <div><h3 className="fw-bold mb-1">Customer CRM</h3><p className="text-muted mb-0">Manage leads, follow-ups, communication templates and customer engagement</p></div>
    <button className="btn btn-outline-primary" type="button" onClick={load} disabled={loading}>{loading?'Refreshing…':'Refresh data'}</button>
   </div>
-  {error&&<div className="alert alert-warning" role="alert">{error}</div>}
+  {error&&<div className="alert alert-warning d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   {success&&<div className="alert alert-success" role="status">{success}</div>}
   <div className="row g-3 mb-3">
    <div className="col-6 col-xl-3"><div className="metric-card h-100"><div className="metric-title">Total leads</div><div className="metric-value">{leads.length}</div><div className="metric-sub">Saved in CRM</div></div></div>

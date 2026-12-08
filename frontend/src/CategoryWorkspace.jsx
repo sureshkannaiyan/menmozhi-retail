@@ -75,7 +75,7 @@ export default function CategoryWorkspace(){
    </div>
   </div>
   {notice&&<div className="alert alert-success py-2">{notice}</div>}
-  {error&&!open&&<div className="alert alert-danger py-2">{error}</div>}
+  {error&&!open&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   <div className="panel-card">
    <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
     <div><h5 className="mb-1">Product categories</h5><p className="text-muted mb-0 small">Edit opens a dedicated form so changes are easy to review before saving.</p></div>
@@ -94,7 +94,7 @@ export default function CategoryWorkspace(){
   {open&&<div className="category-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)close()}}>
    <section className="category-modal" role="dialog" aria-modal="true" aria-labelledby="category-editor-title">
     <header className="category-modal-head"><div><span className="tryon-eyebrow"><FolderTree size={14}/> CATALOGUE SETTINGS</span><h4 id="category-editor-title">{editing?'Edit category':'Add category'}</h4><p>Changes are saved to the shared product catalogue.</p></div><button type="button" className="category-modal-close" aria-label="Close" onClick={close}><X size={19}/></button></header>
-    {error&&<div className="alert alert-danger py-2">{error}</div>}
+    {error&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
     <form onSubmit={save} className="category-editor-form">
      <label>Category name<input autoFocus className="form-control" required maxLength="120" value={form.name} onChange={e=>setForm(v=>({...v,name:e.target.value}))} placeholder="e.g. Sarees"/></label>
      <label>Slug<input className="form-control" maxLength="140" value={form.slug} onChange={e=>setForm(v=>({...v,slug:e.target.value}))} placeholder="Auto-generated from category name when blank"/></label>

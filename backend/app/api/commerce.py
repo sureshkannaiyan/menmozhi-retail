@@ -95,7 +95,7 @@ def get_cart(db,user_id):
   stockq=stockq.where(Inventory.variant_id==row.variant_id)
   stock=int(db.scalar(stockq) or 0)
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
-  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'image':image})
+  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
  return out
 
 @router.get('/config')
@@ -221,7 +221,9 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  if existing:
   result=order_dict(existing,db)
   pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==existing.id))
-  if pay and pay.gateway=='razorpay' and pay.gateway_order_id and existing.payment_status=='pending': result['razorpay']={'key_id':retailer_credentials(db)['key_id'],'order_id':pay.gateway_order_id,'amount':int(money(pay.amount)*100),'currency':pay.currency}
+  if pay and pay.gateway=='razorpay' and pay.gateway_order_id and existing.payment_status=='pending':
+   creds=retailer_credentials(db,existing.retailer_id)
+   result['razorpay']={'key_id':creds['key_id'],'order_id':pay.gateway_order_id,'amount':int(money(pay.amount)*100),'currency':pay.currency}
   return result
  method=str(data.get('payment_method','razorpay')).lower()
  if method not in ('razorpay','cod'): raise HTTPException(400,'Unsupported payment method')
@@ -233,6 +235,11 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  if not a: raise HTTPException(400,'Select a valid delivery address')
  cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
  if not cart: raise HTTPException(400,'Your cart is empty')
+ cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
+ if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
+ seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
+ if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
+ seller_id=next(iter(seller_ids),None)
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; branch_id=data.get('branch_id')
  if branch_id:
   if not db.scalar(select(Branch.id).where(Branch.id==branch_id,Branch.is_active.is_(True))): raise HTTPException(400,'Select an active delivery branch')
@@ -249,6 +256,8 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
   if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
+  if seller_id and p.retailer_id not in (seller_id,None): raise HTTPException(409,'Cart products must belong to one retailer')
+  if method=='cod' and not bool(p.cod_enabled): raise HTTPException(400,f'Cash on Delivery is disabled for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   invq=select(Inventory).where(Inventory.product_id==p.id,Inventory.variant_id==ci.variant_id,Inventory.quantity-Inventory.reserved_quantity>=ci.quantity).with_for_update()
   invq=invq.where(Inventory.branch_id==branch_id)
@@ -257,7 +266,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   line=price*ci.quantity; tax=(line*Decimal(str(p.tax_rate))/Decimal('100')).quantize(CENT)
   subtotal+=line; tax_total+=tax; lines.append((ci,p,v,inv,price,tax,line))
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,branch_id=branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=data.get('notes'))
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=data.get('notes'))
  db.add(order); db.flush()
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
  for ci,p,v,inv,price,tax,line in lines:
@@ -265,30 +274,37 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   inv.reserved_quantity+=ci.quantity; db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inv.id,quantity=ci.quantity,status='reserved'))
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  if payment_mode not in ('simulation','razorpay_test','razorpay_live'):
-   raise HTTPException(503,'Invalid PAYMENT_MODE configuration')
-  if payment_mode=='simulation' and settings.APP_ENV.lower()=='production':
-   raise HTTPException(503,'Simulation payments are disabled in production')
-  if payment_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
-   raise HTTPException(503,'Live payments require APP_ENV=production')
-  if payment_mode=='simulation':
+  try:
+   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Simulation is only a local-development fallback when no retailer account
+   # has been configured; it never overrides stored gateway credentials.
+   creds=retailer_credentials(db,seller_id)
+   gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
+  except HTTPException as gateway_error:
+   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
+       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
+    creds=None
+    gateway_mode='simulation'
+   else:
+    raise
+  if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
+   raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='simulation':
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
    for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
-  creds=retailer_credentials(db)
+  creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
-  if payment_mode=='razorpay_test' and creds['mode']!='test': raise HTTPException(503,'Test checkout requires retailer test API credentials')
-  if payment_mode=='razorpay_live' and creds['mode']!='live': raise HTTPException(503,'Live checkout requires retailer live API credentials')
   try:
-   resp=requests.post('https://api.razorpay.com/v1/orders',auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id}},timeout=20); resp.raise_for_status(); gateway=resp.json()
+   resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
   for ci in cart: db.delete(ci)
   db.commit(); db.refresh(order)
-  result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':payment_mode}; return result
+  result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
  # COD is confirmed but deliberately unpaid
  for ci in cart: db.delete(ci)
  db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
@@ -301,11 +317,11 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if not pay: raise HTTPException(404,'Payment not found')
  if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
  if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db)
+ creds=retailer_credentials(db,order.retailer_id)
  sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
  try:
-  gateway_payment=requests.get(f"https://api.razorpay.com/v1/payments/{data['razorpay_payment_id']}",auth=(creds['key_id'],creds['key_secret']),timeout=15); gateway_payment.raise_for_status(); gp=gateway_payment.json()
+  gateway_payment=requests.get(f"{creds['api_base_url']}/v1/payments/{data['razorpay_payment_id']}",auth=(creds['key_id'],creds['key_secret']),timeout=15); gateway_payment.raise_for_status(); gp=gateway_payment.json()
  except Exception: raise HTTPException(502,'Unable to confirm payment status with Razorpay; order remains pending')
  if gp.get('order_id')!=pay.gateway_order_id or int(gp.get('amount',-1))!=int(money(pay.amount)*100) or gp.get('currency')!=pay.currency or gp.get('status')!='captured': raise HTTPException(409,'Razorpay payment is not captured or does not match this order amount')
  if pay.status not in ('captured','partially_refunded','refunded'):
@@ -357,61 +373,40 @@ def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depend
 @router.post('/payments/webhook')
 async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
  raw=await request.body()
- creds=retailer_credentials(db)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
- expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid webhook signature')
  try: event=json.loads(raw)
  except Exception: raise HTTPException(400,'Invalid Razorpay webhook payload')
  event_type=str(event.get('event') or 'unknown')
+ payload=event.get('payload') or {}
+ pay=None
+ if event_type in ('payment.captured','payment.failed'):
+  p=((payload.get('payment') or {}).get('entity') or {})
+  gateway_order=p.get('order_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+ elif event_type in ('refund.processed','refund.failed'):
+  refund_payload=((payload.get('refund') or {}).get('entity') or {})
+  gateway_payment=refund_payload.get('payment_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_payment_id==gateway_payment).with_for_update()) if gateway_payment else None
+ else:
+  return {'received':True,'ignored':True}
+ if not pay:
+  return {'received':True,'matched':False}
+ order_for_signature=db.get(RetailOrder,pay.order_id)
+ if not order_for_signature:
+  return {'received':True,'matched':False}
+ creds=retailer_credentials(db,order_for_signature.retailer_id)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
- payload=event.get('payload') or {}
  if event_type in ('payment.captured','payment.failed'):
   p=((payload.get('payment') or {}).get('entity') or {})
   gateway_order=p.get('order_id')
   pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
   if not pay:
-   purchase=db.scalar(select(TryOnCreditPurchase).where(TryOnCreditPurchase.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
-   if not purchase:
-    finish_webhook(db,ledger,'ignored','No matching storefront or Try-On credit payment')
-    return {'received':True,'matched':False}
-   if event_type=='payment.captured':
-    try:
-     payment_id=verify_captured_payment(purchase,p)
-    except ValueError as error:
-     finish_webhook(db,ledger,'failed',str(error))
-     raise HTTPException(409,str(error))
-    duplicate_payment=db.scalar(select(TryOnCreditPurchase).where(
-     TryOnCreditPurchase.gateway_payment_id==payment_id,
-     TryOnCreditPurchase.id!=purchase.id
-    ))
-    if duplicate_payment:
-     finish_webhook(db,ledger,'failed','Razorpay payment was already applied to another Try-On purchase')
-     raise HTTPException(409,'Razorpay payment has already been applied')
-    wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
-    if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
-     finish_webhook(db,ledger,'failed','Try-On credit wallet is unavailable')
-     raise HTTPException(409,'Try-On credit wallet is unavailable')
-    try:
-     applied=apply_captured_image_credits(purchase,wallet,payment_id)
-    except ValueError as error:
-     finish_webhook(db,ledger,'failed',str(error))
-     raise HTTPException(409,str(error))
-    if applied:
-     db.add(AICreditTransaction(
-      wallet_id=wallet.id,actor_user_id=purchase.owner_user_id,
-      amount=Decimal(purchase.output_images),balance_after=wallet.balance,
-      kind='tryon_credit_purchase',reference=purchase.id,
-      description=f'Razorpay webhook captured {purchase.input_images} input and {purchase.output_images} output image credits',
-     ))
-     db.commit()
-   elif event_type=='payment.failed' and purchase.status=='created':
-    purchase.status='failed'
-    db.commit()
-   finish_webhook(db,ledger,'processed')
-   return {'received':True,'matched':True,'purchase_id':purchase.id,'status':purchase.status}
+   finish_webhook(db,ledger,'ignored','No matching storefront payment')
+   return {'received':True,'matched':False}
   order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
   if not order:
    finish_webhook(db,ledger,'ignored','No matching order')
@@ -583,9 +578,9 @@ def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
  if amount<=0 or amount>money(o.total): raise HTTPException(400,'Invalid refund amount')
  already= db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id)) or 0
  if money(already)+amount>money(pay.amount): raise HTTPException(409,'Refund amount exceeds the remaining captured amount')
- creds=retailer_credentials(db)
+ creds=retailer_credentials(db,o.retailer_id)
  try:
-  r=requests.post(f"https://api.razorpay.com/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
+  r=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
  except Exception: raise HTTPException(502,'Unable to create refund with payment gateway')
  refund=RetailRefund(payment_id=pay.id,gateway_refund_id=result.get('id'),amount=amount,status=result.get('status','processed'),reason=reason); db.add(refund)
  if money(already)+amount==money(pay.amount) and result.get('status')=='processed': o.payment_status='refunded'; o.status='refunded'; pay.status='refunded'

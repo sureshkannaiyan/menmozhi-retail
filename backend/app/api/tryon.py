@@ -13,14 +13,15 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction
+from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
-from app.services.payment_accounts import retailer_credentials
+from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
+from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
@@ -356,7 +357,7 @@ async def create_job(
     if purchased_output_units and ai_wallet:
         ai_wallet.input_images_balance=max(0,int(ai_wallet.input_images_balance or 0)-purchased_input_units)
         ai_wallet.output_images_balance=max(0,int(ai_wallet.output_images_balance or 0)-purchased_output_units)
-        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-Decimal(purchased_output_units),balance_after=ai_wallet.balance,kind="tryon_purchased_reservation",reference=job.id,description=f"Reserved {purchased_input_units} purchased input and {purchased_output_units} purchased output image credits"))
+        db.add(AICreditTransaction(wallet_id=ai_wallet.id,actor_user_id=user.id,amount=-Decimal(purchased_output_units),balance_after=ai_wallet.balance,kind="tryon_purchased_reservation",reference=job.id,description=f"Reserved {purchased_input_units} purchased input and {purchased_output_units} purchased output image credits",input_images_delta=-purchased_input_units,output_images_delta=-purchased_output_units,input_images_after=int(ai_wallet.input_images_balance or 0),output_images_after=int(ai_wallet.output_images_balance or 0)))
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
@@ -371,7 +372,7 @@ async def create_job(
         if int(job.purchased_input_units or 0)>0 or int(job.purchased_output_units or 0)>0:
             refund_wallet.input_images_balance=int(refund_wallet.input_images_balance or 0)+int(job.purchased_input_units or 0)
             refund_wallet.output_images_balance=int(refund_wallet.output_images_balance or 0)+int(job.purchased_output_units or 0)
-            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=Decimal(int(job.purchased_output_units or 0)),balance_after=refund_wallet.balance,kind="tryon_purchased_refund",reference=job.id,description="Refund purchased input/output image credits because the processing queue was unavailable"))
+            db.add(AICreditTransaction(wallet_id=refund_wallet.id,actor_user_id=user.id,amount=Decimal(int(job.purchased_output_units or 0)),balance_after=refund_wallet.balance,kind="tryon_purchased_refund",reference=job.id,description="Refund purchased input/output image credits because the processing queue was unavailable",input_images_delta=int(job.purchased_input_units or 0),output_images_delta=int(job.purchased_output_units or 0),input_images_after=int(refund_wallet.input_images_balance or 0),output_images_after=int(refund_wallet.output_images_balance or 0)))
         db.commit()
         if not consent.photo_server_storage:
             for f in saved: f.unlink(missing_ok=True)
@@ -552,11 +553,43 @@ def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
 
 def _ai_wallet(db, owner_id, lock=False):
     q=select(AICreditWallet).where(AICreditWallet.owner_user_id==owner_id)
-    if lock: q=q.with_for_update()
+    if lock:
+        q=q.with_for_update()
     wallet=db.scalar(q)
     if not wallet:
         wallet=AICreditWallet(owner_user_id=owner_id,balance=Decimal("0.00"))
-        db.add(wallet); db.flush()
+        db.add(wallet)
+        db.flush()
+
+    # A customer may have had a wallet created before email verification.
+    # Grant starter images at the first verified wallet access, exactly once.
+    owner=db.get(User,owner_id)
+    if owner and owner.role.code=="customer" and owner.is_verified:
+        starter_grant=db.scalar(
+            select(AICreditTransaction.id)
+            .where(
+                AICreditTransaction.wallet_id==wallet.id,
+                AICreditTransaction.kind=="starter_allocation",
+            )
+            .limit(1)
+        )
+        if not starter_grant:
+            defaults=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
+            configured=defaults.value if defaults else {}
+            input_count=max(0,int(configured.get("initial_input_images",0) or 0))
+            output_count=max(0,int(configured.get("initial_output_images",0) or 0))
+            if input_count or output_count:
+                wallet.input_images_balance=int(wallet.input_images_balance or 0)+input_count
+                wallet.output_images_balance=int(wallet.output_images_balance or 0)+output_count
+                db.add(AICreditTransaction(
+                    wallet_id=wallet.id,actor_user_id=owner_id,amount=Decimal("0.00"),
+                    balance_after=wallet.balance,kind="starter_allocation",
+                    reference="initial-customer-credits",
+                    description="Initial customer image credits allocated by platform policy",
+                    input_images_delta=input_count,output_images_delta=output_count,
+                    input_images_after=int(wallet.input_images_balance),
+                    output_images_after=int(wallet.output_images_balance),
+                ))
     return wallet
 
 @router.get("/credits/me")
@@ -580,36 +613,46 @@ def _require_tryon_credit_role(user: User):
         raise HTTPException(403,"Your account role is not permitted to purchase Virtual Try-On credits")
 
 
+def current_image_pricing(db:Session):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_image_pricing"))
+    value=row.value if row else {}
+    return {
+        "model":str(value.get("model") or settings.OPENAI_IMAGE_MODEL),
+        "input_image_price":Decimal(str(value.get("input_image_price","1.30"))),
+        "output_image_price":Decimal(str(value.get("output_image_price","5.00"))),
+        "gst_rate":Decimal(str(value.get("gst_rate","0.18"))),
+    }
+
 @router.post("/credits/quote")
-def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor)):
+def quote_tryon_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     _require_tryon_credit_role(user)
     input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
-    return tryon_credit_quote(input_images,output_images)
+    pricing=current_image_pricing(db)
+    return tryon_credit_quote(input_images,output_images,
+        input_image_price=pricing["input_image_price"],output_image_price=pricing["output_image_price"],
+        gst_rate=pricing["gst_rate"],model=pricing["model"])
 
 
 @router.post("/credits/orders")
 def create_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     _require_tryon_credit_role(user)
     input_images,output_images=parse_image_counts(payload.get("input_images"),payload.get("output_images"))
-    quote=tryon_credit_quote(input_images,output_images)
-    payment_mode=(settings.PAYMENT_MODE or "").lower()
-    if payment_mode not in ("razorpay_test","razorpay_live"):
-        raise HTTPException(503,"Razorpay top-ups are not enabled. Ask the retailer to configure Razorpay Test or Live mode.")
-    creds=retailer_credentials(db)
+    pricing=current_image_pricing(db)
+    quote=tryon_credit_quote(input_images,output_images,
+        input_image_price=pricing["input_image_price"],output_image_price=pricing["output_image_price"],
+        gst_rate=pricing["gst_rate"],model=pricing["model"])
+    creds=menmozhi_credentials(db)
+    payment_mode=creds["mode"]
     if not creds["webhook_secret"]:
-        raise HTTPException(503,"Configure the Razorpay webhook secret before enabling Virtual Try-On credit top-ups")
-    if payment_mode=="razorpay_test" and creds["mode"]!="test":
-        raise HTTPException(503,"Razorpay Test mode requires test credentials in the retailer payment settings")
-    if payment_mode=="razorpay_live" and creds["mode"]!="live":
-        raise HTTPException(503,"Razorpay Live mode requires live credentials in the retailer payment settings")
-    if payment_mode=="razorpay_live" and settings.APP_ENV.lower()!="production":
+        raise HTTPException(503,"Super Admin must configure the Menmozhi platform Razorpay webhook secret")
+    if payment_mode=="live" and settings.APP_ENV.lower()!="production":
         raise HTTPException(503,"Live Razorpay top-ups require APP_ENV=production")
     wallet=_ai_wallet(db,user.id,lock=True)
     purchase_id=str(uuid.uuid4())
     amount_paise=int(Decimal(quote["total_amount"])*100)
     try:
         response=requests.post(
-            "https://api.razorpay.com/v1/orders",
+            f"{creds['api_base_url']}/v1/orders",
             auth=(creds["key_id"],creds["key_secret"]),
             json={
                 "amount":amount_paise,
@@ -663,7 +706,7 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
         raise HTTPException(409,"This Try-On credit order is no longer payable")
     if not payment_id or not signature:
         raise HTTPException(400,"Razorpay payment details are incomplete")
-    creds=retailer_credentials(db)
+    creds=menmozhi_credentials(db)
     expected=hmac.new(
         creds["key_secret"].encode(),
         f"{purchase.gateway_order_id}|{payment_id}".encode(),
@@ -673,7 +716,7 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
         raise HTTPException(400,"Razorpay signature verification failed")
     try:
         response=requests.get(
-            f"https://api.razorpay.com/v1/payments/{payment_id}",
+            f"{creds['api_base_url']}/v1/payments/{payment_id}",
             auth=(creds["key_id"],creds["key_secret"]),timeout=15,
         )
         response.raise_for_status()
@@ -702,6 +745,8 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
             wallet_id=wallet.id,actor_user_id=user.id,amount=Decimal(purchase.output_images),
             balance_after=wallet.balance,kind="tryon_credit_purchase",reference=purchase.id,
             description=f"Razorpay top-up captured: {purchase.input_images} input and {purchase.output_images} output image credits; total INR {purchase.total_amount}",
+            input_images_delta=int(purchase.input_images),output_images_delta=int(purchase.output_images),
+            input_images_after=int(wallet.input_images_balance),output_images_after=int(wallet.output_images_balance),
         ))
     db.commit()
     return {
@@ -727,6 +772,84 @@ def fail_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Sessi
     return {"updated":True,"status":purchase.status}
 
 
+@router.post("/credits/webhook")
+async def tryon_credit_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias="X-Razorpay-Signature")):
+    creds=menmozhi_credentials(db)
+    raw=await request.body()
+    secret=creds.get("webhook_secret")
+    expected=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if secret else ""
+    if not signature or not expected or not hmac.compare_digest(expected,signature):
+        raise HTTPException(400,"Invalid Menmozhi AI-credit webhook signature")
+    try: event=__import__("json").loads(raw.decode("utf-8"))
+    except Exception: raise HTTPException(400,"Invalid Razorpay webhook payload")
+    event_type=str(event.get("event") or "unknown")
+    event_id,digest=event_identity(raw,request.headers.get("X-Razorpay-Event-Id"))
+    ledger,duplicate=begin_webhook(db,"razorpay_menmozhi_ai_credits",event_id,event_type,digest)
+    if duplicate: return {"received":True,"duplicate":True}
+    entity=((event.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    gateway_order=str(entity.get("order_id") or "")
+    purchase=db.scalar(select(TryOnCreditPurchase).where(TryOnCreditPurchase.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+    if not purchase:
+        finish_webhook(db,ledger,"ignored","No matching AI image-credit purchase")
+        return {"received":True,"matched":False}
+    if event_type=="payment.failed":
+        if purchase.status=="created": purchase.status="failed"
+        db.commit();finish_webhook(db,ledger,"processed")
+        return {"received":True,"matched":True,"status":purchase.status}
+    if event_type!="payment.captured":
+        finish_webhook(db,ledger,"ignored")
+        return {"received":True,"ignored":True}
+    try: payment_id=verify_captured_payment(purchase,entity)
+    except ValueError as error:
+        finish_webhook(db,ledger,"failed",str(error))
+        raise HTTPException(409,str(error))
+    duplicate_payment=db.scalar(select(TryOnCreditPurchase).where(
+        TryOnCreditPurchase.gateway_payment_id==payment_id,TryOnCreditPurchase.id!=purchase.id))
+    if duplicate_payment:
+        finish_webhook(db,ledger,"failed","Payment already applied to another image-credit purchase")
+        raise HTTPException(409,"Razorpay payment has already been applied")
+    wallet=db.scalar(select(AICreditWallet).where(AICreditWallet.id==purchase.wallet_id).with_for_update())
+    if not wallet or wallet.owner_user_id!=purchase.owner_user_id:
+        finish_webhook(db,ledger,"failed","Customer image-credit wallet is unavailable")
+        raise HTTPException(409,"Customer image-credit wallet is unavailable")
+    try: applied=apply_captured_image_credits(purchase,wallet,payment_id)
+    except ValueError as error:
+        finish_webhook(db,ledger,"failed",str(error))
+        raise HTTPException(409,str(error))
+    if applied:
+        db.add(AICreditTransaction(wallet_id=wallet.id,actor_user_id=purchase.owner_user_id,
+            amount=Decimal(purchase.output_images),balance_after=wallet.balance,kind="tryon_credit_purchase",
+            reference=purchase.id,description=f"Menmozhi Razorpay webhook: {purchase.input_images} input and {purchase.output_images} output image credits",
+            input_images_delta=int(purchase.input_images),output_images_delta=int(purchase.output_images),
+            input_images_after=int(wallet.input_images_balance),output_images_after=int(wallet.output_images_balance)))
+    db.commit();finish_webhook(db,ledger,"processed")
+    return {"received":True,"credited":bool(applied),"input_images_balance":wallet.input_images_balance,
+        "output_images_balance":wallet.output_images_balance}
+
+
+@router.get("/admin/credits/defaults")
+def get_ai_credit_defaults(user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
+    value=row.value if row else {}
+    return {"initial_input_images":int(value.get("initial_input_images",0) or 0),
+        "initial_output_images":int(value.get("initial_output_images",0) or 0)}
+
+@router.put("/admin/credits/defaults")
+def set_ai_credit_defaults(payload:dict,user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    try:
+        input_count=int(payload.get("initial_input_images",0))
+        output_count=int(payload.get("initial_output_images",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Initial credit allowances must be whole image counts")
+    if min(input_count,output_count)<0 or max(input_count,output_count)>50000:
+        raise HTTPException(400,"Initial image credits must be between 0 and 50,000")
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
+    if row is None: row=BusinessSetting(key="ai_credit_defaults",value={});db.add(row)
+    row.value={"initial_input_images":input_count,"initial_output_images":output_count}
+    db.commit()
+    return {"saved":True,**row.value}
+
+
 @router.get("/admin/credits/wallets")
 def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
     if user.role.code not in ("admin","super_admin","end_user"):
@@ -737,14 +860,70 @@ def list_ai_credit_wallets(user:User=Depends(tryon_actor),db:Session=Depends(get
     if user.role.code=="super_admin":
         users=[u for u in candidates if u.role.code in ("admin","end_user") or (u.role.code=="super_admin" and u.id==user.id)]
     else:
-        users=[u for u in candidates if u.role.code=="customer"]
+        tenant_id=user.retailer_id or user.id
+        users=[u for u in candidates if u.role.code=="customer" and (u.retailer_id==tenant_id or u.parent_user_id==user.id)]
     rows=[]
     for target in users:
         wallet=_ai_wallet(db,target.id)
-        rows.append({"user_id":target.id,"name":target.full_name,"email":target.email,"role":target.role.code,"balance":str(wallet.balance)})
+        rows.append({"user_id":target.id,"name":target.full_name,"email":target.email,"role":target.role.code,
+            "balance":str(wallet.balance),"input_images_balance":int(wallet.input_images_balance or 0),
+            "output_images_balance":int(wallet.output_images_balance or 0)})
     own=_ai_wallet(db,user.id)
     db.commit()
-    return {"own_balance":str(own.balance),"users":rows}
+    return {"own_balance":str(own.balance),
+        "own_input_images_balance":int(own.input_images_balance or 0),
+        "own_output_images_balance":int(own.output_images_balance or 0),"users":rows}
+
+@router.post("/admin/credits/allocate-images")
+def allocate_ai_image_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    try:
+        input_count=int(payload.get("input_images",0))
+        output_count=int(payload.get("output_images",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Image credit allocations must be whole numbers")
+    if min(input_count,output_count)<0 or max(input_count,output_count)>50000 or input_count+output_count==0:
+        raise HTTPException(400,"Allocate at least one input or output image credit (maximum 50,000 each)")
+    target=db.get(User,str(payload.get("user_id") or ""))
+    if not target or not target.is_active: raise HTTPException(404,"Target account not found or inactive")
+    if user.role.code=="super_admin":
+        if target.role.code not in ("admin","end_user","customer"):
+            raise HTTPException(403,"Super Admin can allocate image credits to retailers, staff or customers")
+        kind="super_admin_image_allocation"
+    elif user.role.code in ("admin","end_user"):
+        if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
+            raise HTTPException(403,"Missing permission: tryon.credits.allocate")
+        tenant_id=user.retailer_id or user.id
+        if target.role.code!="customer" or not (target.retailer_id==tenant_id or target.parent_user_id==user.id):
+            raise HTTPException(403,"Retailers can allocate image credits only to their own customers")
+        kind="retailer_image_alloc"
+    else:
+        raise HTTPException(403,"This account cannot allocate image credits")
+    source=None
+    if user.role.code!="super_admin":
+        source=_ai_wallet(db,user.id,lock=True)
+        if int(source.input_images_balance or 0)<input_count or int(source.output_images_balance or 0)<output_count:
+            raise HTTPException(402,"Retailer wallet does not have enough input/output image credits")
+        source.input_images_balance=int(source.input_images_balance or 0)-input_count
+        source.output_images_balance=int(source.output_images_balance or 0)-output_count
+        db.add(AICreditTransaction(wallet_id=source.id,actor_user_id=user.id,amount=Decimal("0.00"),
+            balance_after=source.balance,kind="image_allocation_debit",reference=target.id,
+            description=f"Allocated {input_count} input and {output_count} output image credits to {target.email}",
+            input_images_delta=-input_count,output_images_delta=-output_count,
+            input_images_after=source.input_images_balance,output_images_after=source.output_images_balance))
+    dest=_ai_wallet(db,target.id,lock=True)
+    dest.input_images_balance=int(dest.input_images_balance or 0)+input_count
+    dest.output_images_balance=int(dest.output_images_balance or 0)+output_count
+    db.add(AICreditTransaction(wallet_id=dest.id,actor_user_id=user.id,amount=Decimal("0.00"),
+        balance_after=dest.balance,kind=kind,reference=user.id,
+        description=f"{input_count} input and {output_count} output image credits allocated by {user.email}",
+        input_images_delta=input_count,output_images_delta=output_count,
+        input_images_after=dest.input_images_balance,output_images_after=dest.output_images_balance))
+    db.commit()
+    return {"allocated":True,"recipient":target.email,"input_images_balance":dest.input_images_balance,
+        "output_images_balance":dest.output_images_balance,
+        "remaining_input_images":int(source.input_images_balance) if source else None,
+        "remaining_output_images":int(source.output_images_balance) if source else None}
+
 
 @router.post("/admin/credits/allocate")
 def allocate_ai_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):

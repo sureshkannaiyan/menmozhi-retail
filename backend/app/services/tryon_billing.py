@@ -12,21 +12,35 @@ def round_money(value: Decimal) -> Decimal:
     return Decimal(value).quantize(CENT, rounding=ROUND_HALF_UP)
 
 
-def tryon_credit_quote(input_images: int, output_images: int) -> dict:
+def tryon_credit_quote(input_images: int, output_images: int, *,
+                       input_image_price: Decimal | str | None = None,
+                       output_image_price: Decimal | str | None = None,
+                       gst_rate: Decimal | str = GST_RATE,
+                       model: str | None = None) -> dict:
     if input_images < 1 or input_images > 500 or output_images < 1 or output_images > 500:
         raise HTTPException(400, "Choose between 1 and 500 input images and 1 and 500 output images")
-    subtotal = round_money(INPUT_IMAGE_PRICE * input_images + OUTPUT_IMAGE_PRICE * output_images)
-    gst = round_money(subtotal * GST_RATE)
+    input_price = Decimal(str(INPUT_IMAGE_PRICE if input_image_price is None else input_image_price))
+    output_price = Decimal(str(OUTPUT_IMAGE_PRICE if output_image_price is None else output_image_price))
+    tax_rate = Decimal(str(gst_rate))
+    if not input_price.is_finite() or not output_price.is_finite() or not tax_rate.is_finite() or min(input_price, output_price, tax_rate) < 0 or tax_rate > 1:
+        raise HTTPException(503, "AI image pricing is invalid. Ask Super Admin to update image pricing.")
+    subtotal = round_money(input_price * input_images + output_price * output_images)
+    gst = round_money(subtotal * tax_rate)
     total = round_money(subtotal + gst)
-    return {
+    result = {
         "input_images": input_images,
         "output_images": output_images,
+        "input_image_price": str(round_money(input_price)),
+        "output_image_price": str(round_money(output_price)),
         "subtotal": str(subtotal),
-        "gst_rate": "18%",
+        "gst_rate": f"{(tax_rate * 100).normalize()}%",
         "gst_amount": str(gst),
         "total_amount": str(total),
         "currency": "INR",
     }
+    if model:
+        result["model"] = model
+    return result
 
 
 def verify_captured_payment(purchase, payment: dict) -> str:

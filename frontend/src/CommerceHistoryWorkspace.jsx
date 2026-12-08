@@ -32,7 +32,7 @@ export default function CommerceHistoryWorkspace(){
    <div className="col-md-5"><div className="input-group"><span className="input-group-text"><Search size={15}/></span><input className="form-control" placeholder="Search customer or product…" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>e.key==='Enter'&&load(1)}/><button className="btn btn-outline-primary" onClick={()=>load(1)}>Search</button></div></div>
    <div className="col-md-4"><select className="form-select" value={eventType} onChange={e=>setEventType(e.target.value)}><option value="">All actions</option><option value="wishlist_added">Wishlist added</option><option value="wishlist_removed">Wishlist removed</option><option value="cart_added">Cart added</option><option value="cart_quantity_updated">Cart quantity updated</option><option value="cart_removed">Cart removed</option></select></div>
   </div>}
-  {error&&<div className="alert alert-danger py-2">{error}</div>}
+  {error&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   <div className="table-responsive">
    <table className="table align-middle">
     <thead><tr>{tab==='activity'?<><th>Customer</th><th>Action</th><th>Product</th><th>Qty / price</th><th>Date</th></>:<><th>Customer</th><th>Product / source</th><th>Views</th><th>Inputs / outputs</th><th>Status</th><th>Date</th></>}</tr></thead>

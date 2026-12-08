@@ -32,7 +32,7 @@ export default function CustomerActivity(){
    <button className={'btn btn-sm '+(filter.startsWith('wishlist')?'btn-primary':'btn-outline-primary')} onClick={()=>setFilter('wishlist')}>Wishlist</button>
    <button className={'btn btn-sm '+(filter.startsWith('cart')?'btn-primary':'btn-outline-primary')} onClick={()=>setFilter('cart')}>Cart</button>
   </div>
-  {error&&<div className="alert alert-danger">{error}</div>}
+  {error&&<div className="alert alert-danger d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   <section className="card border-0 shadow-sm p-3 p-lg-4">
    {!items.length&&!loading?<div className="text-center text-muted py-5"><History size={34}/><h5 className="mt-3">No product activity yet</h5><p>Items you add to your wishlist or cart will be saved here.</p></div>:<div className="d-grid gap-2">
     {items.map(item=>{const Icon=icons[item.event_type]||Package;return <article key={item.id} className="d-flex align-items-center gap-3 p-3 rounded-3 border bg-white">

@@ -23,6 +23,23 @@ def require_product_media(user, db):
     if user.role.code not in ('admin','super_admin') and not (has_permission(db,user,'product.edit') or has_permission(db,user,'product.create')):
         raise HTTPException(403, 'Missing permission: product.edit or product.create')
 
+def retailer_owner_id(user):
+    if user.role.code == "super_admin":
+        return None
+    return getattr(user,"retailer_id",None) or (user.id if user.role.code=="admin" else None)
+
+def require_product_owner(product,user,*,allow_shared_read=False):
+    if user.role.code == "super_admin":
+        return
+    if user.role.code == "customer" and product.status=="approved" and product.is_published:
+        return
+    owner=retailer_owner_id(user)
+    if product.retailer_id == owner and owner:
+        return
+    if allow_shared_read and product.retailer_id is None:
+        return
+    raise HTTPException(404,"Product not found")
+
 def validate_unique_sku(db, sku, *, product_id=None, variant_id=None):
     product_q=select(Product).where(Product.sku==sku)
     variant_q=select(ProductVariant).where(ProductVariant.sku==sku)
@@ -43,13 +60,15 @@ def validate_unique_barcode(db, barcode, *, product_id=None, variant_id=None):
 
 def check_branch_access(db, user, branch_id):
     if not branch_id:
-        raise HTTPException(400, 'Select a branch for opening stock')
+        return
     branch=db.get(Branch, branch_id)
     if not branch or not branch.is_active:
         raise HTTPException(400, 'Selected branch is not active or does not exist')
     scope=allowed_branch_ids(db,user)
     if scope is not None and branch_id not in scope:
         raise HTTPException(403, 'Branch access denied')
+    if user.role.code == "admin" and branch.retailer_id not in (retailer_owner_id(user), None):
+        raise HTTPException(403, "Branch belongs to another retailer")
 
 def set_initial_stock(db, user, product, branch_id, quantity, *, reason):
     require(user,db,'inventory.update')
@@ -82,7 +101,7 @@ def product_dict(p, db):
     category=db.get(Category,p.category_id) if p.category_id else None
     stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
     stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
 def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -117,7 +136,12 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
 @router.get('/products')
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
-    if user.role.code=='customer': query=query.where(Product.is_published.is_(True),Product.status=='approved')
+    if user.role.code=='customer':
+        query=query.where(Product.is_published.is_(True),Product.status=='approved')
+    elif user.role.code != 'super_admin':
+        tenant_id=retailer_owner_id(user)
+        if tenant_id:
+            query=query.where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
     if q:
         term=q.strip()
         if term:
@@ -155,18 +179,19 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
 def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'inventory.update')
     product_id=str(data.get('product_id') or '')
-    branch_id=str(data.get('branch_id') or '')
+    branch_id=data.get('branch_id') or None
     variant_id=data.get('variant_id') or None
-    if not product_id or not branch_id:
-        raise HTTPException(400,'Product and branch are required')
-    scope=allowed_branch_ids(db,user)
-    if scope is not None and branch_id not in scope:
-        raise HTTPException(403,'Branch access denied')
-    if not db.get(Branch,branch_id):
-        raise HTTPException(400,'Branch not found')
+    if not product_id:
+        raise HTTPException(400,'Product is required')
+    if branch_id:
+        scope=allowed_branch_ids(db,user)
+        if scope is not None and branch_id not in scope:
+            raise HTTPException(403,'Branch access denied')
+        check_branch_access(db,user,branch_id)
     product=db.get(Product,product_id)
     if not product or product.is_archived:
         raise HTTPException(404,'Product not found')
+    require_product_owner(product,user)
     if variant_id:
         variant=db.get(ProductVariant,variant_id)
         if not variant or variant.product_id!=product.id:
@@ -216,6 +241,7 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
     values['sku']=sku; values['barcode']=barcode
+    values['retailer_id']=retailer_owner_id(user)
     p=Product(**values,status='pending_approval',is_published=False,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
     if data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Opening stock entered during product creation')
@@ -245,12 +271,14 @@ def get_product(product_id:str,user:User=Depends(current_user),db:Session=Depend
     p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
     if user.role.code=='customer' and (not p.is_published or p.status!='approved'): raise HTTPException(404,'Product not found')
+    require_product_owner(p,user,allow_shared_read=True)
     return product_dict(p,db)
 
 @router.put('/products/{product_id}')
 def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
+    require_product_owner(p,user)
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
     validate_unique_sku(db,sku,product_id=p.id)
@@ -264,7 +292,12 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
     for k,v in values.items(): setattr(p,k,v)
     if data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Opening stock entered during product update')
-    p.status='pending_approval';p.is_published=False;p.updated_by=user.id
+    # Once approved, ordinary retailer edits update the listing without sending it
+    # back through approval. Pending/rejected listings remain unpublished.
+    if p.status == 'rejected':
+        p.status='pending_approval'
+        p.is_published=False
+    p.updated_by=user.id
     db.add(AuditLog(actor_user_id=user.id,action='product.update',resource_type='product',resource_id=p.id,before_data=before,after_data={'sku':p.sku,'name':p.name},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
     return product_dict(p,db)
 
@@ -272,6 +305,7 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
 def archive_product(product_id:str,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
+    require_product_owner(p,user)
     p.is_archived=True;p.is_published=False;p.status='archived'
     db.add(AuditLog(actor_user_id=user.id,action='product.archive',resource_type='product',resource_id=p.id,ip_address=request.client.host if request.client else None));db.commit();return {'ok':True}
 
@@ -279,6 +313,7 @@ def archive_product(product_id:str,request:Request,user:User=Depends(current_use
 def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Active product not found')
+    require_product_owner(p,user)
     sku=data.sku.strip()
     if not sku: raise HTTPException(400,'Variant SKU is required')
     validate_unique_sku(db,sku)
@@ -291,6 +326,7 @@ def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db
 def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
+    require_product_owner(p,user)
     if data.is_primary:
         for img in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)).all(): img.is_primary=False
     img=ProductImage(product_id=p.id,**data.model_dump());db.add(img);db.commit();db.refresh(img);return {'id':img.id,'image_url':img.image_url,'is_primary':img.is_primary}
@@ -316,6 +352,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
 def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.approve');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
+    require_product_owner(p,user)
     if data.decision=='reject' and not (data.reason or '').strip(): raise HTTPException(400,'Rejection reason is required')
     if data.decision=='approve' and data.initial_stock is not None and data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Stock confirmed during product approval')
@@ -327,7 +364,10 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
 @router.get('/inventory')
 def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);query=select(Inventory,Product).join(Product,Inventory.product_id==Product.id)
-    if scope is not None: query=query.where(Inventory.branch_id.in_(scope))
+    if user.role.code != "super_admin":
+        tenant_id=retailer_owner_id(user)
+        if tenant_id: query=query.where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
+    if scope is not None: query=query.where(or_(Inventory.branch_id.in_(scope),Inventory.branch_id.is_(None)))
     if branch_id:
         if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
         query=query.where(Inventory.branch_id==branch_id)
@@ -339,10 +379,12 @@ def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:
 @router.post('/inventory/adjustments')
 def adjust_stock(data:StockAdjustmentIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'inventory.update');scope=allowed_branch_ids(db,user)
-    if scope is not None and data.branch_id not in scope: raise HTTPException(403,'Branch access denied')
-    if not db.get(Branch,data.branch_id): raise HTTPException(400,'Branch not found')
+    if data.branch_id:
+        if scope is not None and data.branch_id not in scope: raise HTTPException(403,'Branch access denied')
+        check_branch_access(db,user,data.branch_id)
     p=db.get(Product,data.product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
+    require_product_owner(p,user)
     if data.variant_id:
         v=db.get(ProductVariant,data.variant_id)
         if not v or v.product_id!=p.id: raise HTTPException(400,'Variant does not belong to product')
@@ -359,7 +401,10 @@ def adjust_stock(data:StockAdjustmentIn,request:Request,user:User=Depends(curren
 @router.get('/inventory/movements')
 def stock_movements(branch_id:str|None=None,product_id:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);q=select(StockMovement)
-    if scope is not None:q=q.where(StockMovement.branch_id.in_(scope))
+    if user.role.code != "super_admin":
+        tenant_id=retailer_owner_id(user)
+        if tenant_id: q=q.join(Product,StockMovement.product_id==Product.id).where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
+    if scope is not None:q=q.where(or_(StockMovement.branch_id.in_(scope),StockMovement.branch_id.is_(None)))
     if branch_id:
         if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
         q=q.where(StockMovement.branch_id==branch_id)

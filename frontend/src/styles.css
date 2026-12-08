@@ -1727,3 +1727,27 @@ body { overflow-x: hidden; }
 .product-details-dialog>footer{display:flex;justify-content:flex-end;gap:8px;padding-top:13px;border-top:1px solid #e4edf8}
 @media(max-width:700px){.product-details-body{grid-template-columns:minmax(0,1fr)}.product-details-photo{min-height:210px;max-height:36vh}.product-details-photo img{max-height:36vh}.product-details-dialog{padding:14px}.product-details-dialog>header h3{font-size:18px}}
 @media(max-width:520px){.role-type-pill{display:inline-flex!important;padding:5px 7px;gap:0}.role-type-pill small{display:none}.role-type-pill b{font-size:8px}.top-actions{gap:4px}.role-type-pill{max-width:85px;overflow:hidden;text-overflow:ellipsis}}
+
+/* Large desktop kiosk header: keep brand, page title and action controls in
+   separate minmax tracks so neither side can collide with the centered title. */
+@media (min-width: 1200px) {
+  .mm-kiosk-v2 .kiosk-topbar {
+    display: grid !important;
+    grid-template-columns: minmax(260px, 1fr) minmax(220px, auto) minmax(260px, 1fr) !important;
+    align-items: center !important;
+    gap: clamp(16px, 2vw, 32px) !important;
+    padding-inline: clamp(16px, 2vw, 30px) !important;
+  }
+  .mm-kiosk-v2 .kiosk-brand { min-width: 0; overflow: hidden; }
+  .mm-kiosk-v2 .kiosk-brand > span:last-child { min-width: 0; }
+  .mm-kiosk-v2 .kiosk-brand b,
+  .mm-kiosk-v2 .kiosk-brand small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mm-kiosk-v2 .kiosk-page-title { min-width: 220px; justify-self: center; white-space: nowrap; }
+  .mm-kiosk-v2 .kiosk-page-title h1 { font-size: clamp(25px, 2vw, 34px); }
+  .mm-kiosk-v2 .kiosk-top-actions { min-width: 0; justify-self: end; flex-wrap: nowrap; }
+  .mm-kiosk-v2 .kiosk-credit-badge { min-width: 90px; flex: 0 0 auto; }
+}
+@media (min-width: 1600px) {
+  .mm-kiosk-v2 .kiosk-topbar { grid-template-columns: minmax(320px, 1fr) minmax(260px, auto) minmax(320px, 1fr) !important; }
+  .mm-kiosk-v2 .kiosk-top-actions { gap: 12px; }
+}

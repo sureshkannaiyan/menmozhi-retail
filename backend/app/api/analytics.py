@@ -1,15 +1,16 @@
 from datetime import datetime, timezone, timedelta
-import hmac, hashlib, requests
+import hmac, hashlib, requests, uuid
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request, Header
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import allow_roles, current_user, has_permission
-from app.services.payment_accounts import menmozhi_credentials, save_retailer_credentials, retailer_credentials
+from app.services.payment_accounts import menmozhi_credentials, save_menmozhi_credentials, save_retailer_credentials, retailer_credentials
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
-from app.models import BusinessSetting, User, UserSession, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule
+from app.models import BusinessSetting, User, UserSession, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, RetailerAICreditSubscription
 from app.services.device_analytics import DEVICE_TYPES, session_duration_seconds
+from app.core.config import settings
 router=APIRouter(tags=['Analytics, GST & AI Billing'])
 STAFF=('admin','super_admin','manager','staff')
 def d(v): return float(v or 0)
@@ -139,26 +140,172 @@ def list_packages(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_
 
 @router.get('/billing/razorpay/config')
 def get_retailer_gateway(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='retailer_razorpay'))
+    tenant_id=user.retailer_id or user.id
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==f'retailer_razorpay:{tenant_id}'))
     v=row.value if row else {}
-    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
+    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
 
 @router.put('/billing/razorpay/config')
 def set_retailer_gateway(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    save_retailer_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')))
+    tenant_id=user.retailer_id or user.id
+    save_retailer_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')),
+        retailer_id=tenant_id,mode=str(payload.get('mode') or ''),api_base_url=str(payload.get('api_base_url') or 'https://api.razorpay.com'))
     return {'saved':True,'message':'Retailer Razorpay credentials encrypted and saved'}
+
+@router.get('/billing/platform-razorpay/config')
+def get_platform_gateway(user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='menmozhi_razorpay'))
+    v=row.value if row else {}
+    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
+
+@router.put('/billing/platform-razorpay/config')
+def set_platform_gateway(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    save_menmozhi_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')),
+        mode=str(payload.get('mode') or ''),api_base_url=str(payload.get('api_base_url') or 'https://api.razorpay.com'))
+    return {'saved':True,'message':'Menmozhi platform Razorpay credentials encrypted and saved'}
+
+@router.get('/billing/ai-image-pricing')
+def get_ai_image_pricing(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='ai_image_pricing'))
+    v=row.value if row else {}
+    return {'model':v.get('model') or settings.OPENAI_IMAGE_MODEL,'input_image_price':str(v.get('input_image_price','1.30')),
+        'output_image_price':str(v.get('output_image_price','5.00')),'gst_rate':str(v.get('gst_rate','0.18')),'currency':'INR'}
+
+@router.put('/billing/ai-image-pricing')
+def set_ai_image_pricing(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    try:
+        input_price=Decimal(str(payload.get('input_image_price')))
+        output_price=Decimal(str(payload.get('output_image_price')))
+        gst_rate=Decimal(str(payload.get('gst_rate','0.18')))
+    except Exception:
+        raise HTTPException(400,'Enter valid INR input/output prices and GST rate')
+    if min(input_price,output_price,gst_rate)<0 or gst_rate>1:
+        raise HTTPException(400,'Image prices must be non-negative and GST rate must be between 0 and 1')
+    model=str(payload.get('model') or settings.OPENAI_IMAGE_MODEL).strip()
+    if not model or len(model)>120:
+        raise HTTPException(400,'A valid image model name is required')
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='ai_image_pricing'))
+    if row is None:
+        row=BusinessSetting(key='ai_image_pricing',value={});db.add(row)
+    row.value={'model':model,'input_image_price':str(input_price.quantize(Decimal('0.01'))),
+        'output_image_price':str(output_price.quantize(Decimal('0.01'))),'gst_rate':str(gst_rate)}
+    db.commit()
+    return {'saved':True,'model':model,'input_image_price':row.value['input_image_price'],
+        'output_image_price':row.value['output_image_price'],'gst_rate':row.value['gst_rate'],'currency':'INR'}
+
+@router.get('/billing/ai-subscription')
+def get_ai_subscription(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    row=db.scalar(select(RetailerAICreditSubscription).where(RetailerAICreditSubscription.owner_user_id==user.id))
+    return {'opted_in':bool(row and row.status in ('authenticated','active')),
+        'status':row.status if row else 'not_subscribed','monthly_fee':'499.00',
+        'subscription_id':row.razorpay_subscription_id if row else None,
+        'next_charge_at':row.next_charge_at if row else None}
+
+@router.post('/billing/ai-subscription/checkout')
+def create_ai_subscription(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    from datetime import datetime, timezone
+    existing=db.scalar(select(RetailerAICreditSubscription).where(RetailerAICreditSubscription.owner_user_id==user.id))
+    if existing and existing.status in ('authenticated','active'):
+        raise HTTPException(409,'Your retailer AI-credit subscription is already active')
+    creds=menmozhi_credentials(db)
+    if creds['mode']=='live' and settings.APP_ENV.lower()!='production':
+        raise HTTPException(503,'Live subscription checkout requires APP_ENV=production')
+    # Reuse the platform's plan id where available, creating a monthly INR 499 plan once.
+    plan_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='menmozhi_ai_499_plan'))
+    plan_id=(plan_row.value or {}).get('plan_id') if plan_row else None
+    try:
+        if not plan_id:
+            plan_response=requests.post(f"{creds['api_base_url']}/v1/plans",
+                auth=(creds['key_id'],creds['key_secret']),
+                json={'period':'monthly','interval':1,'item':{'name':'Menmozhi Retailer AI Credits Subscription','amount':49900,'currency':'INR','description':'Monthly retailer AI-credit subscription'}},
+                timeout=20)
+            plan_response.raise_for_status()
+            plan_id=plan_response.json()['id']
+            if plan_row is None: plan_row=BusinessSetting(key='menmozhi_ai_499_plan',value={});db.add(plan_row)
+            plan_row.value={'plan_id':plan_id,'monthly_fee':'499.00'}
+            db.flush()
+        sub_response=requests.post(f"{creds['api_base_url']}/v1/subscriptions",
+            auth=(creds['key_id'],creds['key_secret']),
+            json={'plan_id':plan_id,'total_count':120,'customer_notify':1,
+                  'notes':{'purpose':'menmozhi_retailer_ai_subscription','owner_user_id':user.id,'owner_email':user.email}},
+            timeout=20)
+        sub_response.raise_for_status()
+        sub=sub_response.json()
+    except Exception:
+        db.rollback()
+        raise HTTPException(502,'Unable to create the Menmozhi monthly subscription. No subscription was activated.')
+    row=existing or RetailerAICreditSubscription(owner_user_id=user.id,razorpay_plan_id=plan_id,
+        razorpay_subscription_id=sub['id'],status='created',monthly_fee=Decimal('499.00'))
+    row.razorpay_plan_id=plan_id;row.razorpay_subscription_id=sub['id'];row.status=sub.get('status','created')
+    db.add(row);db.commit()
+    return {'subscription_id':sub['id'],'short_url':sub.get('short_url'),'status':row.status,
+        'monthly_fee':'499.00','currency':'INR','razorpay':{'key_id':creds['key_id'],'subscription_id':sub['id'],
+        'name':'Menmozhi Technologies Pvt Ltd','description':'Retailer AI credits - ₹499/month','mode':creds['mode']}}
+
+@router.post('/billing/ai-subscription/verify')
+def verify_ai_subscription(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
+    subscription_id=str(payload.get('subscription_id') or '')
+    row=db.scalar(select(RetailerAICreditSubscription).where(
+        RetailerAICreditSubscription.owner_user_id==user.id,
+        RetailerAICreditSubscription.razorpay_subscription_id==subscription_id).with_for_update())
+    if not row: raise HTTPException(404,'Subscription was not created for this retailer account')
+    creds=menmozhi_credentials(db)
+    try:
+        response=requests.get(f"{creds['api_base_url']}/v1/subscriptions/{subscription_id}",
+            auth=(creds['key_id'],creds['key_secret']),timeout=15)
+        response.raise_for_status();remote=response.json()
+    except Exception:
+        raise HTTPException(502,'Unable to verify the subscription with Menmozhi Razorpay')
+    if remote.get('plan_id')!=row.razorpay_plan_id:
+        raise HTTPException(409,'Razorpay subscription plan does not match the configured ₹499 monthly plan')
+    status=str(remote.get('status') or 'created')
+    row.status=status
+    row.current_start_at=datetime.fromtimestamp(remote['current_start'],timezone.utc) if remote.get('current_start') else None
+    row.current_end_at=datetime.fromtimestamp(remote['current_end'],timezone.utc) if remote.get('current_end') else None
+    row.next_charge_at=datetime.fromtimestamp(remote['charge_at'],timezone.utc) if remote.get('charge_at') else None
+    if status in ('authenticated','active') and not row.activated_at: row.activated_at=datetime.now(timezone.utc)
+    db.commit()
+    return {'verified':status in ('authenticated','active'),'status':status,'monthly_fee':'499.00','next_charge_at':row.next_charge_at}
+
+@router.post('/billing/ai-subscription/webhook')
+async def ai_subscription_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
+    creds=menmozhi_credentials(db)
+    raw=await request.body()
+    secret=creds.get('webhook_secret')
+    expected=hmac.new(secret.encode(),raw,hashlib.sha256).hexdigest() if secret else ''
+    if not signature or not expected or not hmac.compare_digest(expected,signature):
+        raise HTTPException(400,'Invalid Menmozhi subscription webhook signature')
+    try: event=__import__('json').loads(raw.decode('utf-8'))
+    except Exception: raise HTTPException(400,'Invalid Razorpay webhook payload')
+    event_type=str(event.get('event') or '')
+    entity=((event.get('payload') or {}).get('subscription') or {}).get('entity') or {}
+    subscription_id=str(entity.get('id') or '')
+    if not subscription_id: return {'received':True,'matched':False}
+    row=db.scalar(select(RetailerAICreditSubscription).where(
+        RetailerAICreditSubscription.razorpay_subscription_id==subscription_id).with_for_update())
+    if not row: return {'received':True,'matched':False}
+    status_map={'subscription.activated':'active','subscription.charged':'active',
+        'subscription.authenticated':'authenticated','subscription.halted':'halted',
+        'subscription.cancelled':'cancelled','subscription.completed':'completed'}
+    if event_type in status_map:
+        row.status=status_map[event_type]
+        if row.status=='active' and not row.activated_at:
+            row.activated_at=datetime.now(timezone.utc)
+        if row.status=='cancelled': row.cancelled_at=datetime.now(timezone.utc)
+        db.commit()
+    return {'received':True,'matched':True,'status':row.status}
 
 @router.post('/billing/credits/checkout')
 def buy_client_credits(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
     package=db.scalar(select(ClientCreditPackage).where(ClientCreditPackage.id==payload.get('package_id'),ClientCreditPackage.is_active.is_(True)))
     if not package: raise HTTPException(404,'Active credit package not found')
     if Decimal(str(package.price))<=0: raise HTTPException(400,'Paid credit packages must have a positive price')
-    creds=menmozhi_credentials()
+    creds=menmozhi_credentials(db)
     wallet=db.scalar(select(ClientServiceWallet).with_for_update().order_by(ClientServiceWallet.updated_at.desc()))
     if not wallet: wallet=ClientServiceWallet(balance=0); db.add(wallet); db.flush()
     receipt='MMZHIT-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+__import__('uuid').uuid4().hex[:10]
     try:
-        response=requests.post('https://api.razorpay.com/v1/orders',auth=(creds['key_id'],creds['key_secret']),json={'amount':int(Decimal(str(package.price))*100),'currency':package.currency,'receipt':receipt,'notes':{'purpose':'menmozhi_hit_credit_purchase','package_id':package.id}},timeout=20); response.raise_for_status(); gateway=response.json()
+        response=requests.post(f'{creds["api_base_url"]}/v1/orders',auth=(creds['key_id'],creds['key_secret']),json={'amount':int(Decimal(str(package.price))*100),'currency':package.currency,'receipt':receipt,'notes':{'purpose':'menmozhi_hit_credit_purchase','package_id':package.id}},timeout=20); response.raise_for_status(); gateway=response.json()
     except Exception: raise HTTPException(502,'Unable to create Menmozhi payment order')
     purchase=ClientCreditPurchase(package_id=package.id,wallet_id=wallet.id,gateway_order_id=gateway['id'],amount=package.price,credits=package.credits,status='created'); db.add(purchase); db.commit()
     return {'purchase_id':purchase.id,'razorpay':{'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'name':'Menmozhi Technologies Pvt Ltd','description':f'{package.name} - usage hits'}}
@@ -168,11 +315,11 @@ def verify_client_credit_purchase(payload:dict,user:User=Depends(allow_roles('ad
     purchase=db.scalar(select(ClientCreditPurchase).where(ClientCreditPurchase.id==payload.get('purchase_id')).with_for_update())
     if not purchase: raise HTTPException(404,'Credit purchase not found')
     if purchase.status=='paid': return {'verified':True,'already_credited':True,'credits_added':d(purchase.credits)}
-    creds=menmozhi_credentials(); payment_id=str(payload.get('razorpay_payment_id',''))
+    creds=menmozhi_credentials(db); payment_id=str(payload.get('razorpay_payment_id',''))
     signature=hmac.new(creds['key_secret'].encode(),f"{purchase.gateway_order_id}|{payment_id}".encode(),hashlib.sha256).hexdigest()
     if not hmac.compare_digest(signature,str(payload.get('razorpay_signature',''))): raise HTTPException(400,'Menmozhi payment signature verification failed')
     try:
-        response=requests.get(f'https://api.razorpay.com/v1/payments/{payment_id}',auth=(creds['key_id'],creds['key_secret']),timeout=15); response.raise_for_status(); gp=response.json()
+        response=requests.get(f'{creds["api_base_url"]}/v1/payments/{payment_id}',auth=(creds['key_id'],creds['key_secret']),timeout=15); response.raise_for_status(); gp=response.json()
     except Exception: raise HTTPException(502,'Unable to reconcile Menmozhi payment; credits were not added')
     if gp.get('order_id')!=purchase.gateway_order_id or int(gp.get('amount',-1))!=int(Decimal(str(purchase.amount))*100) or gp.get('currency')!='INR' or gp.get('status')!='captured': raise HTTPException(409,'Payment is not captured or does not match the credit purchase')
     wallet=db.scalar(select(ClientServiceWallet).where(ClientServiceWallet.id==purchase.wallet_id).with_for_update())
@@ -185,7 +332,7 @@ def verify_client_credit_purchase(payload:dict,user:User=Depends(allow_roles('ad
 @router.post('/billing/credits/webhook')
 async def menmozhi_credit_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
     """Idempotently credit hit purchases from Menmozhi Razorpay captured-payment webhooks."""
-    creds=menmozhi_credentials()
+    creds=menmozhi_credentials(db)
     secret=creds.get('webhook_secret')
     if not secret or not signature:
         raise HTTPException(400,'Menmozhi Razorpay webhook secret/signature is not configured')

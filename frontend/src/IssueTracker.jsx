@@ -47,7 +47,7 @@ export default function IssueTracker({admin=false}){
    <div><span className="eyebrow">CUSTOMER SUPPORT</span><h5 className="mb-1">{admin?'Issues tracker':'My support requests'}</h5><p className="text-muted small mb-0">{admin?'Review customer and retailer issues, manage priority and respond.':'Raise an issue, follow replies and track resolution.'}</p></div>
    <div className="d-flex gap-2"><button className="btn btn-outline-primary btn-sm" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button>{!admin&&<button className="btn btn-primary btn-sm" onClick={()=>setShowCreate(!showCreate)}><Plus size={14}/> New issue</button>}</div>
   </div>
-  {error&&<div className="alert alert-danger py-2">{error}</div>}
+  {error&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   {showCreate&&<form className="border rounded-3 p-3 mb-3 bg-light" onSubmit={createIssue}>
    <h6>Report an issue</h6><div className="row g-2"><div className="col-md-6"><label className="form-label small">Subject</label><input className="form-control" minLength="4" maxLength="180" value={form.subject} onChange={e=>setForm(f=>({...f,subject:e.target.value}))} required/></div>
     <div className="col-md-3"><label className="form-label small">Category</label><select className="form-select" value={form.category} onChange={e=>setForm(f=>({...f,category:e.target.value}))}>{['general','order','delivery','payment','product','return_refund','tryon','technical'].map(x=><option key={x} value={x}>{x.replaceAll('_',' ')}</option>)}</select></div>

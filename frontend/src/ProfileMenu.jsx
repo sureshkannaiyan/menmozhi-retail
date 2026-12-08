@@ -8,13 +8,14 @@ export default function ProfileMenu({canManageSettings}){
  const user=useAuth(s=>s.user),logout=useAuth(s=>s.logout); const [settingsAccess,setSettingsAccess]=useState(canManageSettings??['admin','super_admin'].includes(user?.role));
  useEffect(()=>{if(canManageSettings!==undefined){setSettingsAccess(!!canManageSettings);return}if(!user)return;api.get('/my/permissions').then(({data})=>setSettingsAccess((data.permissions||[]).includes('storefront.manage'))).catch(()=>setSettingsAccess(['admin','super_admin'].includes(user?.role)))},[canManageSettings,user?.id]);
  const [open,setOpen]=useState(false),[tab,setTab]=useState('profile'),[busy,setBusy]=useState(false),[msg,setMsg]=useState(''),[err,setErr]=useState('');
- const ref=useRef(null);
+ const ref=useRef(null),originalProfile=useRef(null);
+ const [otpCode,setOtpCode]=useState(''),[otpSent,setOtpSent]=useState(false);
  const [form,setForm]=useState({full_name:'',phone:'',door_number:'',building_name:'',street_name:'',city:'',state:'',pincode:'',country:'India'});
  const [pw,setPw]=useState({current_password:'',new_password:''});
  useEffect(()=>{
   if(!open)return;
-  setErr('');setMsg('');
-  api.get('/profile').then(({data})=>setForm(v=>({...v,...data,door_number:data.door_number||data.address_line1||'',building_name:data.building_name||'',street_name:data.street_name||data.address_line2||''})))
+  setErr('');setMsg('');setOtpCode('');setOtpSent(false);
+  api.get('/profile').then(({data})=>{const snapshot={...data,door_number:data.door_number||data.address_line1||'',building_name:data.building_name||'',street_name:data.street_name||data.address_line2||''};originalProfile.current=snapshot;setForm(v=>({...v,...snapshot}))})
    .catch(e=>setErr(e.response?.data?.detail||'Unable to load profile'));
  },[open]);
  useEffect(()=>{
@@ -25,13 +26,23 @@ export default function ProfileMenu({canManageSettings}){
  },[]);
  async function save(e){
   e.preventDefault();setBusy(true);setErr('');setMsg('');
-  try{await api.put('/profile',{...form,address_line1:form.door_number,address_line2:form.street_name});setMsg('Your profile details have been saved.')}
+  const payload={full_name:form.full_name,phone:form.phone||null,address_line1:form.door_number||null,address_line2:form.street_name||null,door_number:form.door_number||null,building_name:form.building_name||null,street_name:form.street_name||null,city:form.city||null,state:form.state||null,pincode:form.pincode||null,country:form.country||null};
+  const before=originalProfile.current||{};
+  const changed=Object.keys(payload).some(key=>(payload[key]??'')!==(before[key]??''));
+  if(!changed){setBusy(false);setMsg('No changes made');return}
+  try{const {data}=await api.put('/profile',payload);originalProfile.current={...before,...payload};setMsg(data.message||'Account details updated')}
   catch(e){setErr(e.response?.data?.detail||'Unable to save profile')}
+  finally{setBusy(false)}
+ }
+ async function requestPasswordOtp(){
+  setBusy(true);setErr('');setMsg('');
+  try{const {data}=await api.post('/profile/password/otp',{});setOtpSent(true);if(import.meta.env.DEV&&data.development_code)setOtpCode(data.development_code);setMsg(data.message||'Email verification code sent to your registered email address.')}
+  catch(e){setErr(e.response?.data?.detail||'Unable to send email verification code')}
   finally{setBusy(false)}
  }
  async function changePassword(e){
   e.preventDefault();setBusy(true);setErr('');setMsg('');
-  try{await api.post('/profile/password',pw);setMsg('Password updated. Please sign in again.');setTimeout(()=>logout(),900)}
+  try{await api.post('/profile/password',{...pw,code:otpCode});setMsg('Password updated. Please sign in again.');setTimeout(()=>logout(),900)}
   catch(e){setErr(e.response?.data?.detail||'Unable to update password')}
   finally{setBusy(false)}
  }
@@ -54,8 +65,8 @@ export default function ProfileMenu({canManageSettings}){
     <button type="button" className={tab==='password'?'active':''} onClick={()=>{setTab('password');setErr('');setMsg('')}}><KeyRound size={15}/> Security</button>
    </nav>
    <div className="profile-popover-body">
-    {err&&<div className="alert alert-danger py-2" role="alert">{err}</div>}
-    {msg&&<div className="alert alert-success py-2" role="status">{msg}</div>}
+    {err&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{err}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setErr('')}/></div>}
+    {msg&&<div className="alert alert-success py-2 d-flex align-items-center justify-content-between gap-2" role="status"><span>{msg}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={()=>setMsg('')}/></div>}
     {tab==='profile'&&<form onSubmit={save}>
      <div className="profile-panel-intro"><b>Personal information</b><span>Update the name and contact number associated with this account.</span></div>
      <label>Full name</label><input className="form-control" required value={form.full_name||''} onChange={e=>update('full_name',e.target.value)}/>
@@ -80,8 +91,10 @@ export default function ProfileMenu({canManageSettings}){
      <div className="profile-panel-intro"><b>Account security</b><span>Choose a strong password that you do not use on other services.</span></div>
      <label>Current password</label><input type="password" autoComplete="current-password" className="form-control" required value={pw.current_password} onChange={e=>setPw(v=>({...v,current_password:e.target.value}))}/>
      <label>New password</label><input type="password" autoComplete="new-password" className="form-control" minLength="10" required value={pw.new_password} onChange={e=>setPw(v=>({...v,new_password:e.target.value}))}/>
-     <small className="profile-password-hint">Use at least 10 characters.</small>
-     <button className="profile-save-btn" disabled={busy}><KeyRound size={15}/>{busy?'Updating…':'Update password'}</button>
+     <small className="profile-password-hint">Use at least 10 characters. An email OTP is required to authorize this change.</small>
+     <button type="button" className="btn btn-outline-primary w-100 mt-3" disabled={busy} onClick={requestPasswordOtp}>{busy?'Sending…':otpSent?'Resend email OTP':'Send email OTP'}</button>
+     {otpSent&&<><label>Email verification code</label><input className="form-control" inputMode="numeric" autoComplete="one-time-code" maxLength="6" required value={otpCode} onChange={e=>setOtpCode(e.target.value.replace(/\D/g,'').slice(0,6))} placeholder="Enter 6-digit OTP"/></>}
+     <button className="profile-save-btn" disabled={busy||!otpSent||otpCode.length!==6}><KeyRound size={15}/>{busy?'Updating…':'Update password'}</button>
     </form>}
    </div>
    <footer className="profile-popover-footer">

@@ -14,6 +14,7 @@ export default function AICreditsWorkspace(){
  const [data,setData]=useState({own_balance:'0',users:[]});
  const [target,setTarget]=useState('');
  const [amount,setAmount]=useState('');
+ const [imageAllocation,setImageAllocation]=useState({input_images:'',output_images:''});
  const [busy,setBusy]=useState(false);
  const [loading,setLoading]=useState(false);
  const [message,setMessage]=useState('');
@@ -39,17 +40,27 @@ export default function AICreditsWorkspace(){
   }catch(e){setError(detailOf(e,'Credit allocation failed.'));}
   finally{setBusy(false);}
  }
+ async function allocateImages(event){
+  event.preventDefault();setBusy(true);setError('');setMessage('');
+  try{
+   const {data:result}=await api.post('/tryon/admin/credits/allocate-images',{user_id:target,input_images:Number(imageAllocation.input_images||0),output_images:Number(imageAllocation.output_images||0)});
+   setMessage(`${result.input_images_balance} input and ${result.output_images_balance} output images are now available for ${result.recipient}.`);
+   setImageAllocation({input_images:'',output_images:''});await load();
+  }catch(e){setError(detailOf(e,'Image credit allocation failed.'));}
+  finally{setBusy(false);}
+ }
 
  const eligible=(data.users||[]).filter(x=>isSuper?(['admin','end_user'].includes(x.role)||(x.role==='super_admin'&&x.email===user?.email)):x.role==='customer');
  return <div className="content-area">
   <div className="welcome-row"><div><h3>Virtual Try-On AI Credits</h3><p>{isSuper?'Provision platform credits to retailer admin and staff accounts.':'Transfer available retailer credits to customer accounts.'}</p></div><button className="btn btn-outline-primary" onClick={load} disabled={loading}>{loading?'Refreshing…':'Refresh balances'}</button></div>
-  {error&&<div className="alert alert-danger" role="alert">{error}</div>}
-  {message&&<div className="alert alert-success" role="status">{message}</div>}
+  {error&&<div className="alert alert-danger d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
+  {message&&<div className="alert alert-success d-flex align-items-center justify-content-between gap-2" role="status"><span>{message}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={()=>setMessage('')}/></div>}
   <div className="panel-card mb-3">
    <small className="text-muted">Your available AI credit balance</small>
    <div className="display-5 fw-bold">{Number(data.own_balance||0).toLocaleString('en-IN')}</div>
    <small className="text-muted">{isSuper?'Super Admin platform allocations are not deducted from this wallet. You can allocate credits to your own account when using Super Admin Virtual Try-On.':'Your wallet is the source for customer allocations. A transfer reduces this balance and increases the selected customer balance.'}</small>
   </div>
+  <div className="row g-3 mb-3"><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Input image credits</div><div className="metric-value">{Number(data.own_input_images_balance||0).toLocaleString('en-IN')}</div></div></div><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Output image credits</div><div className="metric-value">{Number(data.own_output_images_balance||0).toLocaleString('en-IN')}</div></div></div></div>
   <div className="panel-card mb-3">
    <h5>How Virtual Try-On credits work</h5>
    <p className="mb-2">Each shopper/customer account receives <b>9 included image views per day</b>. Those first nine views do not need a wallet balance.</p>
@@ -65,11 +76,21 @@ export default function AICreditsWorkspace(){
     <div className="col-12 col-sm-6 col-lg-2"><button className="btn btn-primary w-100" disabled={busy||!target||!amount}>{busy?'Allocating…':'Allocate'}</button></div>
    </form>
   </div>
+  <div className="panel-card mb-3">
+   <h5>{isSuper?'Allocate image credits to retailer accounts':'Allocate image credits to customers'}</h5>
+   <p className="text-muted small">Input and output image balances are transferred independently. Retailer transfers are deducted from your corresponding wallet balances; Super Admin allocations are platform-issued.</p>
+   <form onSubmit={allocateImages} className="row g-3 align-items-end">
+    <div className="col-12 col-lg-6"><label className="form-label">Recipient account</label><select className="form-select" required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Select account</option>{eligible.map(x=><option key={x.user_id} value={x.user_id}>{x.name} · {x.email} · {x.role}</option>)}</select></div>
+    <div className="col-6 col-lg-2"><label className="form-label">Input images</label><input className="form-control" type="number" min="0" step="1" value={imageAllocation.input_images} onChange={e=>setImageAllocation(v=>({...v,input_images:e.target.value}))}/></div>
+    <div className="col-6 col-lg-2"><label className="form-label">Output images</label><input className="form-control" type="number" min="0" step="1" value={imageAllocation.output_images} onChange={e=>setImageAllocation(v=>({...v,output_images:e.target.value}))}/></div>
+    <div className="col-12 col-lg-2"><button className="btn btn-outline-primary w-100" disabled={busy||!target||(!Number(imageAllocation.input_images)&&!Number(imageAllocation.output_images))}>Allocate images</button></div>
+   </form>
+  </div>
   <div className="panel-card">
    <h5>{isSuper?'Retailer and staff balances':'Customer balances'}</h5>
-   <div className="table-responsive"><table className="table align-middle"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th className="text-end">Available AI credits</th></tr></thead><tbody>
-    {eligible.map(x=><tr key={x.user_id}><td>{x.name||'—'}</td><td>{x.email}</td><td>{x.role}</td><td className="text-end fw-semibold">{Number(x.balance||0).toLocaleString('en-IN')}</td></tr>)}
-    {!eligible.length&&<tr><td colSpan="4" className="text-center text-muted py-4">No eligible accounts are available for your role.</td></tr>}
+   <div className="table-responsive"><table className="table align-middle"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th className="text-end">AI credits</th><th className="text-end">Input images</th><th className="text-end">Output images</th></tr></thead><tbody>
+    {eligible.map(x=><tr key={x.user_id}><td>{x.name||'—'}</td><td>{x.email}</td><td>{x.role}</td><td className="text-end fw-semibold">{Number(x.balance||0).toLocaleString('en-IN')}</td><td className="text-end">{Number(x.input_images_balance||0).toLocaleString('en-IN')}</td><td className="text-end">{Number(x.output_images_balance||0).toLocaleString('en-IN')}</td></tr>)}
+    {!eligible.length&&<tr><td colSpan="6" className="text-center text-muted py-4">No eligible accounts are available for your role.</td></tr>}
    </tbody></table></div>
   </div>
  </div>;
