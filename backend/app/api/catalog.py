@@ -26,7 +26,12 @@ def require_product_media(user, db):
 def retailer_owner_id(user):
     if user.role.code == "super_admin":
         return None
-    return getattr(user,"retailer_id",None) or (user.id if user.role.code=="admin" else None)
+    return (
+        getattr(user,"retailer_id",None)
+        or (user.id if user.role.code=="admin" else None)
+        # Older staff accounts may have only the parent link to their retailer.
+        or getattr(user,"parent_user_id",None)
+    )
 
 def require_product_owner(product,user,*,allow_shared_read=False):
     if user.role.code == "super_admin":

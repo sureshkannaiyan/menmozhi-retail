@@ -1,10 +1,18 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,Maximize2,Minimize2} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
 const ALLOWED_MIME=['image/jpeg','image/png','image/webp'];
+const CAMERA_SIZE_KEY='menmozhi.tryon.camera-size.v1';
+function readCameraSize(){
+ try{
+  const value=JSON.parse(localStorage.getItem(CAMERA_SIZE_KEY)||'null');
+  if(value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>=240&&value.height>=220)return value;
+ }catch{}
+ return null;
+}
 
 export default function VirtualTryOn(){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user);
@@ -17,7 +25,8 @@ export default function VirtualTryOn(){
  const [processingConsent,setProcessingConsent]=useState(true);
  const [storageConsent,setStorageConsent]=useState(false);
  const [products,setProducts]=useState([]),[source,setSource]=useState('catalogue'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[photos,setPhotos]=useState({}),[views,setViews]=useState(initialViewMode==='four'?['front','back','left','right']:['front']),[outputMode,setOutputMode]=useState(initialViewMode);
- const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),[cameraExpanded,setCameraExpanded]=useState(false),video=useRef(null);
+ const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null),cameraStage=useRef(null);
+ const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
@@ -83,7 +92,22 @@ export default function VirtualTryOn(){
   }finally{setHistoryLoading(false)}
  }
  useEffect(()=>{if(video.current&&stream){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}},[stream,camera]);
- useEffect(()=>{if(!cameraExpanded)return;const closeOnEscape=e=>{if(e.key==='Escape')setCameraExpanded(false)};window.addEventListener('keydown',closeOnEscape);return()=>window.removeEventListener('keydown',closeOnEscape)},[cameraExpanded]);
+ useEffect(()=>{
+  if(!cameraResizeEnabled||!cameraStage.current)return;
+  const node=cameraStage.current;
+  const persist=()=>{
+   const rect=node.getBoundingClientRect();
+   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
+   if(next.width<240||next.height<220)return;
+   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
+  };
+  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
+  observer?.observe(node);
+  node.addEventListener('pointerup',persist);
+  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
+ },[cameraResizeEnabled]);
+ 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
   if(!consentLoaded||!consent?.ai_photo_processing||stream)return;
@@ -358,8 +382,8 @@ export default function VirtualTryOn(){
   <div className="tryon-pro-grid"><aside className="tryon-product-rail-side" aria-label="Catalogue product selector"><div className="tryon-product-rail-side-heading"><span className="tryon-eyebrow">CATALOGUE</span><b>Choose a product</b><small>{products.length} available items</small></div><div className="tryon-product-mini-list">{products.map(p=><button type="button" key={p.id} className={product===p.id&&source==='catalogue'?'active':''} aria-label={`Select ${p.name}`} title={p.name} onClick={()=>{setProduct(p.id);setSource('catalogue');}}><span>{p.images?.[0]?.image_url?<img src={p.images[0].image_url.startsWith('http')?p.images[0].image_url:new URL(p.images[0].image_url,window.location.origin).toString()} alt={p.name}/>:<ImageIcon size={19}/>}</span><b>{p.name}</b><small>₹{Number(p.selling_price||0).toLocaleString('en-IN')}</small>{product===p.id&&source==='catalogue'&&<CheckCircle2 size={14}/>}</button>)}</div><button type="button" className={'tryon-instore-select '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setProduct('')}}><Camera size={16}/> In-store garment</button></aside><section className="tryon-pro-main"><form onSubmit={submit}>
 
    <div className="tryon-inline-camera">
-    <div className={`tryon-inline-camera-stage${cameraExpanded?' is-expanded':''}`}>
-     <button type="button" className="tryon-camera-expand" aria-label={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} title={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} aria-pressed={cameraExpanded} onClick={()=>setCameraExpanded(value=>!value)}>{cameraExpanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
+    <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`tryon-inline-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
+     <button type="button" className={`tryon-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
      {generationBusy?<div className="tryon-generation-stage">
       {stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">

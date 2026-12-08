@@ -4,7 +4,7 @@ import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
  RotateCcw,ShoppingBag,X,LogIn,Settings,Image as ImageIcon,Sparkles,Heart,
- Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,Maximize2,Minimize2
+ Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal
 } from 'lucide-react';
 import './storefront.css';
 
@@ -22,10 +22,18 @@ function idempotencyKey(){
  if(window.crypto?.randomUUID)return window.crypto.randomUUID();
  return 'kiosk-'+Date.now()+'-'+Math.random().toString(16).slice(2);
 }
+const KIOSK_CAMERA_SIZE_KEY='menmozhi.kiosk.camera-size.v1';
+function readKioskCameraSize(){
+ try{
+  const value=JSON.parse(localStorage.getItem(KIOSK_CAMERA_SIZE_KEY)||'null');
+  if(value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>=240&&value.height>=220)return value;
+ }catch{}
+ return null;
+}
 
 export default function KioskExperience(){
  const token=useAuth(s=>s.token);
- const video=useRef(null);
+ const video=useRef(null),cameraStage=useRef(null);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
  const [selected,setSelected]=useState(null);
@@ -33,7 +41,8 @@ export default function KioskExperience(){
  const [stream,setStream]=useState(null);
  const [cameraError,setCameraError]=useState('');
  const [cameraBusy,setCameraBusy]=useState(false);
- const [cameraExpanded,setCameraExpanded]=useState(false);
+ const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false);
+ const [cameraSize,setCameraSize]=useState(readKioskCameraSize);
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -126,7 +135,21 @@ export default function KioskExperience(){
  },[stream,job?.status]);
 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
- useEffect(()=>{if(!cameraExpanded)return;const closeOnEscape=e=>{if(e.key==='Escape')setCameraExpanded(false)};window.addEventListener('keydown',closeOnEscape);return()=>window.removeEventListener('keydown',closeOnEscape)},[cameraExpanded]);
+ useEffect(()=>{
+  if(!cameraResizeEnabled||!cameraStage.current)return;
+  const node=cameraStage.current;
+  const persist=()=>{
+   const rect=node.getBoundingClientRect();
+   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
+   if(next.width<240||next.height<220)return;
+   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
+  };
+  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
+  observer?.observe(node);
+  node.addEventListener('pointerup',persist);
+  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
+ },[cameraResizeEnabled]);
 
  useEffect(()=>{
   if(!stream)return;
@@ -394,8 +417,8 @@ export default function KioskExperience(){
    </aside>
 
    <section className="kiosk-camera-column">
-    <div className={`kiosk-camera-stage${cameraExpanded?' is-expanded':''}`}>
-     <button type="button" className="kiosk-camera-expand" aria-label={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} title={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} aria-pressed={cameraExpanded} onClick={()=>setCameraExpanded(value=>!value)}>{cameraExpanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
+    <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`kiosk-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
+     <button type="button" className={`kiosk-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
      {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
