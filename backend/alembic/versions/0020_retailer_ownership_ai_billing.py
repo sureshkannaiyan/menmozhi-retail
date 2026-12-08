@@ -1,12 +1,12 @@
 """Add retailer ownership, optional branch inventory, COD and AI subscription ledger.
 
-Revision ID: 0020_retailer_ownership_ai_billing
+Revision ID: 0020_retailer_ai_billing
 Revises: 0019_commerce_history_issues
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0020_retailer_ownership_ai_billing"
+revision = "0020_retailer_ai_billing"
 down_revision = "0019_commerce_history_issues"
 branch_labels = None
 depends_on = None
