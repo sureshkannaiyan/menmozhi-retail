@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
 from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog
+from app.models.catalog import Product
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
@@ -382,6 +383,13 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
             raise HTTPException(400,'The staff member has branch access outside this retailer. Review branch access before reassignment.')
         target.retailer_id=tenant_id
         target.parent_user_id=tenant.id
+        # Re-home only unowned products created by this staff account; shared
+        # catalogue items owned by other users are left untouched.
+        db.query(Product).filter(
+            Product.created_by==target.id,
+            Product.retailer_id.is_(None),
+            Product.is_archived.is_(False)
+        ).update({Product.retailer_id:tenant_id,Product.updated_by:user.id},synchronize_session=False)
     if 'branch_ids' in payload:
         ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
         if user.role.code == 'admin':
