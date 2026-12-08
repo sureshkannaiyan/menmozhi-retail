@@ -96,21 +96,7 @@ export default function VirtualTryOn(){
   }finally{setHistoryLoading(false)}
  }
  useEffect(()=>{if(video.current&&stream){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}},[stream,camera]);
- useEffect(()=>{
-  if(!cameraResizeEnabled||!cameraStage.current)return;
-  const node=cameraStage.current;
-  const persist=()=>{
-   const rect=node.getBoundingClientRect();
-   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
-   if(next.width<240||next.height<220)return;
-   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
-   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
-  };
-  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
-  observer?.observe(node);
-  node.addEventListener('pointerup',persist);
-  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
- },[cameraResizeEnabled]);
+
  
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
