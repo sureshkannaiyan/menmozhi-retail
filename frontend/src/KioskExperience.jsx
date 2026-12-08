@@ -454,9 +454,9 @@ export default function KioskExperience(){
       <button type="button" className={'kiosk-mode-pill '+(outputMode==='single'?'chosen':'')} onClick={()=>setMode('single')}><CheckCircle2 size={15}/> Front View only</button>
       <button type="button" className={'kiosk-mode-pill '+(outputMode==='four'?'chosen':'')} onClick={()=>setMode('four')}><Layers size={15}/> Multiview</button>
      </div>
-     {outputMode==='four'&&<div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} onClick={()=>setCaptureTarget(view)}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div>}
+     {outputMode==='four'&&<div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} onClick={()=>{setCaptureTarget(view);setPreviewView(view);setShowCapturedPreview(!!photos[view])}}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div>}
      <div className="kiosk-capture-actions">
-      <button type="button" className="kiosk-capture-photo" onClick={()=>captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={17}/>{photos[currentView]?'Retake':'Capture'} {VIEW_LABEL[currentView]}</button>
+      <button type="button" className="kiosk-capture-photo" onClick={()=>photos[currentView]?retakeView(currentView):captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={17}/>{photos[currentView]?'Retake':'Capture'} {VIEW_LABEL[currentView]}</button>
       <button type="button" className="kiosk-tryon-action" onClick={submitTryOn} disabled={!consent?.ai_photo_processing||!sessionReady||missingViews.length>0||tryonBusy||isGenerating||!stream}><Sparkles size={18}/><b>{tryonBusy?'Preparing…':isGenerating?'Generating…':'TryOn Now'}</b><span>→</span></button>
      </div>
      {outputMode==='single'&&<small className="kiosk-capture-hint">{photos.front?'Front photo captured. Retake or press TryOn Now.':'Capture one front-facing photo before starting Try-On.'}</small>}
