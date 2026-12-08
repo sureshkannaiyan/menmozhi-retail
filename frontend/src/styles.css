@@ -2120,3 +2120,96 @@ body { overflow-x: hidden; }
 @media (min-width:901px) and (max-height:780px) and (orientation:landscape){
  .mm-kiosk-v2 .kiosk-layout{height:calc(100svh - 86px)!important}
 }
+
+
+/* Standard customer Try-On camera and capture controls now mirror the kiosk layout. */
+.tryon-pro .tryon-inline-camera-stage{
+ min-height:clamp(270px,40svh,470px)!important;
+ aspect-ratio:16/10!important;
+ border-radius:22px!important;
+ border:1px solid #cedbeb!important;
+ background:radial-gradient(ellipse at center,#9aafc2,#576a7f 70%,#334960)!important;
+ box-shadow:inset 0 0 0 7px rgba(255,255,255,.2)!important;
+}
+.tryon-pro .tryon-inline-camera-stage>video{object-fit:cover!important;object-position:center!important}
+.tryon-pro .tryon-customer-live-pill{top:12px!important;left:13px!important;padding:7px 11px!important;font-size:9px!important}
+.tryon-pro .tryon-customer-camera-guides{inset:10% 28%!important;opacity:.88}
+.tryon-pro .tryon-customer-camera-switch{
+ top:9px!important;right:9px!important;width:34px!important;height:34px!important;
+ border-radius:10px!important;background:rgba(10,28,48,.62)!important;
+}
+.tryon-pro .tryon-customer-camera-switch svg{width:16px!important;height:16px!important}
+.tryon-pro .tryon-camera-resize-toggle{right:49px!important}
+.tryon-pro .tryon-customer-capture-controls{
+ display:grid!important;gap:7px!important;margin:8px 0 11px!important;
+ padding:10px!important;border:1px solid #d7e4f4!important;
+ border-radius:15px!important;background:linear-gradient(145deg,#fff,#f3f8ff)!important;
+ box-shadow:0 7px 19px rgba(21,70,130,.07)!important;
+}
+.tryon-pro .tryon-customer-mode-actions{display:grid!important;grid-template-columns:1fr 1fr!important;gap:7px!important}
+.tryon-pro .tryon-customer-mode-actions .kiosk-mode-pill{
+ min-height:39px!important;display:flex!important;align-items:center!important;justify-content:center!important;
+ gap:7px!important;padding:6px 9px!important;border:1px solid #c5d9f2!important;
+ border-radius:10px!important;background:linear-gradient(145deg,#fff,#eaf3ff)!important;
+ color:#173c77!important;font-size:11px!important;font-weight:850!important;
+}
+.tryon-pro .tryon-customer-mode-actions .kiosk-mode-pill.chosen{
+ border-color:#1769e7!important;background:linear-gradient(100deg,#0d69ee,#3449d6)!important;color:#fff!important;
+ box-shadow:0 5px 13px rgba(28,91,205,.18)!important;
+}
+.tryon-pro .tryon-customer-view-steps{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:5px!important}
+.tryon-pro .tryon-customer-view-steps button{
+ min-width:0!important;min-height:31px!important;display:flex!important;align-items:center!important;
+ justify-content:center!important;gap:4px!important;padding:4px 3px!important;
+ border:1px solid #c5d9f2!important;border-radius:8px!important;background:#f6faff!important;
+ color:#45658a!important;font-size:9px!important;font-weight:850!important;white-space:nowrap!important;
+}
+.tryon-pro .tryon-customer-view-steps button.active{border-color:#0a68e7!important;background:#e7f2ff!important;color:#0759c9!important}
+.tryon-pro .tryon-customer-view-steps button.done{border-color:#9edbc8!important;background:#edfff8!important;color:#087e62!important}
+.tryon-pro .tryon-customer-view-steps button span{display:grid;place-items:center;flex:0 0 17px;width:17px;height:17px;border-radius:50%;background:#deebff;font-size:8px}
+.tryon-pro .tryon-customer-capture-actions{
+ display:grid!important;grid-template-columns:minmax(105px,.86fr) minmax(105px,.86fr) minmax(0,1.35fr)!important;
+ gap:7px!important;min-width:0!important;
+}
+.tryon-pro .tryon-customer-capture-actions .kiosk-capture-photo,
+.tryon-pro .tryon-customer-capture-actions .tryon-customer-upload,
+.tryon-pro .tryon-customer-capture-actions .kiosk-tryon-action{
+ min-width:0!important;min-height:42px!important;display:flex!important;align-items:center!important;
+ justify-content:center!important;gap:6px!important;padding:7px 8px!important;
+ border-radius:11px!important;font-size:10px!important;font-weight:900!important;white-space:nowrap!important;
+}
+.tryon-pro .tryon-customer-capture-actions .kiosk-capture-photo{
+ border:1px solid #0e9d77!important;background:linear-gradient(110deg,#0dba8f,#07966d)!important;color:#fff!important;
+}
+.tryon-pro .tryon-customer-capture-actions .tryon-customer-upload{
+ border:1px solid #c5dbf4!important;background:#edf5ff!important;color:#1459b3!important;
+}
+.tryon-pro .tryon-customer-capture-actions .kiosk-tryon-action{
+ border:0!important;background:linear-gradient(102deg,#04bde9,#0759ef 52%,#6517e9)!important;
+ color:#fff!important;box-shadow:0 6px 16px rgba(18,73,221,.2)!important;
+}
+.tryon-pro .tryon-customer-capture-actions button:disabled{opacity:.45!important;cursor:not-allowed!important}
+.tryon-pro .tryon-customer-capture-hint{display:block;color:#7189a7!important;font-size:9px!important;line-height:1.3!important;text-align:center!important}
+.tryon-pro .tryon-customer-photos-card{margin-top:0!important}
+.tryon-pro .tryon-customer-capture-item{grid-template-columns:38px minmax(0,1fr) auto!important;align-items:center!important}
+.tryon-pro .tryon-capture-state{
+ display:inline-flex;align-items:center;justify-content:center;min-width:58px;padding:5px 8px;
+ border:1px solid #d8e2ef;border-radius:20px;background:#f3f6fa;color:#6e8299;
+ font-size:9px;font-weight:850;
+}
+.tryon-pro .tryon-capture-state.ready{border-color:#a8e2d2;background:#eafff7;color:#087e62}
+@media(max-width:760px){
+ .tryon-pro .tryon-inline-camera-stage{min-height:clamp(230px,37svh,390px)!important;aspect-ratio:4/3!important}
+ .tryon-pro .tryon-customer-capture-controls{padding:8px!important;gap:6px!important}
+ .tryon-pro .tryon-customer-capture-actions{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
+ .tryon-pro .tryon-customer-capture-actions .kiosk-tryon-action{grid-column:1/-1!important;min-height:45px!important}
+ .tryon-pro .tryon-customer-mode-actions .kiosk-mode-pill{min-height:36px!important;font-size:10px!important}
+ .tryon-pro .tryon-customer-view-steps button{font-size:8px!important}
+ .tryon-pro .tryon-capture-list{max-height:none!important}
+}
+@media(max-width:420px){
+ .tryon-pro .tryon-customer-capture-actions .kiosk-capture-photo,
+ .tryon-pro .tryon-customer-capture-actions .tryon-customer-upload{font-size:9px!important;padding-inline:5px!important}
+ .tryon-pro .tryon-customer-capture-item{grid-template-columns:34px minmax(0,1fr) auto!important;gap:5px!important}
+ .tryon-pro .tryon-capture-state{min-width:50px;padding:4px 6px;font-size:8px}
+}
