@@ -356,7 +356,7 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         raise HTTPException(404,'Account not found')
     if user.role.code == "admin" and target.role.code == "admin" and target.parent_user_id != user.id:
         raise HTTPException(404,'Retailer account not found')
-    before={"full_name":target.full_name,"phone":target.phone,"is_active":target.is_active}
+    before={"full_name":target.full_name,"phone":target.phone,"is_active":target.is_active,"retailer_id":target.retailer_id,"parent_user_id":target.parent_user_id}
     payload=data.model_dump(exclude_unset=True)
     if 'full_name' in payload: target.full_name=payload['full_name']
     if 'phone' in payload: target.phone=payload['phone']
@@ -388,6 +388,7 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         db.query(Product).filter(
             Product.created_by==target.id,
             Product.retailer_id.is_(None),
+            Product.is_published.is_(False),
             Product.is_archived.is_(False)
         ).update({Product.retailer_id:tenant_id,Product.updated_by:user.id},synchronize_session=False)
     if 'branch_ids' in payload:
