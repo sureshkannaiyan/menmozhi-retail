@@ -1,5 +1,5 @@
 import React from 'react';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
@@ -26,7 +26,8 @@ const KIOSK_CAMERA_SIZE_KEY='menmozhi.kiosk.camera-size.v1';
 function readKioskCameraSize(){
  try{
   const value=JSON.parse(localStorage.getItem(KIOSK_CAMERA_SIZE_KEY)||'null');
-  if(value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>=240&&value.height>=220)return value;
+  if(value&&Number.isFinite(value.widthPercent)&&Number.isFinite(value.height))return {widthPercent:Math.max(55,Math.min(100,value.widthPercent)),height:Math.max(220,Math.min(620,value.height))};
+  if(value&&Number.isFinite(value.height))return {widthPercent:100,height:Math.max(220,Math.min(620,value.height))};
  }catch{}
  return null;
 }
@@ -41,8 +42,9 @@ export default function KioskExperience(){
  const [stream,setStream]=useState(null);
  const [cameraError,setCameraError]=useState('');
  const [cameraBusy,setCameraBusy]=useState(false);
- const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false);
+ const [cameraSizeOpen,setCameraSizeOpen]=useState(false);
  const [cameraSize,setCameraSize]=useState(readKioskCameraSize);
+ const [showCapturedPreview,setShowCapturedPreview]=useState(false),[previewView,setPreviewView]=useState('front');
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -51,6 +53,8 @@ export default function KioskExperience(){
  const [outputMode,setOutputMode]=useState('single');
  const [captureTarget,setCaptureTarget]=useState('front');
  const [photos,setPhotos]=useState({});
+ const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
+ useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
  const [cartCount,setCartCount]=useState(()=>readLocalArray('menmozhi_shop_cart').reduce((n,x)=>n+Number(x.quantity||0),0));
  const [wishlist,setWishlist]=useState(()=>readLocalArray('menmozhi_shop_wishlist'));
  const [loading,setLoading]=useState(true);
@@ -135,21 +139,7 @@ export default function KioskExperience(){
  },[stream,job?.status]);
 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
- useEffect(()=>{
-  if(!cameraResizeEnabled||!cameraStage.current)return;
-  const node=cameraStage.current;
-  const persist=()=>{
-   const rect=node.getBoundingClientRect();
-   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
-   if(next.width<240||next.height<220)return;
-   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
-   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
-  };
-  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
-  observer?.observe(node);
-  node.addEventListener('pointerup',persist);
-  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
- },[cameraResizeEnabled]);
+
 
  useEffect(()=>{
   if(!stream)return;
