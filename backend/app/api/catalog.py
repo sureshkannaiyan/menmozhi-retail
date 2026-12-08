@@ -138,6 +138,8 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
     require(user,db,'category.manage');c=db.get(Category,category_id)
     if not c: raise HTTPException(404,'Category not found')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
+    if data.parent_id and db.scalar(select(Category.id).where(Category.parent_id==category_id)):
+        raise HTTPException(400,'A main category with subcategories cannot itself become a subcategory')
     if data.parent_id:
         parent=db.get(Category,data.parent_id)
         if not parent: raise HTTPException(400,'Parent category not found')
