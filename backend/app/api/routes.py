@@ -5,7 +5,7 @@ from hashlib import sha256
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from sqlalchemy import select, func, or_
 from redis import Redis
 from rq import Queue
@@ -19,7 +19,7 @@ from app.api.deps import current_user, allow_roles, has_permission, allowed_bran
 from app.services.realtime import publish_event, redis_event_stream
 from app.services.device_analytics import classify_device_type
 router=APIRouter()
-def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=u.role.code,is_active=u.is_active)
+def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=(u.role.code if u.role else 'unassigned'),is_active=u.is_active)
 def audit(db, actor, action, typ, rid=None, before=None, after=None, request=None):
     db.add(AuditLog(actor_user_id=actor.id if actor else None,action=action,resource_type=typ,resource_id=rid,before_data=before,after_data=after,ip_address=request.client.host if request and request.client else None))
 def send_email(to_email: str, subject: str, body: str, html: str | None = None):
@@ -291,7 +291,7 @@ def list_roles(user: User = Depends(allow_roles('admin','super_admin')), db: Ses
 @router.get('/users')
 def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     rows=[]
-    user_query=select(User).order_by(User.created_at.desc())
+    user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
     if user.role.code == 'admin':
         tenant_id=user.retailer_id or user.id
         user_query=user_query.where(User.id!=user.id,or_(User.retailer_id==tenant_id,User.parent_user_id==user.id))
