@@ -297,7 +297,7 @@ def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=
     for u in db.scalars(user_query).all():
         branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==u.id)).all())
         overrides=db.execute(select(Permission.code,UserPermission.granted).join(UserPermission,UserPermission.permission_id==Permission.id).where(UserPermission.user_id==u.id)).all()
-        rows.append({**user_out(u).model_dump(),"phone":u.phone,"is_verified":u.is_verified,"branch_ids":branch_ids,"permission_overrides":[{"code":c,"granted":g} for c,g in overrides]})
+        rows.append({**user_out(u).model_dump(),"phone":u.phone,"is_verified":u.is_verified,"branch_ids":branch_ids,"retailer_id":u.retailer_id,"parent_user_id":u.parent_user_id,"permission_overrides":[{"code":c,"granted":g} for c,g in overrides]})
     return rows
 
 @router.post('/users')
