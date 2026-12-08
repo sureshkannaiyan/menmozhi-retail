@@ -5,7 +5,7 @@ from uuid import uuid4
 import hashlib, hmac, json, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -47,6 +47,35 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   unit_price=money(unit_price) if unit_price is not None else None,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
+
+def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
+ """Lock and allocate a requested quantity across active branch stock rows."""
+ query=select(Inventory).outerjoin(Branch,Branch.id==Inventory.branch_id).where(
+  Inventory.product_id==product_id,
+  Inventory.variant_id==variant_id,
+  Inventory.quantity>Inventory.reserved_quantity,
+ )
+ if preferred_branch_id:
+  query=query.where(Inventory.branch_id==preferred_branch_id)
+ else:
+  query=query.where(or_(Inventory.branch_id.is_(None),Branch.is_active.is_(True)))
+ rows=db.scalars(query.order_by(func.coalesce(Branch.name,'').asc(),Inventory.updated_at.desc()).with_for_update()).all()
+ remaining=int(quantity)
+ allocations=[]
+ for inventory in rows:
+  available=max(0,int(inventory.quantity or 0)-int(inventory.reserved_quantity or 0))
+  if not available:
+   continue
+  take=min(remaining,available)
+  if take:
+   allocations.append((inventory,take))
+   remaining-=take
+  if remaining==0:
+   break
+ if remaining:
+  raise HTTPException(409,'Insufficient stock across available branches for this product; reduce the quantity or remove the item')
+ return allocations
+
 
 def record_order_activity(db,order,event_type,extra_data=None):
  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
@@ -260,18 +289,9 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
  if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
  seller_id=next(iter(seller_ids),None)
- db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; branch_id=data.get('branch_id')
- if branch_id:
-  if not db.scalar(select(Branch.id).where(Branch.id==branch_id,Branch.is_active.is_(True))): raise HTTPException(400,'Select an active delivery branch')
- else:
-  candidates=db.scalars(select(Branch.id).where(Branch.is_active.is_(True)).order_by(Branch.name)).all()
-  for candidate in candidates:
-   available_for_all=True
-   for ci in cart:
-    stock=db.scalar(select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==ci.product_id,Inventory.variant_id==ci.variant_id,Inventory.branch_id==candidate)) or 0
-    if int(stock)<ci.quantity: available_for_all=False; break
-   if available_for_all: branch_id=candidate; break
-  if not branch_id: raise HTTPException(409,'Your cart is not available together at one branch. Choose a branch or update quantities.')
+ db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
+ if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
+  raise HTTPException(400,'Select an active delivery branch')
  for ci in cart:
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
@@ -279,19 +299,26 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   if seller_id and p.retailer_id not in (seller_id,None): raise HTTPException(409,'Cart products must belong to one retailer')
   if method=='cod' and not bool(p.cod_enabled): raise HTTPException(400,f'Cash on Delivery is disabled for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
-  invq=select(Inventory).where(Inventory.product_id==p.id,Inventory.variant_id==ci.variant_id,Inventory.quantity-Inventory.reserved_quantity>=ci.quantity).with_for_update()
-  invq=invq.where(Inventory.branch_id==branch_id)
-  inv=db.scalar(invq.order_by(Inventory.updated_at.desc()))
-  if not inv: raise HTTPException(409,f'Insufficient stock for {p.name}; update your cart')
+  try:
+   allocations=allocate_inventory_across_branches(db,p.id,ci.variant_id,ci.quantity,preferred_branch_id)
+  except HTTPException as exc:
+   if exc.status_code==409:
+    raise HTTPException(409,f'Insufficient stock for {p.name} across available branches; update the quantity or remove this item')
+   raise
   line=price*ci.quantity; tax=(line*Decimal(str(p.tax_rate))/Decimal('100')).quantize(CENT)
-  subtotal+=line; tax_total+=tax; lines.append((ci,p,v,inv,price,tax,line))
+  subtotal+=line; tax_total+=tax; lines.append((ci,p,v,allocations,price,tax,line))
+ fulfilment_branch_ids={inv.branch_id for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations if inv.branch_id}
+ has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
+ order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=data.get('notes'))
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=data.get('notes'))
  db.add(order); db.flush()
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
- for ci,p,v,inv,price,tax,line in lines:
+ for ci,p,v,allocations,price,tax,line in lines:
   db.add(RetailOrderItem(order_id=order.id,product_id=p.id,variant_id=v.id if v else None,sku=v.sku if v else p.sku,product_name=p.name,quantity=ci.quantity,unit_price=price,tax_rate=p.tax_rate,tax_amount=tax,line_total=line+tax))
-  inv.reserved_quantity+=ci.quantity; db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inv.id,quantity=ci.quantity,status='reserved'))
+  for inventory,allocated_qty in allocations:
+   inventory.reserved_quantity+=allocated_qty
+   db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inventory.id,quantity=allocated_qty,status='reserved'))
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
