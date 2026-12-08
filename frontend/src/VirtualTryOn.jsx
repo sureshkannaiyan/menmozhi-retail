@@ -252,7 +252,7 @@ export default function VirtualTryOn(){
   catch(e){setError(e.response?.data?.detail||'Unable to check the generation status. Please retry.')}
   finally{setCheckingStatus(false)}
  }
- function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);setError('')}
+ function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);setTarget('front');setError('')}
  async function acceptPhotoConsent(){
   setGuestBusy(true);setError('');
   try{
@@ -384,6 +384,7 @@ export default function VirtualTryOn(){
    <div className="tryon-inline-camera">
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`tryon-inline-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`tryon-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
+     {stream&&camera&&!generationBusy&&job?.status!=='succeeded'&&job?.status!=='failed'&&<button className="kiosk-camera-switch tryon-customer-camera-switch" type="button" onClick={switchCamera} title="Switch camera" aria-label="Switch camera"><RotateCcw size={18}/></button>}
      {generationBusy?<div className="tryon-generation-stage">
       {stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">
@@ -394,23 +395,32 @@ export default function VirtualTryOn(){
       <div className="tryon-generation-caption"><span className="tryon-generation-spinner"><Sparkles size={24}/></span><b>{job.status==='queued'?'Preparing your fitting room':'Creating your look'}</b><small>{job.provider_stage==='request_started'?'Applying the visible garment and refining fabric details':'Scanning the customer view and fitting the selected item'}</small><em>{job.provider_current_view?LABEL[job.provider_current_view]||job.provider_current_view:'Virtual Try-On in progress'}</em></div>
      </div>:job?.status==='succeeded'?Object.keys(resultSources).length>0?<div className={Object.keys(resultSources).length===1?'tryon-stage-results single':'tryon-stage-results multi'}>{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{LABEL[view]||view}</b><img src={url} alt={(LABEL[view]||view)+' virtual try-on result'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={()=>shareResult(view,url)}><Share2 size={13}/> Share</button></div></article>)}</div>:<div className="tryon-stage-loading"><RefreshCw size={28} className="spin"/><b>Loading your fitting preview…</b></div>
      :job?.status==='failed'?<div className="tryon-stage-failed"><AlertCircle size={30}/><b>We couldn't complete this fitting</b><span>{job.error||'Please retry your fitting.'}</span><button type="button" onClick={retryCurrent}>Try again</button></div>
-     :stream&&camera?<><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="tryon-inline-live on"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="tryon-physical-camera-tip"><b>In-store garment</b><span>Hold the garment close to the area where you would wear it. Keep your face and the complete item visible in the same frame.</span></div>}</>
+     :stream&&camera?<><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="kiosk-live-pill tryon-customer-live-pill"><i/> LIVE CAMERA</span><div className="kiosk-camera-guides tryon-customer-camera-guides" aria-hidden="true"><i/></div>{source==='physical'&&<div className="tryon-physical-camera-tip"><b>In-store garment</b><span>Hold the garment close to the area where you would wear it. Keep your face and the complete item visible in the same frame.</span></div>}</>
      :previewUrls[target]||previewUrls.front?<img src={previewUrls[target]||previewUrls.front} alt="Customer camera preview"/>
      :<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>{source==='physical'?'Allow camera access in your browser, then stand in frame holding the garment where it would be worn.':'Allow camera access in your browser to start the live fitting preview.'}</span></div>}
     </div>
-    <div className="tryon-inline-camera-actions"><span>Capture target: <b>{LABEL[target]}</b></span>{job?.status==='succeeded'&&Object.keys(resultSources).length>0?<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button>:<button type="button" className="tryon-switch-camera-btn" onClick={switchCamera} disabled={!stream}><RotateCcw size={15}/> Switch camera</button>}</div>
+    <div className="tryon-inline-camera-actions"><span>Selected view: <b>{LABEL[target]}</b></span>{job?.status==='succeeded'&&Object.keys(resultSources).length>0&&<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button>}</div>
    </div>
-   <div className="tryon-pro-card"><div className="tryon-section-head"><span className="tryon-step-no">02</span><div><h2>Capture your photos</h2><p>Choose the angles you want to preview. For in-store garments, hold the item visibly in-frame for each angle.</p></div></div>
-    <div className="tryon-view-options tryon-output-mode">
-     <button type="button" className={outputMode==='single'?'chosen':''} onClick={()=>setViewMode('single')}><CheckCircle2 size={16}/> Front View only</button>
-     <button type="button" className={outputMode==='four'?'chosen':''} onClick={()=>setViewMode('four')}><Layers size={16}/> Multiview</button>
+   <div className="tryon-customer-capture-controls">
+    <div className="tryon-customer-mode-actions">
+     <button type="button" className={`kiosk-mode-pill ${outputMode==='single'?'chosen':''}`} onClick={()=>setViewMode('single')}><CheckCircle2 size={15}/> Front View only</button>
+     <button type="button" className={`kiosk-mode-pill ${outputMode==='four'?'chosen':''}`} onClick={()=>setViewMode('four')}><Layers size={15}/> Multiview</button>
     </div>
-    <p className="tryon-mode-hint">{outputMode==='single'?'One generated image using your front-facing photo. For an in-store garment, hold the item in-frame.':'Four separately generated images using your front, back, left and right photos. Hold the item in-frame for every angle.'}</p>
-    <div className="tryon-capture-list">{views.map(view=><div className="tryon-capture-item" key={view}><div className="tryon-capture-thumb">{previewUrls[view]?<img src={previewUrls[view]} alt={`${LABEL[view]} original photo`}/>:<Camera size={21}/>}</div><div className="tryon-capture-meta"><b>{LABEL[view]}</b><span>{photos[view]?(photos[view].name||'Photo ready to submit'):'No photo yet'}</span></div><button type="button" className={photos[view]?'tryon-retake-btn':'tryon-capture-btn'} onClick={()=>capture(view)}><Camera size={16}/>{photos[view]?'Retake':'Capture'}</button><button type="button" className="tryon-upload-btn" onClick={()=>uploadInputs.current[view]?.click()}><Upload size={15}/> Upload</button><input ref={el=>{uploadInputs.current[view]=el}} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],view);e.target.value=''}}/></div>)}</div>
+    {outputMode==='four'&&<div className="kiosk-view-steps tryon-customer-view-steps">{views.map((view,index)=><button type="button" key={view} className={target===view?'active':photos[view]?'done':''} onClick={()=>setTarget(view)}><span>{photos[view]?<CheckCircle2 size={12}/>:index+1}</span>{LABEL[view]}</button>)}</div>}
+    <div className="tryon-customer-capture-actions">
+     <button type="button" className="kiosk-capture-photo" onClick={()=>capture(target)} disabled={!stream||!camera||generationBusy||busy}><Camera size={17}/>{photos[target]?'Retake':'Capture'} {LABEL[target]}</button>
+     <button type="button" className="tryon-customer-upload" onClick={()=>uploadInputs.current[target]?.click()} disabled={generationBusy||busy}><Upload size={16}/> Upload {LABEL[target]}</button>
+     <button type="submit" className="kiosk-tryon-action" disabled={busy||!allowed||!consentLoaded||!captured||!usage||generationBusy}>{busy?<RefreshCw className="spin" size={17}/>:<Sparkles size={18}/>}<b>{busy?'Preparing…':'TryOn Now'}</b><span>→</span></button>
+    </div>
+    <small className="tryon-customer-capture-hint">{completed} of {views.length} {views.length===1?'view':'views'} captured. {photos[target]?'Retake or upload this view, or start Try-On.':'Select the angle, then capture or upload a photo.'}</small>
+   </div>
+   <div className="tryon-pro-card tryon-customer-photos-card">
+    <div className="tryon-section-head"><span className="tryon-step-no">02</span><div><h2>Your captured views</h2><p>Capture or upload the selected angles before starting your fitting.</p></div></div>
+    <div className="tryon-capture-list">{views.map(view=><div className="tryon-capture-item tryon-customer-capture-item" key={view}><div className="tryon-capture-thumb">{previewUrls[view]?<img src={previewUrls[view]} alt={`${LABEL[view]} original photo`}/>:<Camera size={21}/>}</div><div className="tryon-capture-meta"><b>{LABEL[view]}</b><span>{photos[view]?(photos[view].name||'Photo ready to submit'):'No photo yet'}</span></div><span className={`tryon-capture-state ${photos[view]?'ready':''}`}>{photos[view]?'Ready':'Pending'}</span><input ref={el=>{uploadInputs.current[view]=el}} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],view);e.target.value=''}}/></div>)}</div>
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
    {error&&<div className="tryon-error d-flex align-items-center gap-2" role="alert"><AlertCircle size={18}/><span className="flex-grow-1">{String(error)}</span><button type="button" className="btn-close btn-close-white flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
-   <button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button>
+   
   </form></section>
   <aside className="tryon-pro-side">
    <div className="tryon-pro-card tryon-output-card">
