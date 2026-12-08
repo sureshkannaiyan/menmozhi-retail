@@ -34,8 +34,6 @@ export default function CategoryWorkspace(){
   finally{setLoading(false);}
  }
  useEffect(()=>{load()},[includeInactive]);
- const rootRows=rows.filter(row=>!row.parent_id);
- const childrenFor=id=>rows.filter(row=>row.parent_id===id);
 
  function create(){
   setEditing(null);setForm(EMPTY);setError('');setNotice('');setOpen(true);
@@ -84,23 +82,11 @@ export default function CategoryWorkspace(){
     <label className="d-flex align-items-center gap-2 small text-muted"><input type="checkbox" checked={includeInactive} onChange={e=>setIncludeInactive(e.target.checked)}/> Show inactive</label>
    </div>
    <div className="category-list">
-    {rootRows.map(row=><div className="category-tree-group" key={row.id}>
-     <div className="category-row category-row-main">
-      <div className="category-row-icon"><FolderTree size={18}/></div>
-      <div className="category-row-info"><b>{row.name}</b><span>{row.slug} · Main category</span></div>
-      <span className={`status-chip ${row.is_active===false?'muted-chip':''}`}>{row.is_active===false?'Inactive':'Active'}</span>
-      <button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>edit(row)}><Edit3 size={14}/> Edit</button>
-     </div>
-     {childrenFor(row.id).map(child=><div className="category-row category-row-child" key={child.id}>
-      <div className="category-row-icon"><Tags size={16}/></div>
-      <div className="category-row-info"><b>{child.name}</b><span>{child.slug} · Subcategory of {row.name}</span></div>
-      <span className={`status-chip ${child.is_active===false?'muted-chip':''}`}>{child.is_active===false?'Inactive':'Active'}</span>
-      <button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>edit(child)}><Edit3 size={14}/> Edit</button>
-     </div>)}
-    </div>)}
-    {rows.filter(row=>row.parent_id&&!rows.some(parent=>parent.id===row.parent_id)).map(row=><div className="category-row" key={row.id}>
-     <div className="category-row-icon"><Tags size={16}/></div><div className="category-row-info"><b>{row.name}</b><span>{row.slug} · Parent category unavailable</span></div>
-     <span className="status-chip muted-chip">Needs review</span><button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>edit(row)}><Edit3 size={14}/> Edit</button>
+    {rows.map(row=><div className="category-row" key={row.id}>
+     <div className="category-row-icon"><Tags size={18}/></div>
+     <div className="category-row-info"><b>{row.name}</b><span>{row.slug}</span></div>
+     <span className={`status-chip ${row.is_active===false?'muted-chip':''}`}>{row.is_active===false?'Inactive':'Active'}</span>
+     <button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>edit(row)}><Edit3 size={14}/> Edit</button>
     </div>)}
     {!rows.length&&<div className="text-center text-muted py-5">{loading?'Loading categories…':'No categories found. Add your first category.'}</div>}
    </div>
@@ -115,7 +101,7 @@ export default function CategoryWorkspace(){
      <label>Description<textarea className="form-control" rows="3" value={form.description} onChange={e=>setForm(v=>({...v,description:e.target.value}))} placeholder="Optional category description"/></label>
      <div className="row g-3">
       <div className="col-sm-6"><label>Sort order<input className="form-control" type="number" step="1" value={form.sort_order} onChange={e=>setForm(v=>({...v,sort_order:e.target.value}))}/></label></div>
-      <div className="col-sm-6"><label>Parent category <small className="text-muted">Choose a main category to create a subcategory</small><select className="form-select" value={form.parent_id} onChange={e=>setForm(v=>({...v,parent_id:e.target.value}))}><option value="">No parent · Main category</option>{rootRows.filter(r=>r.id!==editing?.id).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>
+      <div className="col-sm-6"><label>Parent category<select className="form-select" value={form.parent_id} onChange={e=>setForm(v=>({...v,parent_id:e.target.value}))}><option value="">No parent</option>{rows.filter(r=>r.id!==editing?.id).map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label></div>
      </div>
      <label className="category-active-toggle"><input type="checkbox" checked={form.is_active} onChange={e=>setForm(v=>({...v,is_active:e.target.checked}))}/> Category is active and selectable in the catalogue</label>
      <footer className="category-editor-actions"><button type="button" className="btn btn-light" onClick={close} disabled={busy}>Cancel</button><button className="btn btn-primary" disabled={busy||!form.name.trim()}>{busy?'Saving…':editing?'Save changes':'Create category'}</button></footer>

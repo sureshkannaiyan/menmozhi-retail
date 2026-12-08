@@ -104,11 +104,9 @@ def product_dict(p, db):
     imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id,ProductVariant.is_active.is_(True))).all()
     category=db.get(Category,p.category_id) if p.category_id else None
-    parent_category=db.get(Category,category.parent_id) if category and category.parent_id else None
-    category_path=f'{parent_category.name} > {category.name}' if parent_category and category else (category.name if category else None)
     stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
     stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'category_parent_name':parent_category.name if parent_category else None,'category_path':category_path,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
 def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -119,17 +117,13 @@ def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Se
     else:
         query=query.where(Category.is_active.is_(True))
     rows=db.scalars(query.order_by(Category.sort_order,Category.name)).all()
-    parents={r.id:r for r in rows}
-    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'parent_name':parents[c.parent_id].name if c.parent_id in parents else None,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active} for c in rows]
+    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active} for c in rows]
 
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'category.manage')
     if db.scalar(select(Category).where(Category.slug==data.slug)): raise HTTPException(409,'Category slug already exists')
-    if data.parent_id:
-        parent=db.get(Category,data.parent_id)
-        if not parent: raise HTTPException(400,'Parent category not found')
-        if parent.parent_id is not None: raise HTTPException(400,'Subcategories can only be nested one level below a main category')
+    if data.parent_id and not db.get(Category,data.parent_id): raise HTTPException(400,'Parent category not found')
     c=Category(**data.model_dump());db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id}
 
@@ -138,12 +132,6 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
     require(user,db,'category.manage');c=db.get(Category,category_id)
     if not c: raise HTTPException(404,'Category not found')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
-    if data.parent_id and db.scalar(select(Category.id).where(Category.parent_id==category_id)):
-        raise HTTPException(400,'A main category with subcategories cannot itself become a subcategory')
-    if data.parent_id:
-        parent=db.get(Category,data.parent_id)
-        if not parent: raise HTTPException(400,'Parent category not found')
-        if parent.parent_id is not None: raise HTTPException(400,'Subcategories can only be nested one level below a main category')
     if db.scalar(select(Category).where(Category.slug==data.slug,Category.id!=category_id)): raise HTTPException(409,'Category slug already exists')
     before={'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
     for k,v in data.model_dump().items(): setattr(c,k,v)
@@ -171,9 +159,7 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
                                   Product.barcode.ilike(f'%{term}%'),Product.brand.ilike(f'%{term}%'),
                                   Product.description.ilike(f'%{term}%'),category_match,
                                   Product.id==term,variant_match))
-    if category_id:
-        child_ids=select(Category.id).where(Category.parent_id==category_id)
-        query=query.where(or_(Product.category_id==category_id,Product.category_id.in_(child_ids)))
+    if category_id: query=query.where(Product.category_id==category_id)
     if status and user.role.code!='customer': query=query.where(Product.status==status)
     if brand: query=query.where(Product.brand.ilike(f'%{brand}%'))
     if min_price is not None: query=query.where(Product.selling_price>=min_price)
