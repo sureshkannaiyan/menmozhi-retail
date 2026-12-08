@@ -33,7 +33,7 @@ function readKioskCameraSize(){
 
 export default function KioskExperience(){
  const token=useAuth(s=>s.token);
- const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
+ const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
  const [selected,setSelected]=useState(null);
@@ -43,6 +43,7 @@ export default function KioskExperience(){
  const [cameraBusy,setCameraBusy]=useState(false);
  const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false);
  const [cameraSize,setCameraSize]=useState(readKioskCameraSize);
+ const cameraSizeRef=useRef(cameraSize);
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -441,7 +442,7 @@ export default function KioskExperience(){
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`kiosk-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`kiosk-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
      <button type="button" className="kiosk-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
-     {cameraResizeEnabled&&<button type="button" className="kiosk-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>
+     {cameraResizeEnabled&&<button type="button" className="kiosk-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>}
      {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
