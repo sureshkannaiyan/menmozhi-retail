@@ -2120,3 +2120,225 @@ body { overflow-x: hidden; }
 @media (min-width:901px) and (max-height:780px) and (orientation:landscape){
  .mm-kiosk-v2 .kiosk-layout{height:calc(100svh - 86px)!important}
 }
+
+
+/* Customer Virtual Try-On camera and controls: align with the in-store kiosk UI. */
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera{
+ width:100%;
+ min-width:0;
+ margin:8px 0 10px;
+ padding:8px;
+ border:1px solid #b9d5f5;
+ border-radius:18px;
+ background:linear-gradient(145deg,#f5faff,#e7f2ff);
+ box-shadow:0 8px 24px rgba(24,78,143,.1);
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-stage{
+ position:relative;
+ width:100%;
+ max-width:100%!important;
+ max-height:48svh!important;
+ min-width:0;
+ min-height:clamp(260px,38svh,390px);
+ aspect-ratio:16/9;
+ overflow:hidden;
+ box-sizing:border-box;
+ border:1px solid #cedbeb;
+ border-radius:18px;
+ background:#071b32;
+ box-shadow:inset 0 0 0 5px rgba(255,255,255,.12);
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-stage>video,
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-stage>img{
+ width:100%!important;
+ height:100%!important;
+ max-width:100%!important;
+ max-height:100%!important;
+ object-fit:contain!important;
+ object-position:center!important;
+ background:#071b32;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-live{
+ top:12px;
+ left:12px;
+ padding:7px 10px;
+ border:1px solid rgba(255,255,255,.15);
+ border-radius:20px;
+ background:rgba(8,25,46,.78);
+ color:#fff;
+ font-size:9px;
+ font-weight:900;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-live.on i{
+ background:#12e0aa;
+ box-shadow:0 0 9px #12e0aa;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-camera-resize-toggle{
+ top:10px;
+ right:10px;
+ width:36px;
+ height:36px;
+ border:1px solid rgba(255,255,255,.55);
+ border-radius:11px;
+ background:rgba(7,28,52,.72);
+ color:#fff;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-actions{
+ min-height:38px;
+ padding:4px 3px 0;
+ color:#6d87a5;
+ font-size:10px;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-actions>button{
+ min-height:36px;
+ padding:7px 13px;
+ border:1px solid #1465dc;
+ border-radius:11px;
+ background:linear-gradient(105deg,#1477ed,#1748c8);
+ color:#fff;
+ font-size:10px;
+ font-weight:900;
+ box-shadow:0 5px 13px rgba(38,93,203,.18);
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-view-options{
+ display:grid;
+ grid-template-columns:1fr 1fr;
+ gap:7px;
+ margin:0 0 7px;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-view-options button{
+ min-width:0;
+ min-height:38px;
+ padding:7px 10px;
+ border:1px solid #d4e2f2;
+ border-radius:10px;
+ background:#fff;
+ color:#466482;
+ font-size:11px;
+ font-weight:850;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-view-options button.chosen{
+ border:1px solid #79b0e6;
+ background:linear-gradient(110deg,#eaf5ff,#f5faff);
+ color:#155b9d;
+ box-shadow:inset 0 0 0 1px rgba(21,103,184,.06);
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-item{
+ display:grid;
+ grid-template-columns:48px minmax(0,1fr) auto auto;
+ align-items:center;
+ gap:8px;
+ min-width:0;
+ padding:7px;
+ border:1px solid #dce8f6;
+ border-radius:12px;
+ background:linear-gradient(110deg,#fbfdff,#f0f6ff);
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-thumb{
+ width:42px;
+ height:42px;
+ border:1px solid #d9e6f4;
+ border-radius:10px;
+ background:#edf5ff;
+ color:#8aa6c3;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-meta{
+ display:grid;
+ min-width:0;
+ gap:2px;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-meta b{
+ color:#284e78;
+ font-size:11px;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-meta span{
+ overflow:hidden;
+ color:#7d92aa;
+ font-size:9px;
+ text-overflow:ellipsis;
+ white-space:nowrap;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-btn,
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-retake-btn,
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-upload-btn{
+ display:inline-flex;
+ align-items:center;
+ justify-content:center;
+ gap:6px;
+ min-width:0;
+ min-height:37px;
+ padding:7px 11px;
+ border-radius:10px;
+ font-size:10px;
+ font-weight:900;
+ white-space:nowrap;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-btn{
+ border:1px solid #0e9d77;
+ background:linear-gradient(110deg,#0dba8f,#07966d);
+ color:#fff;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-retake-btn{
+ border:1px solid #df7b2b;
+ background:linear-gradient(110deg,#f3a42a,#e66d2e);
+ color:#fff;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-upload-btn{
+ border:1px solid #c5dbf4;
+ background:#edf5ff;
+ color:#1459b3;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-progress{
+ margin-top:7px;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-submit-btn{
+ width:100%;
+ min-height:52px!important;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ gap:9px;
+ border:0!important;
+ border-radius:13px;
+ background:linear-gradient(102deg,#04bde9,#0759ef 52%,#6517e9)!important;
+ color:#fff!important;
+ font-size:clamp(16px,1.4vw,21px)!important;
+ font-weight:950!important;
+ box-shadow:0 8px 20px rgba(18,73,221,.2)!important;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-submit-btn:disabled{
+ opacity:.48;
+ cursor:not-allowed;
+ box-shadow:none!important;
+}
+@media(max-width:760px){
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-inline-camera-stage{
+  min-height:clamp(245px,40svh,360px);
+  max-height:52svh!important;
+  aspect-ratio:4/3;
+ }
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-item{
+  grid-template-columns:40px minmax(0,1fr) auto auto;
+  gap:5px;
+  padding:5px;
+ }
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-thumb{
+  width:36px;height:36px;
+ }
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-btn,
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-retake-btn,
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-upload-btn{
+  min-height:34px;padding:6px 8px;font-size:9px;
+ }
+}
+@media(max-width:390px){
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-item{
+  grid-template-columns:36px minmax(0,1fr) auto auto;
+  gap:4px;
+ }
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-capture-btn,
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-retake-btn,
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main .tryon-upload-btn{
+  padding:5px 6px;font-size:8px;
+ }
+}
