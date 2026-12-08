@@ -13,7 +13,7 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting
+from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
@@ -165,6 +165,45 @@ def get_photo_consent(user:User=Depends(tryon_actor),db:Session=Depends(get_db))
             "policy_version":row.policy_version if row else "2026-12-06-v1",
             "updated_at":row.updated_at if row else None,
             "withdrawn_at":row.withdrawn_at if row else None}
+
+@router.post("/track-click")
+def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    """Record the moment an identified shopper opens product Virtual Try-On."""
+    product_id=str(payload.get("product_id") or "").strip()
+    if not product_id:
+        raise HTTPException(400,"A product ID is required to track a Try-On click")
+    product=db.scalar(select(Product).where(
+        Product.id==product_id,Product.vto_eligible.is_(True),
+        Product.is_published.is_(True),Product.status=="approved",
+        Product.is_archived.is_(False),
+    ))
+    if not product:
+        raise HTTPException(404,"This product is not available for Virtual Try-On")
+    if user.role.code not in ("customer","admin","end_user","manager"):
+        raise HTTPException(403,"This account cannot use product Virtual Try-On")
+    variant_id=str(payload.get("variant_id") or "").strip() or None
+    variant=db.scalar(select(ProductVariant).where(
+        ProductVariant.id==variant_id,ProductVariant.product_id==product.id,
+        ProductVariant.is_active.is_(True),
+    )) if variant_id else None
+    if variant_id and not variant:
+        raise HTTPException(400,"The selected product variant is no longer available")
+    price=(variant.selling_price if variant and variant.selling_price is not None
+           else product.discount_price if product.discount_price is not None
+           else product.selling_price)
+    is_guest=bool(user.email and user.email.endswith("@guest.menmozhi.invalid"))
+    db.add(CommerceActivityEvent(
+        user_id=user.id,event_type="tryon_clicked",product_id=product.id,
+        variant_id=variant.id if variant else None,product_name=product.name[:220],
+        sku=(variant.sku if variant else product.sku),
+        variant_name=variant.name if variant else None,quantity=1,
+        unit_price=price,currency=product.currency or "INR",
+        extra_data={"source":str(payload.get("source") or "product_tryon_entry")[:60],
+                    "guest_session":is_guest},
+    ))
+    db.commit()
+    return {"tracked":True,"event_type":"tryon_clicked","product_id":product.id}
+
 
 @router.put("/consent")
 def update_photo_consent(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):

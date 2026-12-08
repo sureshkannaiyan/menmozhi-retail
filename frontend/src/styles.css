@@ -2947,3 +2947,48 @@ body { overflow-x: hidden; }
   width: 34px !important;
   height: 34px !important;
 }
+
+/* Virtual Try-On primary action: warm high-contrast CTA against the blue shell. */
+.tryon-pro .tryon-pro-main .tryon-submit-btn,
+.tryon-pro .tryon-submit-btn {
+  min-height: 64px !important;
+  border: 2px solid rgba(255, 231, 173, .95) !important;
+  border-radius: 20px !important;
+  background: linear-gradient(105deg, #ffd66b 0%, #ffad42 52%, #f77835 100%) !important;
+  color: #142b4a !important;
+  font-size: clamp(18px, 1.65vw, 25px) !important;
+  font-weight: 950 !important;
+  letter-spacing: .15px !important;
+  text-shadow: none !important;
+  box-shadow: 0 9px 22px rgba(239, 127, 39, .35), inset 0 1px 0 rgba(255, 255, 255, .75) !important;
+  transition: transform .16s ease, box-shadow .16s ease, filter .16s ease !important;
+}
+.tryon-pro .tryon-pro-main .tryon-submit-btn:not(:disabled):hover,
+.tryon-pro .tryon-submit-btn:not(:disabled):hover {
+  transform: translateY(-2px);
+  filter: saturate(1.08) brightness(1.03);
+  box-shadow: 0 13px 27px rgba(239, 127, 39, .45), inset 0 1px 0 rgba(255, 255, 255, .8) !important;
+}
+.tryon-pro .tryon-pro-main .tryon-submit-btn:focus-visible,
+.tryon-pro .tryon-submit-btn:focus-visible {
+  outline: 3px solid #fff !important;
+  outline-offset: 3px !important;
+}
+.tryon-pro .tryon-pro-main .tryon-submit-btn:disabled,
+.tryon-pro .tryon-submit-btn:disabled {
+  border-color: rgba(255, 239, 201, .72) !important;
+  background: linear-gradient(105deg, #e7d7a9 0%, #dfbd91 100%) !important;
+  color: #45536a !important;
+  opacity: .94 !important;
+  cursor: not-allowed !important;
+  box-shadow: 0 4px 12px rgba(15, 41, 87, .14) !important;
+  transform: none !important;
+}
+@media (max-width: 760px) {
+  .tryon-pro .tryon-pro-main .tryon-submit-btn,
+  .tryon-pro .tryon-submit-btn {
+    min-height: 64px !important;
+    border-radius: 19px !important;
+    font-size: 19px !important;
+  }
+}

@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
@@ -47,6 +47,26 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   unit_price=money(unit_price) if unit_price is not None else None,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
+
+def record_order_activity(db,order,event_type,extra_data=None):
+ items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
+ products=[{'name':i.product_name,'sku':i.sku,'quantity':int(i.quantity or 1),'variant_id':i.variant_id} for i in items]
+ total_units=sum(int(i.quantity or 0) for i in items)
+ payload={
+  'order_id':order.id,'order_number':order.order_number,
+  'payment_method':order.payment_method,'payment_status':order.payment_status,
+  'order_status':order.status,'order_total':str(money(order.total)),
+  'products':products,
+  'contact_name':(order.address_snapshot or {}).get('recipient_name'),
+  'contact_phone':(order.address_snapshot or {}).get('phone'),
+ }
+ if extra_data: payload.update(extra_data)
+ db.add(CommerceActivityEvent(
+  user_id=order.user_id,event_type=event_type,product_name=f"Order {order.order_number}",
+  quantity=max(1,total_units),unit_price=money(order.total),currency=order.currency or 'INR',
+  extra_data=payload,
+ ))
+
 
 def append_order_status(db,order,actor,new_status,note='',previous_status=None):
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=actor.id if actor else None,
@@ -272,6 +292,8 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  for ci,p,v,inv,price,tax,line in lines:
   db.add(RetailOrderItem(order_id=order.id,product_id=p.id,variant_id=v.id if v else None,sku=v.sku if v else p.sku,product_name=p.name,quantity=ci.quantity,unit_price=price,tax_rate=p.tax_rate,tax_amount=tax,line_total=line+tax))
   inv.reserved_quantity+=ci.quantity; db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inv.id,quantity=ci.quantity,status='reserved'))
+ db.flush()
+ record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
   try:
@@ -327,6 +349,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if pay.status not in ('captured','partially_refunded','refunded'):
   pay.gateway_payment_id=data['razorpay_payment_id']; pay.status='captured'; order.payment_status='paid'; previous_status=order.status; order.status='confirmed'; pay.raw_payload={'verified_by':'checkout_signature'}
   append_order_status(db,order,user,'confirmed',f'Payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+  record_order_activity(db,order,'purchase_succeeded')
   reservations=db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all()
   for r in reservations:
    inv=db.get(Inventory,r.inventory_id)
@@ -336,6 +359,20 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
   db.commit()
   notify_new_order(db, order, 'order_placed')
  return {'verified':True,'order':order_dict(order,db)}
+
+@router.post('/payments/abandoned')
+def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
+ if not order: raise HTTPException(404,'Order not found')
+ if order.payment_method!='razorpay' or order.payment_status!='pending':
+  raise HTTPException(409,'Only pending online-payment orders can be marked as abandoned')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id).with_for_update())
+ if not pay or pay.status in ('captured','failed','refunded','partially_refunded'):
+  raise HTTPException(409,'This payment is no longer pending')
+ record_order_activity(db,order,'payment_abandoned')
+ db.commit()
+ return {'recorded':True,'order_id':order.id}
+
 
 @router.post('/payments/simulate')
 def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
@@ -353,6 +390,7 @@ def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depend
   pay.status='captured'; pay.gateway_payment_id='SIM-PAY-'+uuid4().hex.upper(); pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'success'}
   order.payment_status='paid'; previous_status=order.status; order.status='confirmed'
   append_order_status(db,order,user,'confirmed',f'Simulation payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+  record_order_activity(db,order,'purchase_succeeded',{'payment_mode':'simulation'})
   for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
    inv=db.scalar(select(Inventory).where(Inventory.id==r.inventory_id).with_for_update())
    if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
@@ -362,6 +400,7 @@ def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depend
   pay.status='failed'; pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'failure'}
   order.payment_status='failed'; previous_status=order.status; order.status='payment_failed'
   append_order_status(db,order,user,'payment_failed',f'Simulation payment failed; status changed from {previous_status} to payment_failed',previous_status=previous_status)
+  record_order_activity(db,order,'payment_failed',{'payment_mode':'simulation'})
   for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
    inv=db.scalar(select(Inventory).where(Inventory.id==r.inventory_id).with_for_update())
    if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity)
@@ -419,6 +458,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
     pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event
     order.payment_status='paid'; previous_status=order.status; order.status='confirmed'
     append_order_status(db,order,None,'confirmed',f'Razorpay payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+    record_order_activity(db,order,'purchase_succeeded',{'payment_mode':'razorpay_webhook'})
     for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
      inv=db.get(Inventory,reservation.inventory_id)
      if inv:
@@ -429,9 +469,10 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
    db.commit()
    if order.payment_status in ('paid','partially_refunded','refunded'):
     notify_new_order(db,order,'order_placed')
-  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded'):
+  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded','failed'):
    pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; previous_status=order.status; order.status='payment_failed'
    append_order_status(db,order,None,'payment_failed',f'Razorpay payment failed; status changed from {previous_status} to payment_failed',previous_status=previous_status)
+   record_order_activity(db,order,'payment_failed',{'payment_mode':'razorpay_webhook'})
    for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
     inv=db.get(Inventory,reservation.inventory_id)
     if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
@@ -565,6 +606,7 @@ def settle_cod_payment(order_id:str,data:dict,user:User=Depends(allow_roles('adm
   r.status='consumed'
  ensure_invoice(db,o)
  db.add(RetailOrderStatusEvent(order_id=o.id,actor_user_id=user.id,previous_status=o.status,new_status=o.status,note='Cash on delivery payment collected'))
+ record_order_activity(db,o,'purchase_succeeded',{'payment_mode':'cash_on_delivery_settlement'})
  db.commit(); return order_dict(o,db)
 
 @router.post('/admin/orders/{order_id}/refund')
@@ -620,18 +662,46 @@ def my_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None,us
 
 
 @router.get('/admin/activity')
-def admin_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None,query:str|None=None,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+def admin_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None,query:str|None=None,
+                            start_date:str|None=None,end_date:str|None=None,
+                            user:User=Depends(notification_access),db:Session=Depends(get_db)):
  page=max(1,page);page_size=min(100,max(1,page_size))
- q=select(CommerceActivityEvent,User).join(User,User.id==CommerceActivityEvent.user_id)
+ base=select(CommerceActivityEvent,User).join(User,User.id==CommerceActivityEvent.user_id)
+ filters=[]
+ if start_date:
+  try: filters.append(CommerceActivityEvent.created_at>=datetime.strptime(start_date,'%Y-%m-%d').replace(tzinfo=timezone.utc))
+  except ValueError: raise HTTPException(400,'Start date must use YYYY-MM-DD')
+ if end_date:
+  try: filters.append(CommerceActivityEvent.created_at<datetime.strptime(end_date,'%Y-%m-%d').replace(tzinfo=timezone.utc)+timedelta(days=1))
+  except ValueError: raise HTTPException(400,'End date must use YYYY-MM-DD')
+ if query:
+  term=f'%{query.strip()}%'
+  filters.append((User.full_name.ilike(term))|(User.email.ilike(term))|(User.phone.ilike(term))|(CommerceActivityEvent.product_name.ilike(term))|(CommerceActivityEvent.sku.ilike(term)))
+ summary_rows=db.execute(select(CommerceActivityEvent.event_type,func.count()).join(User,User.id==CommerceActivityEvent.user_id).where(*filters).group_by(CommerceActivityEvent.event_type)).all()
+ counts={kind:int(count) for kind,count in summary_rows}
+ unique_customers=int(db.scalar(select(func.count(func.distinct(CommerceActivityEvent.user_id))).join(User,User.id==CommerceActivityEvent.user_id).where(*filters)) or 0)
+ summary={
+  'total_events':sum(counts.values()),'unique_customers':unique_customers,
+  'tryon_clicks':counts.get('tryon_clicked',0),'wishlist_adds':counts.get('wishlist_added',0),
+  'cart_adds':counts.get('cart_added',0),'checkout_started':counts.get('checkout_started',0),
+  'cod_opted':counts.get('cod_opted',0),'payment_failures':counts.get('payment_failed',0),
+  'payment_abandoned':counts.get('payment_abandoned',0),'purchases_succeeded':counts.get('purchase_succeeded',0),
+ }
+ q=base.where(*filters) if filters else base
  if event_type=='wishlist': q=q.where(CommerceActivityEvent.event_type.like('wishlist_%'))
  elif event_type=='cart': q=q.where(CommerceActivityEvent.event_type.like('cart_%'))
  elif event_type: q=q.where(CommerceActivityEvent.event_type==event_type)
- if query:
-  term=f'%{query.strip()}%'
-  q=q.where((User.full_name.ilike(term))|(User.email.ilike(term))|(CommerceActivityEvent.product_name.ilike(term))|(CommerceActivityEvent.sku.ilike(term)))
  total=int(db.scalar(select(func.count()).select_from(q.subquery())) or 0)
  rows=db.execute(q.order_by(CommerceActivityEvent.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
- return {'items':[{'id':e.id,'event_type':e.event_type,'product_id':e.product_id,'variant_id':e.variant_id,'product_name':e.product_name,'sku':e.sku,'variant_name':e.variant_name,'quantity':e.quantity,'unit_price':str(e.unit_price) if e.unit_price is not None else None,'currency':e.currency,'created_at':e.created_at,'user_id':shopper.id,'user_name':shopper.full_name,'user_email':shopper.email,'user_phone':shopper.phone,'user_role':shopper.role.code} for e,shopper in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
+ return {
+  'items':[{'id':e.id,'event_type':e.event_type,'product_id':e.product_id,'variant_id':e.variant_id,
+   'product_name':e.product_name,'sku':e.sku,'variant_name':e.variant_name,'quantity':e.quantity,
+   'unit_price':str(e.unit_price) if e.unit_price is not None else None,'currency':e.currency,
+   'extra_data':e.extra_data or {},'created_at':e.created_at,'user_id':shopper.id,
+   'user_name':shopper.full_name,'user_email':shopper.email,'user_phone':shopper.phone,
+   'user_role':shopper.role.code} for e,shopper in rows],
+  'summary':summary,'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size
+ }
 
 
 def _issue_dict(issue,user,include_internal=False):
