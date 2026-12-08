@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,Maximize2,Minimize2} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
@@ -17,7 +17,7 @@ export default function VirtualTryOn(){
  const [processingConsent,setProcessingConsent]=useState(true);
  const [storageConsent,setStorageConsent]=useState(false);
  const [products,setProducts]=useState([]),[source,setSource]=useState('catalogue'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[photos,setPhotos]=useState({}),[views,setViews]=useState(initialViewMode==='four'?['front','back','left','right']:['front']),[outputMode,setOutputMode]=useState(initialViewMode);
- const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null);
+ const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),[cameraExpanded,setCameraExpanded]=useState(false),video=useRef(null);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
@@ -83,6 +83,7 @@ export default function VirtualTryOn(){
   }finally{setHistoryLoading(false)}
  }
  useEffect(()=>{if(video.current&&stream){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}},[stream,camera]);
+ useEffect(()=>{if(!cameraExpanded)return;const closeOnEscape=e=>{if(e.key==='Escape')setCameraExpanded(false)};window.addEventListener('keydown',closeOnEscape);return()=>window.removeEventListener('keydown',closeOnEscape)},[cameraExpanded]);
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
   if(!consentLoaded||!consent?.ai_photo_processing||stream)return;
@@ -357,7 +358,8 @@ export default function VirtualTryOn(){
   <div className="tryon-pro-grid"><aside className="tryon-product-rail-side" aria-label="Catalogue product selector"><div className="tryon-product-rail-side-heading"><span className="tryon-eyebrow">CATALOGUE</span><b>Choose a product</b><small>{products.length} available items</small></div><div className="tryon-product-mini-list">{products.map(p=><button type="button" key={p.id} className={product===p.id&&source==='catalogue'?'active':''} aria-label={`Select ${p.name}`} title={p.name} onClick={()=>{setProduct(p.id);setSource('catalogue');}}><span>{p.images?.[0]?.image_url?<img src={p.images[0].image_url.startsWith('http')?p.images[0].image_url:new URL(p.images[0].image_url,window.location.origin).toString()} alt={p.name}/>:<ImageIcon size={19}/>}</span><b>{p.name}</b><small>₹{Number(p.selling_price||0).toLocaleString('en-IN')}</small>{product===p.id&&source==='catalogue'&&<CheckCircle2 size={14}/>}</button>)}</div><button type="button" className={'tryon-instore-select '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setProduct('')}}><Camera size={16}/> In-store garment</button></aside><section className="tryon-pro-main"><form onSubmit={submit}>
 
    <div className="tryon-inline-camera">
-    <div className="tryon-inline-camera-stage">
+    <div className={`tryon-inline-camera-stage${cameraExpanded?' is-expanded':''}`}>
+     <button type="button" className="tryon-camera-expand" aria-label={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} title={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} aria-pressed={cameraExpanded} onClick={()=>setCameraExpanded(value=>!value)}>{cameraExpanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
      {generationBusy?<div className="tryon-generation-stage">
       {stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">
