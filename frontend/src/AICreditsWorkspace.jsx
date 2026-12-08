@@ -11,6 +11,7 @@ function detailOf(error,fallback){
 export default function AICreditsWorkspace(){
  const user=useAuth(s=>s.user);
  const isSuper=user?.role==='super_admin';
+ const isStaff=user?.role==='end_user';
  const [data,setData]=useState({own_balance:'0',users:[]});
  const [target,setTarget]=useState('');
  const [amount,setAmount]=useState('');
@@ -61,15 +62,15 @@ export default function AICreditsWorkspace(){
    <small className="text-muted">{isSuper?'Super Admin platform allocations are not deducted from this wallet. You can allocate credits to your own account when using Super Admin Virtual Try-On.':'Your wallet is the source for customer allocations. A transfer reduces this balance and increases the selected customer balance.'}</small>
   </div>
   <div className="row g-3 mb-3"><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Input image credits</div><div className="metric-value">{Number(data.own_input_images_balance||0).toLocaleString('en-IN')}</div></div></div><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Output image credits</div><div className="metric-value">{Number(data.own_output_images_balance||0).toLocaleString('en-IN')}</div></div></div></div>
-  <div className="panel-card mb-3">
+  {!isStaff&&<div className="panel-card mb-3">
    <h5>How Virtual Try-On credits work</h5>
    <p className="mb-2">Each shopper/customer account receives <b>9 included image views per day</b>. Those first nine views do not need a wallet balance.</p>
    <p className="mb-2">After the nine included views, additional customer views consume AI credits allocated by the retailer Admin or authorised staff.</p>
    <p className="mb-0">Retailer Admin and staff testing views are wallet-funded from the first image. Super Admin has no daily cap, but also uses allocated credits for every generated view. Failed generations are refunded automatically.</p>
-  </div>
+  </div>}
   <div className="panel-card mb-3">
    <h5>{isSuper?'Allocate platform credits to retailer accounts':'Allocate credits to customers'}</h5>
-   {isSuper?<p className="text-muted small">Choose the retailer Admin or authorised staff account that will manage customer credit allocation. You can also allocate credits to your own Super Admin account.</p>:<p className="text-muted small">This transfer uses your own retailer wallet. When your balance is insufficient, ask the Super Admin to allocate credits to your Admin/Staff account first; then return here to distribute them to customers.</p>}
+   {isSuper?<p className="text-muted small">Choose the retailer Admin or authorised staff account that will manage customer credit allocation. You can also allocate credits to your own Super Admin account.</p>:!isStaff&&<p className="text-muted small">This transfer uses your own retailer wallet. When your balance is insufficient, ask the Super Admin to allocate credits to your Admin/Staff account first; then return here to distribute them to customers.</p>}
    <form onSubmit={allocate} className="row g-3 align-items-end">
     <div className="col-12 col-lg-7"><label className="form-label">{isSuper?'Admin / Staff account':'Customer account'}</label><select className="form-select" required value={target} onChange={e=>setTarget(e.target.value)}><option value="">Select account</option>{eligible.map(x=><option key={x.user_id} value={x.user_id}>{x.name} · {x.email} · {x.role}</option>)}</select></div>
     <div className="col-12 col-sm-6 col-lg-3"><label className="form-label">Credits to allocate</label><input className="form-control" type="number" min="1" max="1000000" step="1" required value={amount} onChange={e=>setAmount(e.target.value)} placeholder="e.g. 100"/></div>
