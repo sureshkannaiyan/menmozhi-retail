@@ -211,6 +211,7 @@ export default function KioskExperience(){
    const file=new File([blob],`kiosk-${view}-${Date.now()}.jpg`,{type:'image/jpeg'});
    if(file.size>MAX_IMAGE_BYTES){setTryonError('Captured image exceeds 12 MB. Please move closer and try again.');return}
    setPhotos(previous=>({...previous,[view]:file}));
+   setPreviewView(view);setShowCapturedPreview(true);
    const nextViews=outputMode==='four'?VIEW_ORDER:['front'];
    const next=nextViews.find(candidate=>candidate!==view&&!photos[candidate])||nextViews.find(candidate=>!photos[candidate]&&candidate!==view);
    setCaptureTarget(next||view);
@@ -221,14 +222,34 @@ export default function KioskExperience(){
  function setMode(mode){
   setOutputMode(mode);
   const nextViews=mode==='four'?VIEW_ORDER:['front'];
-  setCaptureTarget(nextViews.find(view=>!photos[view])||'front');
+  const next=nextViews.find(view=>!photos[view])||'front';
+  setCaptureTarget(next);setPreviewView(next);setShowCapturedPreview(!!photos[next]);
   setTryonError('');
+ }
+ function setCameraSizeValue(field,value){
+  setCameraSize(previous=>{
+   const next={...(previous||{widthPercent:100,height:380}),[field]:Number(value)};
+   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   return next;
+  });
+ }
+ function toggleCameraSize(){
+  setCameraSize(previous=>previous||{widthPercent:100,height:Math.round(cameraStage.current?.getBoundingClientRect().height||420)});
+  setCameraSizeOpen(open=>!open);
+ }
+ function resetCameraSize(){try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraSize(null);setCameraSizeOpen(false)}
+ function retakeView(view=previewView){
+  setCaptureTarget(view);setPhotos(previous=>{const next={...previous};delete next[view];return next});
+  setShowCapturedPreview(false);setJob(null);setJobStartedAt(0);setResultSources({});setTryonError('');
+  const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
+  if(activeTracks.length)return;
+  startCamera(deviceId);
  }
  function selectProduct(product){
   setSelected(product);
   setSelectedVariant(product?.variants?.find(v=>v.in_stock!==false)||product?.variants?.[0]||null);
   setProductDetailsOpen(false);setNotice('');setTryonError('');setSource('catalogue');setOutputMode('single');
-  setJob(null);setPhotos({});
+  setJob(null);setPhotos({});setShowCapturedPreview(false);setPreviewView('front');
   setCaptureTarget('front');
  }
 
@@ -309,9 +330,9 @@ export default function KioskExperience(){
   }catch(e){setTopupError(e.response?.data?.detail||e.message||'Unable to start payment.');setTopupBusy(false)}
  }
  async function backToLiveWebcam(){
-   setTryonError('');setJob(null);setJobStartedAt(0);setResultSources({});
+   setShowCapturedPreview(false);setTryonError('');setJob(null);setJobStartedAt(0);setResultSources({});
    const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
-   if(activeTracks.length)return;
+   if(activeTracks.length){if(video.current){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}return}
    await startCamera(deviceId);
   }
   async function submitTryOn(){
@@ -403,7 +424,7 @@ export default function KioskExperience(){
      </button>)}
      {!products.length&&<div className="kiosk-loading">{loading?'Loading products…':'No published products found'}</div>}
     </div>
-    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
+    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setShowCapturedPreview(false);setPreviewView('front');setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
    </aside>
 
    <section className="kiosk-camera-column">
