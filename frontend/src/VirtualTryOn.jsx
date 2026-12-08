@@ -9,7 +9,10 @@ const CAMERA_SIZE_KEY='menmozhi.tryon.camera-size.v1';
 function readCameraSize(){
  try{
   const value=JSON.parse(localStorage.getItem(CAMERA_SIZE_KEY)||'null');
-  if(value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>=240&&value.height>=220)return value;
+  if(value&&Number.isFinite(value.widthPercent)&&Number.isFinite(value.height)){
+   return {widthPercent:Math.max(55,Math.min(100,value.widthPercent)),height:Math.max(220,Math.min(620,value.height))};
+  }
+  if(value&&Number.isFinite(value.height))return {widthPercent:100,height:Math.max(220,Math.min(620,value.height))};
  }catch{}
  return null;
 }
