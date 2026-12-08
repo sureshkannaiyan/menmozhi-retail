@@ -1956,3 +1956,9 @@ body { overflow-x: hidden; }
   display:grid!important;place-items:center!important;margin-inline:auto!important;
  }
 }
+
+/* Keep the browser resize handle active while a saved camera size is being edited. */
+.tryon-inline-camera-stage.is-resizable.has-saved-size,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable.has-saved-size{
+ resize:both!important;overflow:auto!important;
+}
