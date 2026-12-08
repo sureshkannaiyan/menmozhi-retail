@@ -1751,3 +1751,112 @@ body { overflow-x: hidden; }
   .mm-kiosk-v2 .kiosk-topbar { grid-template-columns: minmax(320px, 1fr) minmax(260px, auto) minmax(320px, 1fr) !important; }
   .mm-kiosk-v2 .kiosk-top-actions { gap: 12px; }
 }
+
+
+/* Responsive fitting-room camera: always preserve the entire live camera frame. */
+.tryon-pro .tryon-inline-camera-stage>video,
+.tryon-pro .tryon-generation-stage>video,
+.mm-kiosk-v2 .kiosk-camera-stage>video,
+.mm-kiosk-v2 .kiosk-generation-stage>video{
+ object-fit:contain!important;object-position:center center!important;
+ background:#071b32!important;
+}
+.tryon-camera-expand,
+.kiosk-camera-expand{
+ position:absolute!important;top:9px!important;right:9px!important;z-index:35!important;
+ display:grid!important;place-items:center!important;
+ width:34px!important;height:34px!important;min-width:34px!important;
+ padding:0!important;border:1px solid rgba(255,255,255,.55)!important;
+ border-radius:10px!important;background:rgba(5,25,52,.78)!important;
+ color:#fff!important;box-shadow:0 4px 16px rgba(0,0,0,.2)!important;
+ cursor:pointer!important;backdrop-filter:blur(8px)!important;
+}
+.tryon-camera-expand:hover,
+.kiosk-camera-expand:hover{background:rgba(10,84,170,.92)!important}
+.tryon-inline-camera-stage.is-expanded,
+.mm-kiosk-v2 .kiosk-camera-stage.is-expanded{
+ position:fixed!important;inset:10px!important;z-index:3600!important;
+ width:auto!important;height:auto!important;min-height:0!important;
+ max-height:none!important;max-width:none!important;aspect-ratio:auto!important;
+ margin:0!important;border:1px solid rgba(255,255,255,.36)!important;
+ border-radius:16px!important;background:#071b32!important;
+ box-shadow:0 0 0 100vmax rgba(3,13,31,.88),0 24px 80px rgba(0,0,0,.42)!important;
+ display:block!important;overflow:hidden!important;
+}
+.tryon-inline-camera-stage.is-expanded>video,
+.tryon-inline-camera-stage.is-expanded>img,
+.tryon-inline-camera-stage.is-expanded .tryon-generation-stage,
+.mm-kiosk-v2 .kiosk-camera-stage.is-expanded>video,
+.mm-kiosk-v2 .kiosk-camera-stage.is-expanded .kiosk-generation-stage{
+ width:100%!important;height:100%!important;max-width:100%!important;max-height:100%!important;
+ object-fit:contain!important;
+}
+.tryon-inline-camera-stage.is-expanded .tryon-generation-stage,
+.mm-kiosk-v2 .kiosk-camera-stage.is-expanded .kiosk-generation-stage{
+ position:absolute!important;inset:0!important;
+}
+.tryon-pro .tryon-pro-header{
+ display:grid!important;
+ grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important;
+ align-items:center!important;gap:12px!important;
+ min-height:62px!important;padding:6px 12px!important;margin-bottom:10px!important;
+}
+.tryon-pro .tryon-brand-lockup{grid-column:1;grid-row:1;min-width:0!important}
+.tryon-pro .tryon-title-block{grid-column:2;grid-row:1;min-width:0!important;text-align:center!important}
+.tryon-pro .tryon-header-actions{grid-column:3;grid-row:1;justify-self:end!important;min-width:0!important}
+.tryon-pro .tryon-title-block h1{font-size:clamp(17px,2vw,27px)!important;line-height:1.05!important;margin:2px 0!important}
+.tryon-pro .tryon-title-block .tryon-eyebrow{font-size:7px!important;letter-spacing:1px!important}
+.tryon-pro .tryon-title-block p{font-size:8px!important;margin:1px 0 0!important}
+.mm-kiosk-v2 .kiosk-topbar{
+ flex:0 0 46px!important;height:46px!important;min-height:46px!important;
+ margin-bottom:5px!important;padding-block:5px!important;
+}
+.mm-kiosk-v2 .kiosk-brand img,
+.mm-kiosk-v2 .kiosk-brand-mark{width:34px!important;height:34px!important;flex-basis:34px!important}
+.mm-kiosk-v2 .kiosk-brand b{font-size:11px!important}
+.mm-kiosk-v2 .kiosk-brand small{font-size:7px!important}
+.mm-kiosk-v2 .kiosk-page-title h1{font-size:clamp(15px,1.5vw,22px)!important}
+.mm-kiosk-v2 .kiosk-page-title small{font-size:7px!important}
+.mm-kiosk-v2 .kiosk-top-actions{gap:5px!important}
+.mm-kiosk-v2 .kiosk-top-actions>button{width:31px!important;height:31px!important;min-width:31px!important}
+@media(max-width:900px){
+ .tryon-pro{padding:7px 9px 20px!important}
+ .tryon-pro .tryon-pro-header{
+  grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto!important;
+  min-height:52px!important;padding:5px 7px!important;gap:6px!important;margin-bottom:7px!important;
+ }
+ .tryon-pro .tryon-brand-lockup{grid-column:1;grid-row:1;gap:6px!important}
+ .tryon-pro .tryon-brand-symbol{width:30px!important;height:30px!important;flex-basis:30px!important;font-size:17px!important;border-radius:9px!important}
+ .tryon-pro .tryon-brand-lockup b{font-size:10px!important}
+ .tryon-pro .tryon-title-block{grid-column:2;grid-row:1;text-align:center!important}
+ .tryon-pro .tryon-title-block .tryon-eyebrow,
+ .tryon-pro .tryon-title-block p{display:none!important}
+ .tryon-pro .tryon-title-block h1{font-size:clamp(14px,2.4vw,19px)!important;margin:0!important}
+ .tryon-pro .tryon-header-actions{grid-column:3;grid-row:1;gap:4px!important;flex-wrap:nowrap!important}
+ .tryon-pro .tryon-header-actions>button{width:30px!important;height:30px!important;flex-basis:30px!important;border-width:1px!important;border-radius:9px!important}
+ .tryon-pro .tryon-pro-grid{gap:8px!important}
+ .tryon-pro .tryon-inline-camera{margin:7px 0!important;padding:7px!important}
+ .tryon-pro .tryon-inline-camera-stage{min-height:clamp(230px,40svh,440px)!important;max-height:none!important}
+ .mm-kiosk-v2 .kiosk-topbar{
+  grid-template-columns:minmax(0,1fr) auto!important;
+  flex:0 0 42px!important;height:42px!important;min-height:42px!important;
+  padding:4px 7px!important;gap:5px!important;margin-bottom:4px!important;
+ }
+ .mm-kiosk-v2 .kiosk-brand img,
+ .mm-kiosk-v2 .kiosk-brand-mark{width:30px!important;height:30px!important;flex-basis:30px!important}
+ .mm-kiosk-v2 .kiosk-brand small,
+ .mm-kiosk-v2 .kiosk-page-title small{display:none!important}
+ .mm-kiosk-v2 .kiosk-page-title{display:none!important}
+ .mm-kiosk-v2 .kiosk-brand b{font-size:10px!important}
+ .mm-kiosk-v2 .kiosk-top-actions{gap:4px!important}
+ .mm-kiosk-v2 .kiosk-top-actions>button{width:29px!important;height:29px!important;min-width:29px!important}
+}
+@media(max-width:520px){
+ .tryon-pro .tryon-pro-header{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr)!important}
+ .tryon-pro .tryon-brand-lockup b{font-size:9px!important}
+ .tryon-pro .tryon-brand-symbol{width:28px!important;height:28px!important;flex-basis:28px!important}
+ .tryon-pro .tryon-title-block h1{font-size:14px!important}
+ .tryon-camera-expand,.kiosk-camera-expand{width:31px!important;height:31px!important;min-width:31px!important}
+ .tryon-inline-camera-stage.is-expanded,
+ .mm-kiosk-v2 .kiosk-camera-stage.is-expanded{inset:5px!important;border-radius:12px!important}
+}
