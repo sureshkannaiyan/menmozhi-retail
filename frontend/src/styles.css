@@ -1863,3 +1863,96 @@ body { overflow-x: hidden; }
 
 /* Keep the expand control beside, not on top of, the existing camera-switch control. */
 .mm-kiosk-v2 .kiosk-camera-expand{right:48px!important}
+
+
+/* User-adjustable camera preview. The resize handle changes the inline panel
+   in the page layout; it never opens a fullscreen overlay or covers controls. */
+.tryon-camera-resize-toggle,
+.kiosk-camera-resize-toggle{
+ position:absolute!important;top:9px!important;z-index:35!important;
+ display:grid!important;place-items:center!important;
+ width:31px!important;height:31px!important;min-width:31px!important;
+ padding:0!important;border:1px solid rgba(255,255,255,.6)!important;
+ border-radius:9px!important;background:rgba(5,25,52,.76)!important;
+ color:#fff!important;box-shadow:0 3px 13px rgba(0,0,0,.18)!important;
+ cursor:pointer!important;backdrop-filter:blur(8px)!important;
+}
+.tryon-camera-resize-toggle{right:9px!important}
+.kiosk-camera-resize-toggle{right:48px!important}
+.tryon-camera-resize-toggle.active,
+.kiosk-camera-resize-toggle.active{
+ border-color:#7ae8ff!important;background:rgba(5,105,180,.94)!important;
+ box-shadow:0 0 0 2px rgba(61,205,255,.2),0 3px 13px rgba(0,0,0,.18)!important;
+}
+.tryon-inline-camera-stage.is-resizable,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable{
+ resize:both!important;overflow:auto!important;
+ min-width:min(260px,100%)!important;min-height:220px!important;
+ max-width:100%!important;max-height:calc(100svh - 250px)!important;
+ flex:0 1 auto!important;align-self:center!important;aspect-ratio:auto!important;
+}
+.tryon-inline-camera-stage.has-saved-size,
+.mm-kiosk-v2 .kiosk-camera-stage.has-saved-size{
+ resize:none!important;overflow:hidden!important;
+ max-width:100%!important;max-height:calc(100svh - 250px)!important;
+ flex:0 1 auto!important;align-self:center!important;aspect-ratio:auto!important;
+}
+.tryon-inline-camera-stage.is-resizable>video,
+.tryon-inline-camera-stage.has-saved-size>video,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable>video,
+.mm-kiosk-v2 .kiosk-camera-stage.has-saved-size>video{
+ width:100%!important;height:100%!important;object-fit:contain!important;
+ object-position:center center!important;
+}
+@media(max-width:760px){
+ .tryon-inline-camera-stage.is-resizable,
+ .mm-kiosk-v2 .kiosk-camera-stage.is-resizable{
+  min-width:min(240px,100%)!important;max-width:100%!important;
+  max-height:calc(100svh - 220px)!important;
+ }
+ .tryon-inline-camera-stage.has-saved-size,
+ .mm-kiosk-v2 .kiosk-camera-stage.has-saved-size{
+  max-width:100%!important;max-height:calc(100svh - 220px)!important;
+ }
+}
+
+/* Kiosk catalogue rail: use the full tile for each centred product image.
+   The old second, empty grid column created the large blank area beside photos. */
+.mm-kiosk-v2 .kiosk-product-thumb{
+ display:grid!important;place-items:center!important;
+ min-width:0!important;overflow:hidden!important;
+}
+.mm-kiosk-v2 .kiosk-product-thumb>img{
+ display:block!important;width:100%!important;height:100%!important;
+ max-width:100%!important;max-height:100%!important;margin:auto!important;
+ object-fit:contain!important;object-position:center center!important;
+}
+@media (min-width:761px) and (orientation:landscape){
+ .mm-kiosk-v2 .kiosk-layout{
+  grid-template-columns:minmax(110px,min(12vw,220px)) minmax(0,1fr) minmax(185px,22vw)!important;
+ }
+ .mm-kiosk-v2 .kiosk-product-rail{padding:7px!important}
+ .mm-kiosk-v2 .kiosk-product-list{
+  grid-template-columns:minmax(0,1fr)!important;gap:7px!important;
+  min-height:0!important;overflow-x:hidden!important;overflow-y:auto!important;
+  overscroll-behavior:contain!important;scrollbar-width:thin!important;
+ }
+ .mm-kiosk-v2 .kiosk-product-list>button{
+  display:grid!important;grid-template-columns:minmax(0,1fr)!important;
+  grid-template-rows:1fr!important;justify-items:stretch!important;
+  align-items:center!important;min-height:84px!important;height:84px!important;
+  padding:5px!important;text-align:center!important;
+ }
+ .mm-kiosk-v2 .kiosk-product-thumb{
+  width:100%!important;height:72px!important;min-height:0!important;
+  justify-self:center!important;align-self:center!important;
+ }
+}
+@media (max-width:760px),(orientation:portrait) and (max-width:900px){
+ .mm-kiosk-v2 .kiosk-product-list>button{
+  justify-items:center!important;align-items:center!important;text-align:center!important;
+ }
+ .mm-kiosk-v2 .kiosk-product-thumb{
+  display:grid!important;place-items:center!important;margin-inline:auto!important;
+ }
+}
