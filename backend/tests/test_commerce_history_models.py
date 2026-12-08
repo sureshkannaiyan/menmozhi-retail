@@ -3,7 +3,9 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from app.api.commerce import record_order_activity
+from fastapi import HTTPException
+
+from app.api.commerce import record_order_activity, allocate_inventory_across_branches
 
 from app.models import (
     CommerceActivityEvent,
@@ -50,6 +52,29 @@ class CommerceHistoryModelTests(unittest.TestCase):
         self.assertEqual(event.extra_data["payment_method"], "cod")
         self.assertEqual(event.extra_data["contact_phone"], "9876543210")
         self.assertEqual(len(event.extra_data["products"]), 2)
+
+    def test_checkout_allocates_quantity_across_multiple_active_branches(self):
+        first = SimpleNamespace(id="inventory-a", branch_id="branch-a", quantity=2, reserved_quantity=1, updated_at=None)
+        second = SimpleNamespace(id="inventory-b", branch_id="branch-b", quantity=5, reserved_quantity=3, updated_at=None)
+        db = Mock()
+        db.scalars.return_value.all.return_value = [first, second]
+
+        allocations = allocate_inventory_across_branches(db, "product-1", None, 3)
+
+        self.assertEqual([(row.id, quantity) for row, quantity in allocations],
+                         [("inventory-a", 1), ("inventory-b", 2)])
+
+    def test_checkout_rejects_only_when_total_available_stock_is_insufficient(self):
+        first = SimpleNamespace(id="inventory-a", branch_id="branch-a", quantity=2, reserved_quantity=1, updated_at=None)
+        second = SimpleNamespace(id="inventory-b", branch_id="branch-b", quantity=1, reserved_quantity=1, updated_at=None)
+        db = Mock()
+        db.scalars.return_value.all.return_value = [first, second]
+
+        with self.assertRaises(HTTPException) as caught:
+            allocate_inventory_across_branches(db, "product-1", None, 2)
+
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("across available branches", caught.exception.detail)
 
     def test_conversion_event_names_fit_activity_column(self):
         for event_name in ("tryon_clicked", "checkout_started", "cod_opted",
