@@ -16,6 +16,8 @@ function readCameraSize(){
 
 export default function VirtualTryOn(){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user);
+ const initialProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
+ const tryonClickTracked=useRef(false);
  const isRetailAdmin=['admin','super_admin','manager','staff'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
@@ -57,6 +59,12 @@ export default function VirtualTryOn(){
    sessionStorage.removeItem('menmozhi_kiosk_person_front');
   }
  },[]);
+ useEffect(()=>{
+  const id=initialProductId.current;
+  if(!id||tryonClickTracked.current||(guestMode&&!guestSession))return;
+  tryonClickTracked.current=true;
+  api.post('/tryon/track-click',{product_id:id,source:'product_detail_tryon'}).catch(()=>{});
+ },[guestMode,guestSession]);
  useEffect(()=>{
   let active=true;
   async function initialise(){
