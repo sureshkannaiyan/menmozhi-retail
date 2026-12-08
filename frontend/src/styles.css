@@ -1860,3 +1860,6 @@ body { overflow-x: hidden; }
  .tryon-inline-camera-stage.is-expanded,
  .mm-kiosk-v2 .kiosk-camera-stage.is-expanded{inset:5px!important;border-radius:12px!important}
 }
+
+/* Keep the expand control beside, not on top of, the existing camera-switch control. */
+.mm-kiosk-v2 .kiosk-camera-expand{right:48px!important}
