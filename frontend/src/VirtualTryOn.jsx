@@ -35,7 +35,7 @@ export default function VirtualTryOn(){
  const [selectProductPrompt,setSelectProductPrompt]=useState(false);
  const [jobStartedAt,setJobStartedAt]=useState(0),[pollTimedOut,setPollTimedOut]=useState(false),[checkingStatus,setCheckingStatus]=useState(false);
  const uploadInputs=useRef({});
- const cameraResizeDrag=useRef(null);
+ const cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
  const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
 
@@ -123,23 +123,22 @@ export default function VirtualTryOn(){
   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
   setCameraSize(next);
  }
+ useEffect(()=>{cameraSizeRef.current=cameraSize},[cameraSize]);
  useEffect(()=>{
-  if(!cameraSize)return;
   const clampToViewport=()=>{
-   const stage=cameraStage.current,parent=stage?.parentElement;
-   if(!parent)return;
-   const maxWidth=Math.max(240,parent.clientWidth);
-   const maxHeight=Math.max(220,Math.floor(window.innerHeight*.78));
-   const next={width:Math.min(cameraSize.width,maxWidth),height:Math.min(cameraSize.height,maxHeight)};
-   if(next.width!==cameraSize.width||next.height!==cameraSize.height){
+   const saved=cameraSizeRef.current,stage=cameraStage.current,parent=stage?.parentElement;
+   if(!saved||!parent)return;
+   const next={width:Math.min(saved.width,Math.max(240,parent.clientWidth)),height:Math.min(saved.height,Math.max(220,Math.floor(window.innerHeight*.78)))};
+   if(next.width!==saved.width||next.height!==saved.height){
     setCameraSize(next);
+    cameraSizeRef.current=next;
     try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
    }
   };
   const frame=requestAnimationFrame(clampToViewport);
   window.addEventListener('resize',clampToViewport);
   return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',clampToViewport)};
- },[cameraSize]);
+ },[]);
  
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
