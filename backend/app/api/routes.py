@@ -367,6 +367,21 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
             for sess in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
                 sess.revoked_at=ended
                 sess.ended_at=ended
+    if 'retailer_id' in payload:
+        if user.role.code != 'super_admin':
+            raise HTTPException(403,'Only Super Admin can assign a staff member to a retailer')
+        if target.role.code != 'end_user':
+            raise HTTPException(400,'Retailer assignment is only available for Staff accounts')
+        tenant=db.get(User,payload['retailer_id']) if payload['retailer_id'] else None
+        if not tenant or tenant.role.code!='admin' or not tenant.is_active:
+            raise HTTPException(400,'Select a valid active retailer account')
+        tenant_id=tenant.retailer_id or tenant.id
+        current_branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())
+        current_branches=db.scalars(select(Branch).where(Branch.id.in_(current_branch_ids))).all() if current_branch_ids else []
+        if any(branch.retailer_id not in (tenant_id,None) for branch in current_branches):
+            raise HTTPException(400,'The staff member has branch access outside this retailer. Review branch access before reassignment.')
+        target.retailer_id=tenant_id
+        target.parent_user_id=tenant.id
     if 'branch_ids' in payload:
         ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
         if user.role.code == 'admin':
@@ -382,7 +397,7 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         for old in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all(): db.delete(old)
         for perm in perms: db.add(UserPermission(user_id=target.id,permission_id=perm.id,granted=True))
     audit(db,user,'user.update','user',target.id,before,payload,request); db.commit()
-    return {**user_out(target).model_dump(),"phone":target.phone,"branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())}
+    return {**user_out(target).model_dump(),"phone":target.phone,"retailer_id":target.retailer_id,"parent_user_id":target.parent_user_id,"branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())}
 
 @router.get('/system/health')
 def system_health(user:User=Depends(current_user)):
