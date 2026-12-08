@@ -2342,3 +2342,127 @@ body { overflow-x: hidden; }
   padding:5px 6px;font-size:8px;
  }
 }
+
+
+/* Unified kiosk-style camera and controls across every Virtual Try-On route.
+   Cover the camera frame so aspect-ratio differences never create dark bars. */
+.tryon-pro .tryon-inline-camera {
+  width: 100% !important;
+  min-width: 0 !important;
+  margin: 8px 0 10px !important;
+  padding: 8px !important;
+  border: 1px solid #b9d5f5 !important;
+  border-radius: 20px !important;
+  background: linear-gradient(145deg, #f5faff, #e7f2ff) !important;
+  box-shadow: 0 8px 24px rgba(24, 78, 143, .1) !important;
+}
+.tryon-pro .tryon-inline-camera-stage {
+  border: 1px solid #cedbeb !important;
+  border-radius: 23px !important;
+  background: radial-gradient(ellipse at center, #9aafc2, #576a7f 70%, #334960) !important;
+  box-shadow: inset 0 0 0 8px rgba(255, 255, 255, .22) !important;
+}
+.tryon-pro .tryon-inline-camera-stage > video,
+.tryon-pro .tryon-inline-camera-stage.is-resizable > video,
+.tryon-pro .tryon-inline-camera-stage.has-saved-size > video,
+.tryon-pro .tryon-inline-camera-stage.is-expanded > video,
+.tryon-pro .tryon-generation-stage > video,
+.tryon-pro .tryon-inline-camera-stage .tryon-generation-stage > video,
+.kiosk-camera-stage > video,
+.kiosk-generation-stage > video {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+  background: transparent !important;
+}
+.tryon-pro .tryon-inline-camera-actions {
+  min-height: 42px !important;
+  padding: 6px 2px 0 !important;
+  color: #7189a7 !important;
+  font-size: 10px !important;
+}
+.tryon-pro .tryon-inline-camera-actions > button {
+  min-height: 40px !important;
+  padding: 7px 15px !important;
+  border: 1px solid #125ed3 !important;
+  border-radius: 25px !important;
+  background: linear-gradient(100deg, #0871f2, #3516e9) !important;
+  color: #fff !important;
+  font-size: 11px !important;
+  font-weight: 900 !important;
+  box-shadow: 0 6px 16px rgba(18, 73, 221, .2) !important;
+}
+.tryon-pro .tryon-view-options button {
+  min-height: 54px !important;
+  padding: 8px 12px !important;
+  border: 1px solid #c4d8f4 !important;
+  border-radius: 15px !important;
+  background: linear-gradient(145deg, #fff, #eaf3ff) !important;
+  color: #173c77 !important;
+  font-size: 12px !important;
+  font-weight: 850 !important;
+  box-shadow: 0 4px 12px rgba(24, 78, 143, .07) !important;
+}
+.tryon-pro .tryon-view-options button.chosen {
+  border-color: #0b73f5 !important;
+  background: linear-gradient(105deg, #0967f5, #2413e9) !important;
+  color: #fff !important;
+  box-shadow: 0 8px 18px rgba(17, 87, 224, .22) !important;
+}
+.tryon-pro .tryon-pro-main .tryon-capture-btn,
+.tryon-pro .tryon-pro-main .tryon-retake-btn {
+  min-height: 42px !important;
+  padding: 7px 12px !important;
+  border: 1px solid #0e9d77 !important;
+  border-radius: 13px !important;
+  background: linear-gradient(110deg, #0dba8f, #07966d) !important;
+  color: #fff !important;
+  font-size: 11px !important;
+  font-weight: 900 !important;
+  box-shadow: 0 6px 15px rgba(13, 154, 113, .18) !important;
+}
+.tryon-pro .tryon-pro-main .tryon-upload-btn {
+  min-height: 42px !important;
+  padding: 7px 12px !important;
+  border: 1px solid #c4d8f4 !important;
+  border-radius: 13px !important;
+  background: linear-gradient(145deg, #fff, #eaf3ff) !important;
+  color: #1258b8 !important;
+  font-size: 11px !important;
+  font-weight: 850 !important;
+}
+.tryon-pro .tryon-pro-main .tryon-submit-btn {
+  min-height: 68px !important;
+  border: 0 !important;
+  border-radius: 44px !important;
+  background: linear-gradient(102deg, #04c3ef 0%, #0758f2 48%, #6212ec 100%) !important;
+  color: #fff !important;
+  font-size: clamp(18px, 1.7vw, 26px) !important;
+  font-weight: 950 !important;
+  box-shadow: 0 9px 24px rgba(18, 73, 221, .3), inset 0 1px 0 rgba(255, 255, 255, .5) !important;
+}
+.tryon-pro .tryon-pro-main .tryon-submit-btn:disabled,
+.tryon-pro .tryon-pro-main .tryon-capture-btn:disabled,
+.tryon-pro .tryon-pro-main .tryon-retake-btn:disabled,
+.tryon-pro .tryon-pro-main .tryon-upload-btn:disabled {
+  opacity: .5 !important;
+  cursor: not-allowed !important;
+  box-shadow: none !important;
+}
+@media (max-width: 760px) {
+  .tryon-pro .tryon-view-options button {
+    min-height: 48px !important;
+    font-size: 10px !important;
+  }
+  .tryon-pro .tryon-pro-main .tryon-submit-btn {
+    min-height: 62px !important;
+    font-size: 17px !important;
+  }
+  .tryon-pro .tryon-inline-camera-actions > button {
+    min-height: 37px !important;
+    padding: 6px 11px !important;
+  }
+}
