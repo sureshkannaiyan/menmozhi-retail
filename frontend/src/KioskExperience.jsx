@@ -4,7 +4,7 @@ import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
  RotateCcw,ShoppingBag,X,LogIn,Settings,Image as ImageIcon,Sparkles,Heart,
- Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2
+ Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,Maximize2,Minimize2
 } from 'lucide-react';
 import './storefront.css';
 
@@ -33,6 +33,7 @@ export default function KioskExperience(){
  const [stream,setStream]=useState(null);
  const [cameraError,setCameraError]=useState('');
  const [cameraBusy,setCameraBusy]=useState(false);
+ const [cameraExpanded,setCameraExpanded]=useState(false);
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -125,6 +126,7 @@ export default function KioskExperience(){
  },[stream,job?.status]);
 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
+ useEffect(()=>{if(!cameraExpanded)return;const closeOnEscape=e=>{if(e.key==='Escape')setCameraExpanded(false)};window.addEventListener('keydown',closeOnEscape);return()=>window.removeEventListener('keydown',closeOnEscape)},[cameraExpanded]);
 
  useEffect(()=>{
   if(!stream)return;
@@ -392,7 +394,8 @@ export default function KioskExperience(){
    </aside>
 
    <section className="kiosk-camera-column">
-    <div className="kiosk-camera-stage">
+    <div className={`kiosk-camera-stage${cameraExpanded?' is-expanded':''}`}>
+     <button type="button" className="kiosk-camera-expand" aria-label={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} title={cameraExpanded?'Collapse webcam preview':'Expand webcam preview'} aria-pressed={cameraExpanded} onClick={()=>setCameraExpanded(value=>!value)}>{cameraExpanded?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button>
      {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
