@@ -155,8 +155,11 @@ def get_cart(db,user_id):
   p=db.get(Product,row.product_id); v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
   if not p or not p.is_published or p.status!='approved' or p.is_archived: continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
-  stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)
-  stockq=stockq.where(Inventory.variant_id==row.variant_id)
+  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+  stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
+   Inventory.product_id==p.id,Inventory.variant_id==row.variant_id,
+   or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
+  )
   stock=int(db.scalar(stockq) or 0)
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
   out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
