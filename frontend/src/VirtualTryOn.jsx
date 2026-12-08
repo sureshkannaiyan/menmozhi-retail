@@ -29,7 +29,8 @@ export default function VirtualTryOn(){
  const [storageConsent,setStorageConsent]=useState(false);
  const [products,setProducts]=useState([]),[source,setSource]=useState('catalogue'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[photos,setPhotos]=useState({}),[views,setViews]=useState(initialViewMode==='four'?['front','back','left','right']:['front']),[outputMode,setOutputMode]=useState(initialViewMode);
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null),cameraStage=useRef(null);
- const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
+ const [cameraSizeOpen,setCameraSizeOpen]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
+ const [showCapturedPreview,setShowCapturedPreview]=useState(false);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
