@@ -62,7 +62,7 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
 
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
  """Lock and allocate a requested quantity across active branch stock rows."""
- query=select(Inventory).outerjoin(Branch,Branch.id==Inventory.branch_id).where(
+ query=select(Inventory).where(
   Inventory.product_id==product_id,
   Inventory.variant_id==variant_id,
   Inventory.quantity>Inventory.reserved_quantity,
@@ -70,8 +70,11 @@ def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferr
  if preferred_branch_id:
   query=query.where(Inventory.branch_id==preferred_branch_id)
  else:
-  query=query.where(or_(Inventory.branch_id.is_(None),Branch.is_active.is_(True)))
- rows=db.scalars(query.order_by(func.coalesce(Branch.name,'').asc(),Inventory.updated_at.desc()).with_for_update()).all()
+  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+  query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids)))
+ # Lock inventory rows only. Avoid FOR UPDATE on an outer-joined branch table,
+ # which PostgreSQL rejects for the nullable side of the join.
+ rows=db.scalars(query.order_by(Inventory.branch_id.asc(),Inventory.updated_at.desc()).with_for_update()).all()
  remaining=int(quantity)
  allocations=[]
  for inventory in rows:
