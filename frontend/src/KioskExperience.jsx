@@ -182,6 +182,7 @@ export default function KioskExperience(){
  function switchCamera(){
   const index=devices.findIndex(device=>device.deviceId===deviceId);
   const next=devices.length?devices[(index+1+devices.length)%devices.length]:null;
+  setShowCapturedPreview(false);
   startCamera(next?.deviceId||'');
  }
  async function acceptPhotoConsent(){
