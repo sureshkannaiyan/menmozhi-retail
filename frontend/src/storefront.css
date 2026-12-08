@@ -631,3 +631,120 @@
  border-color:#7845d1!important;filter:brightness(1.06);
  box-shadow:0 10px 21px rgba(113,65,183,.28)!important;
 }
+
+/* One tidy overlay tray for image info + wishlist controls. */
+.product-photo-actions{
+ position:absolute!important;top:9px!important;right:9px!important;z-index:5!important;
+ display:flex!important;align-items:center!important;gap:4px!important;
+ padding:4px!important;border:1px solid rgba(210,225,243,.9)!important;
+ border-radius:14px!important;
+ background:rgba(255,255,255,.88)!important;
+ box-shadow:0 5px 16px rgba(26,60,101,.14)!important;
+ backdrop-filter:blur(12px)!important;-webkit-backdrop-filter:blur(12px)!important;
+}
+.product-photo-actions .wish-btn,
+.product-photo-actions .product-info-btn{
+ position:static!important;inset:auto!important;
+ width:31px!important;height:31px!important;min-width:31px!important;min-height:31px!important;
+ display:grid!important;place-items:center!important;padding:0!important;
+ border:0!important;border-radius:9px!important;box-shadow:none!important;
+ background:transparent!important;transition:background .16s ease,color .16s ease,transform .16s ease!important;
+}
+.product-photo-actions .product-info-btn{
+ color:#1768bd!important;background:#eaf4ff!important
+}
+.product-photo-actions .wish-btn{color:#64748b!important;background:#fff!important}
+.product-photo-actions .wish-btn.saved{color:#d83f78!important;background:#fff0f5!important}
+.product-photo-actions button:hover{transform:translateY(-1px)!important}
+.product-photo-actions .product-info-btn:hover{background:#dcecff!important}
+.product-photo-actions .wish-btn:hover{background:#ffeaf1!important;color:#d83f78!important}
+
+/* Use the same color language for desktop product actions as mobile:
+   emerald cart, warm orange Buy Now, and a calm blue Details action. */
+.product-card-actions{
+ display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important;
+ align-items:stretch!important;gap:8px!important;margin-top:13px!important
+}
+.product-card-actions .add-btn,
+.product-card-actions .buy-card-btn,
+.product-card-actions .view-more-btn{
+ width:100%!important;min-width:0!important;min-height:42px!important;height:auto!important;
+ margin:0!important;padding:8px 9px!important;border-radius:11px!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;gap:7px!important;
+ font:800 12px 'DM Sans',sans-serif!important;line-height:1.15!important;text-align:center!important;
+ box-shadow:0 4px 11px rgba(28,63,105,.08)!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease!important
+}
+.product-card-actions .add-btn{
+ border:1px solid #a8e1c9!important;
+ background:linear-gradient(145deg,#effff7 0%,#d9f8e9 100%)!important;
+ color:#087d59!important
+}
+.product-card-actions .buy-card-btn{
+ border:1px solid #f5c58f!important;
+ background:linear-gradient(145deg,#fff7eb 0%,#ffe5c7 100%)!important;
+ color:#a94c0a!important
+}
+.product-card-actions .view-more-btn{
+ grid-column:1/-1!important;min-height:36px!important;
+ border:1px solid #d6e5f5!important;
+ background:linear-gradient(145deg,#f8fbff,#edf5ff)!important;
+ color:#245b91!important
+}
+.product-card-actions .add-btn:hover:not(:disabled),
+.product-card-actions .buy-card-btn:hover:not(:disabled),
+.product-card-actions .view-more-btn:hover{
+ transform:translateY(-1px)!important;filter:saturate(1.08)!important;
+ box-shadow:0 7px 15px rgba(28,63,105,.13)!important
+}
+.product-card-actions .add-btn:disabled,
+.product-card-actions .buy-card-btn:disabled{
+ opacity:.58!important;filter:saturate(.35)!important;cursor:not-allowed!important;box-shadow:none!important
+}
+
+/* Matching icon-led buttons in desktop product details. */
+.shop-detail .detail-info>.detail-add,
+.shop-detail .detail-info>.detail-buy-now,
+.shop-detail .detail-info>.detail-wish{
+ min-height:46px!important;border-radius:12px!important;
+ display:flex!important;align-items:center!important;justify-content:center!important;gap:9px!important;
+ font:850 13px 'DM Sans',sans-serif!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease!important
+}
+.shop-detail .detail-info>.detail-add{
+ border:1px solid #9bdcc2!important;
+ background:linear-gradient(110deg,#13b98a,#07845f)!important;color:#fff!important;
+ box-shadow:0 7px 17px rgba(13,167,124,.2)!important
+}
+.shop-detail .detail-info>.detail-buy-now{
+ border:1px solid #f1b879!important;
+ background:linear-gradient(110deg,#ff9d3b,#ed6828)!important;color:#fff!important;
+ box-shadow:0 7px 17px rgba(237,104,40,.2)!important
+}
+.shop-detail .detail-info>.detail-wish{
+ border:1px solid #d9c8fa!important;
+ background:linear-gradient(145deg,#f8f2ff,#eadfff)!important;color:#7047aa!important
+}
+.shop-detail .detail-info>.detail-add:disabled,
+.shop-detail .detail-info>.detail-buy-now:disabled{
+ opacity:.55!important;filter:saturate(.35)!important;box-shadow:none!important
+}
+.shop-detail .detail-info>.detail-add:hover:not(:disabled),
+.shop-detail .detail-info>.detail-buy-now:hover:not(:disabled),
+.shop-detail .detail-info>.detail-wish:hover{
+ transform:translateY(-1px)!important;filter:brightness(1.03)!important
+}
+
+/* Keep the Try-On action unmistakably different from standard shopping actions. */
+.shop-detail .detail-info>.detail-tryon{
+ min-height:44px!important;border:1px solid #9d72eb!important;border-radius:12px!important;
+ background:linear-gradient(105deg,#6034c8 0%,#8745cf 52%,#c447a8 100%)!important;
+ color:#fff!important;box-shadow:0 7px 17px rgba(113,65,183,.2)!important;
+ font:850 13px 'DM Sans',sans-serif!important
+}
+.shop-detail .detail-info>.detail-tryon .detail-tryon-label{color:#fff!important}
+.shop-detail .detail-info>.detail-tryon .detail-tryon-arrow{color:#fff!important;opacity:.95!important}
+@media(max-width:1100px){
+ .product-card-actions{gap:6px!important}
+ .product-card-actions .add-btn,.product-card-actions .buy-card-btn{font-size:11px!important;padding:8px 6px!important}
+ .product-photo-actions{top:7px!important;right:7px!important;padding:3px!important;border-radius:12px!important}
+ .product-photo-actions .wish-btn,.product-photo-actions .product-info-btn{width:29px!important;height:29px!important;min-width:29px!important;min-height:29px!important}
+}
