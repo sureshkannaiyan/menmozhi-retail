@@ -208,9 +208,28 @@ export default function VirtualTryOn(){
   }catch(e){setError(e.message||'Unable to access the camera. Allow camera permission in your browser.')}
  }
  function switchCamera(){
-  const next=facing==='user'?'environment':'user';setFacing(next);
+  const next=facing==='user'?'environment':'user';setFacing(next);setShowCapturedPreview(false);
   stream?.getTracks().forEach(t=>t.stop());setStream(null);setCamera(false);
   setTimeout(()=>openCamera(target,next),80);
+ }
+ function setCameraSizeValue(field,value){
+  setCameraSize(previous=>{
+   const next={...(previous||{widthPercent:100,height:380}),[field]:Number(value)};
+   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   return next;
+  });
+ }
+ function toggleCameraSize(){
+  setCameraSize(previous=>previous||{widthPercent:100,height:Math.round(cameraStage.current?.getBoundingClientRect().height||380)});
+  setCameraSizeOpen(open=>!open);
+ }
+ function resetCameraSize(){try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraSize(null);setCameraSizeOpen(false)}
+ function retakePhoto(which=target){
+  setTarget(which);setPhotos(previous=>{const next={...previous};delete next[which];return next});
+  setShowCapturedPreview(false);setJob(null);setJobStartedAt(0);setPollTimedOut(false);setResultSources({});setError('');
+  const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
+  if(activeTracks.length){setCamera(true);return}
+  openCamera(which);
  }
  function capture(which=target){
   const activeVideo=video.current;
@@ -225,7 +244,7 @@ export default function VirtualTryOn(){
    if(!blob){setError('Could not capture the image. Please try again.');return}
    const file=new File([blob],which+'-'+Date.now()+'.jpg',{type:'image/jpeg'});
    if(file.size>MAX){setError('Captured image is larger than 12 MB. Please try again.');return}
-   setPhotos(prev=>({...prev,[which]:file}));
+   setPhotos(prev=>({...prev,[which]:file}));setShowCapturedPreview(true);
    setJob(null);setJobStartedAt(0);setPollTimedOut(false);setResultSources({});setError('');
   },'image/jpeg',.88);
  }
@@ -233,7 +252,7 @@ export default function VirtualTryOn(){
   if(!file)return;
   if(!ALLOWED_MIME.includes(file.type)){setError('Please choose a JPG, PNG or WEBP image.');return}
   if(file.size>MAX){setError('Each image must be 12 MB or smaller.');return}
-  setPhotos(prev=>({...prev,[which]:file}));
+  setTarget(which);setPhotos(prev=>({...prev,[which]:file}));setShowCapturedPreview(true);
   setJob(null);setJobStartedAt(0);setPollTimedOut(false);setResultSources({});setError('');
  }
  async function checkJobStatus(){
@@ -242,7 +261,7 @@ export default function VirtualTryOn(){
   catch(e){setError(e.response?.data?.detail||'Unable to check the generation status. Please retry.')}
   finally{setCheckingStatus(false)}
  }
- function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);setError('')}
+ function setViewMode(mode){const selected=mode==='four'?['front','back','left','right']:['front'];setOutputMode(mode);setViews(selected);const next=selected.find(v=>!photos[v])||selected[0];setTarget(next);setShowCapturedPreview(!!photos[next]);setError('')}
  async function acceptPhotoConsent(){
   setGuestBusy(true);setError('');
   try{
@@ -320,9 +339,9 @@ export default function VirtualTryOn(){
   }catch(e){if(e?.name!=='AbortError')setError('Unable to share from this browser. Please download the image instead.')}
  }
  async function backToLiveWebcam(){
-  setError('');setPollTimedOut(false);setJob(null);setResultSources({});
+  setShowCapturedPreview(false);setError('');setPollTimedOut(false);setJob(null);setResultSources({});
   const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
-  if(activeTracks.length){setCamera(true);return}
+  if(activeTracks.length){setCamera(true);if(video.current){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}return}
   await openCamera(target);
  }
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
