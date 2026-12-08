@@ -310,17 +310,34 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     if data.role_code not in allowed_roles: raise HTTPException(400,'You cannot create an account with this role')
     role=db.scalar(select(Role).where(Role.code==data.role_code))
     if not role: raise HTTPException(400,'Invalid role')
-    branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
+    tenant_user=None
+    tenant_id=None
     if user.role.code == "admin":
+        tenant_user=user
         tenant_id=user.retailer_id or user.id
+    elif user.role.code == "super_admin" and data.role_code == "end_user":
+        if not data.retailer_id:
+            raise HTTPException(400,'Select the retailer account for this staff member')
+        tenant_user=db.get(User,data.retailer_id)
+        if not tenant_user or tenant_user.role.code!='admin' or not tenant_user.is_active:
+            raise HTTPException(400,'Selected retailer account is invalid or inactive')
+        tenant_id=tenant_user.retailer_id or tenant_user.id
+    branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
+    if tenant_id:
         branches=[b for b in branches if b.retailer_id in (tenant_id,None)]
-        if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
-    if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
-    new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=user.id if user.role.code!='super_admin' else None)
+        if len(branches)!=len(set(data.branch_ids)):
+            raise HTTPException(400,'One or more branches are outside the selected retailer account')
+    if len(branches)!=len(set(data.branch_ids)):
+        raise HTTPException(400,'One or more branches are invalid')
+    parent_user_id=tenant_user.id if tenant_user else (user.id if user.role.code!='super_admin' else None)
+    new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=parent_user_id)
     db.add(new); db.flush()
-    if data.role_code == "admin": new.retailer_id=new.id
-    elif user.role.code == "admin": new.retailer_id=user.retailer_id or user.id
-    for b in branches: db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
+    if data.role_code == "admin":
+        new.retailer_id=new.id
+    elif tenant_id:
+        new.retailer_id=tenant_id
+    for b in branches:
+        db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
     valid_permissions=set(db.scalars(select(Permission.code).where(Permission.code.in_(data.permission_codes))).all()) if data.permission_codes else set()
     if valid_permissions != set(data.permission_codes): raise HTTPException(400,'One or more permissions are invalid')
     if data.permission_codes:
