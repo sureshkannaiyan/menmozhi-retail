@@ -48,7 +48,7 @@ def upgrade():
     op.execute("""
         UPDATE users AS u
         SET retailer_id = (
-            SELECT id FROM users u2 JOIN roles r2 ON r2.id = u2.role_id
+            SELECT u2.id FROM users u2 JOIN roles r2 ON r2.id = u2.role_id
             WHERE r2.code = 'admin' ORDER BY u2.created_at LIMIT 1
         )
         WHERE u.retailer_id IS NULL
@@ -57,7 +57,7 @@ def upgrade():
     """)
     op.execute("""
         UPDATE branches SET retailer_id = (
-            SELECT id FROM users u JOIN roles r ON r.id = u.role_id
+            SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
             WHERE r.code = 'admin' ORDER BY u.created_at LIMIT 1
         )
         WHERE retailer_id IS NULL
