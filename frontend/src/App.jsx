@@ -40,6 +40,7 @@ function Login(){
 
 function App(){const {token,user,restore,logout}=useAuth();const [collapsed,setCollapsed]=useState(false),[mobileOpen,setMobileOpen]=useState(false),[active,setActive]=useState('Overview'),[adminListPage,setAdminListPage]=useState(1),[adminListSize,setAdminListSize]=useState(20),[summary,setSummary]=useState(null),[health,setHealth]=useState(null),[business,setBusiness]=useState({display_name:'',legal_name:'',tagline:'',email:'',phone:'',website:'',gstin:'',currency:'INR',timezone:'Asia/Kolkata'}),[branches,setBranches]=useState([]),[branch,setBranch]=useState({code:'',name:'',city:'',state:'',phone:'',email:'',address:'',pincode:''}),[notice,setNotice]=useState(''),[staff,setStaff]=useState([]),[roles,setRoles]=useState([]),[permissions,setPermissions]=useState([]),[staffForm,setStaffForm]=useState({email:'',full_name:'',password:'',phone:'',role_code:'end_user',retailer_id:'',branch_ids:[],permission_codes:[]}),[verifyEmail,setVerifyEmail]=useState(''),[verifyCode,setVerifyCode]=useState(''),[effectivePermissions,setEffectivePermissions]=useState([]),[permissionsReady,setPermissionsReady]=useState(false);
 useEffect(()=>{restore()},[]);
+useEffect(()=>{if(!notice)return;const timer=window.setTimeout(()=>setNotice(''),5000);return()=>window.clearTimeout(timer)},[notice]);
 useEffect(()=>{if(!token||!user){setEffectivePermissions([]);setPermissionsReady(false);return}let active=true;setPermissionsReady(false);api.get('/my/permissions').then(({data})=>{if(active)setEffectivePermissions(data.permissions||[])}).catch(()=>{if(active)setEffectivePermissions([])}).finally(()=>{if(active)setPermissionsReady(true)});return()=>{active=false}},[token,user?.id]);
 useEffect(()=>{if(permissionsReady&&!canAccessWorkspace(active,user,effectivePermissions))setActive('Overview')},[permissionsReady,effectivePermissions,user?.role,active]);useEffect(()=>{if(token&&active==='Users & Roles')loadStaff()},[token,active]);useEffect(()=>{if(!token)return;const standaloneRoute=['/try-on','/shop','/kiosk','/login','/checkout','/my-orders','/my-activity','/my-issues','/register'].includes(window.location.pathname);if(!standaloneRoute){api.get('/dashboard/summary').then(r=>setSummary(r.data)).catch(()=>{});api.get('/system/health').then(r=>setHealth(r.data)).catch(()=>{});api.get('/business').then(r=>setBusiness(v=>({...v,...r.data}))).catch(()=>{});api.get('/branches').then(r=>setBranches(r.data)).catch(()=>{})}const heartbeat=()=>{if(document.visibilityState==='visible')api.post('/auth/heartbeat').catch(()=>{})};const onVisibility=()=>{if(document.visibilityState==='visible')heartbeat()};const t=setInterval(heartbeat,60000);document.addEventListener('visibilitychange',onVisibility);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',onVisibility)}},[token]);
 if(window.location.pathname==='/shop')return <Storefront/>;
@@ -60,7 +61,24 @@ if(window.location.pathname==='/storefront-settings'&&canAccessWorkspace('Settin
 if(window.location.pathname==='/crm'&&canAccessWorkspace('CRM',user,effectivePermissions))return <CRMWorkspace/>;
 async function saveBusiness(e){e.preventDefault();try{await api.put('/business',business);setNotice('Business profile saved.')}catch(err){setNotice(err.response?.data?.detail||'Unable to save business profile.')}}
 async function addBranch(e){e.preventDefault();try{await api.post('/branches',{...branch,code:branch.code.trim().toUpperCase(),name:branch.name.trim(),email:branch.email.trim()||null});setBranch({code:'',name:'',city:'',state:'',phone:'',email:'',address:'',pincode:''});setBranches((await api.get('/branches')).data);setNotice('Branch created.')}catch(err){setNotice(err.response?.data?.detail||'Unable to create branch.')}}
-async function loadStaff(){try{const [u,r,p]=await Promise.all([api.get('/users'),api.get('/roles'),api.get('/permissions')]);setStaff(u.data);setRoles(r.data);setPermissions(p.data)}catch(err){setNotice(err.response?.data?.detail||'Unable to load staff accounts.')}}
+async function loadStaff(){
+ const results=await Promise.allSettled([api.get('/users'),api.get('/roles'),api.get('/permissions')]);
+ const [usersResult,rolesResult,permissionsResult]=results;
+ const failures=[];
+ if(usersResult.status==='fulfilled')setStaff(Array.isArray(usersResult.value.data)?usersResult.value.data:[]);
+ else failures.push({label:'accounts',error:usersResult.reason});
+ if(rolesResult.status==='fulfilled')setRoles(Array.isArray(rolesResult.value.data)?rolesResult.value.data:[]);
+ else failures.push({label:'roles',error:rolesResult.reason});
+ if(permissionsResult.status==='fulfilled')setPermissions(Array.isArray(permissionsResult.value.data)?permissionsResult.value.data:[]);
+ else failures.push({label:'permissions',error:permissionsResult.reason});
+ if(failures.length){
+  const labels=failures.map(x=>x.label).join(', ');
+  const first=failures[0].error;
+  const detail=first?.response?.data?.detail||'The service returned an unexpected error.';
+  const requestId=first?.response?.data?.request_id;
+  setNotice('Unable to load '+labels+': '+detail+(requestId?' (Request ID: '+requestId+')':''));
+ }else setNotice('');
+}
  async function assignStaffRetailer(member,retailer_id){try{await api.patch(`/users/${member.id}`,{retailer_id});await loadStaff();setNotice(`Retailer assigned to ${member.full_name}. Their future products and pending approvals will belong to that retailer.`)}catch(err){setNotice(err.response?.data?.detail||'Unable to assign retailer to this staff account.')}}
 
 async function createStaff(e){e.preventDefault();try{await api.post('/users',staffForm);setStaffForm({email:'',full_name:'',password:'',phone:'',role_code:'end_user',retailer_id:'',branch_ids:[],permission_codes:[]});await loadStaff();setNotice('Staff account created. Send email verification to the new staff member.')}catch(err){setNotice(err.response?.data?.detail||'Unable to create staff account.')}}
