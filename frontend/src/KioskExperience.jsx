@@ -428,7 +428,7 @@ export default function KioskExperience(){
    </aside>
 
    <section className="kiosk-camera-column">
-    <div ref={cameraStage} style={cameraSize?{width:cameraSize.widthPercent+'%',height:cameraSize.height+'px'}:undefined} className={`kiosk-camera-stage${cameraSize?' has-custom-size':''}`}>
+    <div ref={cameraStage} style={cameraSize?{'--camera-width':cameraSize.widthPercent+'%','--camera-height':cameraSize.height+'px'}:undefined} className={`kiosk-camera-stage${cameraSize?' has-custom-size':''}`}>
      <button type="button" className={`kiosk-camera-size-toggle${cameraSizeOpen?' active':''}`} aria-label="Adjust webcam preview size" title="Adjust webcam preview size" aria-expanded={cameraSizeOpen} onClick={toggleCameraSize}><SlidersHorizontal size={16}/></button>{cameraSizeOpen&&<div className="kiosk-camera-size-popover" role="group" aria-label="Webcam size preferences"><label>Width <b>{cameraSize?.widthPercent||100}%</b><input type="range" min="55" max="100" step="5" value={cameraSize?.widthPercent||100} onChange={e=>setCameraSizeValue('widthPercent',e.target.value)}/></label><label>Height <b>{cameraSize?.height||420}px</b><input type="range" min="220" max="620" step="20" value={cameraSize?.height||420} onChange={e=>setCameraSizeValue('height',e.target.value)}/></label><button type="button" onClick={resetCameraSize}>Reset size</button></div>}
      {consent?.ai_photo_processing&&stream&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
