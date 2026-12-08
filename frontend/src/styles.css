@@ -2930,3 +2930,20 @@ body { overflow-x: hidden; }
     min-height: 31px !important;
   }
 }
+
+
+/* Override the older combined native-resize rule when a saved preview is being edited. */
+.tryon-inline-camera-stage.is-resizable.has-saved-size,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable.has-saved-size {
+  resize: none !important;
+  overflow: hidden !important;
+}
+.tryon-pro .tryon-camera-switch {
+  right: 91px !important;
+}
+.mm-kiosk-v2 .kiosk-camera-switch {
+  top: 9px !important;
+  right: 91px !important;
+  width: 34px !important;
+  height: 34px !important;
+}
