@@ -13,6 +13,7 @@ class StaffCreateIn(BaseModel):
     password: str = Field(min_length=10)
     phone: str | None = None
     role_code: str = "end_user"
+    retailer_id: str | None = None
     branch_ids: list[str] = Field(default_factory=list)
     permission_codes: list[str] = Field(default_factory=list)
 
