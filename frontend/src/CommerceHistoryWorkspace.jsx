@@ -64,6 +64,7 @@ export default function CommerceHistoryWorkspace(){
   {label:'Identified customers',value:summary.unique_customers??0,icon:Users},
   {label:'Try-On clicks',value:summary.tryon_clicks??0,icon:MousePointerClick},
   {label:'Wishlist adds',value:summary.wishlist_adds??0,icon:Heart},
+  {label:'Checkout started',value:summary.checkout_started??0,icon:ShoppingCart},
   {label:'COD opted',value:summary.cod_opted??0,icon:Wallet},
   {label:'Successful purchases',value:summary.purchases_succeeded??0,icon:CheckCircle2},
   {label:'Payment failures',value:summary.payment_failures??0,icon:AlertTriangle},
@@ -98,7 +99,10 @@ export default function CommerceHistoryWorkspace(){
       <option value="">All customer actions</option>
       <option value="tryon_clicked">Virtual Try-On clicked</option>
       <option value="wishlist_added">Wishlist added</option>
+      <option value="wishlist_removed">Wishlist removed</option>
       <option value="cart_added">Added to cart</option>
+      <option value="cart_quantity_updated">Cart quantity updated</option>
+      <option value="cart_removed">Removed from cart</option>
       <option value="checkout_started">Checkout started</option>
       <option value="cod_opted">Cash on Delivery opted</option>
       <option value="payment_failed">Payment failed</option>
@@ -128,9 +132,9 @@ export default function CommerceHistoryWorkspace(){
     <thead><tr>{tab==='activity'?<><th>Customer contact</th><th>Action</th><th>Product / order</th><th>Order details</th><th>Accessed at</th></>:<><th>Customer</th><th>Product / source</th><th>Views</th><th>Inputs / outputs</th><th>Status</th><th>Date</th></>}</tr></thead>
     <tbody>{rows.map(row=>tab==='activity'?<tr key={row.id}>
      <td>
-      <b>{row.user_name||'Customer'}</b>
+      <b>{row.extra_data?.contact_name||row.user_name||'Customer'}</b>
       {row.user_email?.endsWith('@guest.menmozhi.invalid')?<small className="d-block text-muted">Guest session · no email provided</small>:<small className="d-block text-muted">{row.user_email||'No email on account'}</small>}
-      <small className="d-block text-muted">{row.user_phone||'No phone on account'}</small>
+      <small className="d-block text-muted">{row.user_phone||row.extra_data?.contact_phone||'No phone on account'}</small>
      </td>
      <td><span className="badge text-bg-light">{activityLabel[row.event_type]||row.event_type?.replaceAll('_',' ')}</span></td>
      <td><b>{row.product_name||'—'}</b><small className="d-block text-muted">{row.sku||row.extra_data?.products?.map(p=>p.sku).filter(Boolean).join(', ')||'—'}</small>{row.extra_data?.products?.length>0&&<small className="d-block text-muted">{row.extra_data.products.map(p=>p.name).join(', ')}</small>}</td>
