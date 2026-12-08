@@ -33,7 +33,7 @@ function readKioskCameraSize(){
 
 export default function KioskExperience(){
  const token=useAuth(s=>s.token);
- const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null);
+ const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
  const [selected,setSelected]=useState(null);
@@ -164,24 +164,22 @@ export default function KioskExperience(){
   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
   setCameraSize(next);
  }
+ useEffect(()=>{cameraSizeRef.current=cameraSize},[cameraSize]);
  useEffect(()=>{
-  if(!cameraSize)return;
   const clampToViewport=()=>{
-   const stage=cameraStage.current,parent=stage?.parentElement;
-   if(!parent)return;
-   const next={
-    width:Math.min(cameraSize.width,Math.max(240,parent.clientWidth)),
-    height:Math.min(cameraSize.height,Math.max(220,Math.floor(window.innerHeight*.78)))
-   };
-   if(next.width!==cameraSize.width||next.height!==cameraSize.height){
+   const saved=cameraSizeRef.current,stage=cameraStage.current,parent=stage?.parentElement;
+   if(!saved||!parent)return;
+   const next={width:Math.min(saved.width,Math.max(240,parent.clientWidth)),height:Math.min(saved.height,Math.max(220,Math.floor(window.innerHeight*.78)))};
+   if(next.width!==saved.width||next.height!==saved.height){
     setCameraSize(next);
+    cameraSizeRef.current=next;
     try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
    }
   };
   const frame=requestAnimationFrame(clampToViewport);
   window.addEventListener('resize',clampToViewport);
   return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',clampToViewport)};
- },[cameraSize]);
+ },[]);
 
  useEffect(()=>{
   if(!stream)return;
