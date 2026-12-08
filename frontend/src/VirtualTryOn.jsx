@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
@@ -35,6 +35,7 @@ export default function VirtualTryOn(){
  const [selectProductPrompt,setSelectProductPrompt]=useState(false);
  const [jobStartedAt,setJobStartedAt]=useState(0),[pollTimedOut,setPollTimedOut]=useState(false),[checkingStatus,setCheckingStatus]=useState(false);
  const uploadInputs=useRef({});
+ const cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
  const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
 
@@ -92,21 +93,53 @@ export default function VirtualTryOn(){
   }finally{setHistoryLoading(false)}
  }
  useEffect(()=>{if(video.current&&stream){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}},[stream,camera]);
- useEffect(()=>{
-  if(!cameraResizeEnabled||!cameraStage.current)return;
-  const node=cameraStage.current;
-  const persist=()=>{
-   const rect=node.getBoundingClientRect();
-   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
-   if(next.width<240||next.height<220)return;
-   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
-   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
+ function beginCameraResize(event){
+  if(!cameraStage.current)return;
+  event.preventDefault();event.stopPropagation();
+  const rect=cameraStage.current.getBoundingClientRect();
+  cameraResizeDrag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,width:rect.width,height:rect.height};
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+ }
+ function moveCameraResize(event){
+  const drag=cameraResizeDrag.current,stage=cameraStage.current;
+  if(!drag||drag.pointerId!==event.pointerId||!stage)return;
+  event.preventDefault();
+  const availableWidth=stage.parentElement?.clientWidth||window.innerWidth;
+  const minWidth=Math.min(260,availableWidth),maxWidth=Math.max(minWidth,availableWidth);
+  const minHeight=220,maxHeight=Math.max(minHeight,Math.floor(window.innerHeight*.78));
+  const next={
+   width:Math.round(Math.max(minWidth,Math.min(maxWidth,drag.width+event.clientX-drag.x))),
+   height:Math.round(Math.max(minHeight,Math.min(maxHeight,drag.height+event.clientY-drag.y)))
   };
-  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
-  observer?.observe(node);
-  node.addEventListener('pointerup',persist);
-  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
- },[cameraResizeEnabled]);
+  setCameraSize(next);
+ }
+ function finishCameraResize(event){
+  const drag=cameraResizeDrag.current,stage=cameraStage.current;
+  if(!drag||!stage||(event?.pointerId!==undefined&&drag.pointerId!==event.pointerId))return;
+  cameraResizeDrag.current=null;
+  const rect=stage.getBoundingClientRect();
+  const next={width:Math.round(rect.width),height:Math.round(rect.height)};
+  if(next.width<Math.min(240,stage.parentElement?.clientWidth||240)||next.height<220)return;
+  try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+  cameraSizeRef.current=next;
+  setCameraSize(next);
+ }
+ useEffect(()=>{cameraSizeRef.current=cameraSize},[cameraSize]);
+ useEffect(()=>{
+  const clampToViewport=()=>{
+   const saved=cameraSizeRef.current,stage=cameraStage.current,parent=stage?.parentElement;
+   if(!saved||!parent)return;
+   const next={width:Math.min(saved.width,Math.max(240,parent.clientWidth)),height:Math.min(saved.height,Math.max(220,Math.floor(window.innerHeight*.78)))};
+   if(next.width!==saved.width||next.height!==saved.height){
+    setCameraSize(next);
+    cameraSizeRef.current=next;
+    try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   }
+  };
+  const frame=requestAnimationFrame(clampToViewport);
+  window.addEventListener('resize',clampToViewport);
+  return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',clampToViewport)};
+ },[]);
  
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
  useEffect(()=>{
@@ -380,7 +413,9 @@ export default function VirtualTryOn(){
    <div className="tryon-inline-camera">
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`tryon-inline-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`tryon-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
-     <button type="button" className="tryon-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><RotateCcw size={14}/></button>
+     <button type="button" className="tryon-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;cameraSizeRef.current=null;try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
+     {cameraResizeEnabled&&<button type="button" className="tryon-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>}
+     <button type="button" className="tryon-camera-switch" title="Switch camera" aria-label="Switch camera" onClick={switchCamera} disabled={!stream}><SwitchCamera size={16}/></button>
      {generationBusy?<div className="tryon-generation-stage">
       {stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">
@@ -395,7 +430,7 @@ export default function VirtualTryOn(){
      :previewUrls[target]||previewUrls.front?<img src={previewUrls[target]||previewUrls.front} alt="Customer camera preview"/>
      :<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>{source==='physical'?'Allow camera access in your browser, then stand in frame holding the garment where it would be worn.':'Allow camera access in your browser to start the live fitting preview.'}</span></div>}
     </div>
-    <div className="tryon-inline-camera-actions"><span>Capture target: <b>{LABEL[target]}</b></span>{job?.status==='succeeded'&&Object.keys(resultSources).length>0?<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button>:<button type="button" className="tryon-switch-camera-btn" onClick={switchCamera} disabled={!stream}><RotateCcw size={15}/> Switch camera</button>}</div>
+    <div className="tryon-inline-camera-actions"><span>Capture target: <b>{LABEL[target]}</b></span>{job?.status==='succeeded'&&Object.keys(resultSources).length>0&&<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button>}</div>
    </div>
    <div className="tryon-pro-card"><div className="tryon-section-head"><span className="tryon-step-no">02</span><div><h2>Capture your photos</h2><p>Choose the angles you want to preview. For in-store garments, hold the item visibly in-frame for each angle.</p></div></div>
     <div className="tryon-view-options tryon-output-mode">

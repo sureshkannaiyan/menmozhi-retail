@@ -4,7 +4,7 @@ import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
  RotateCcw,ShoppingBag,X,LogIn,Settings,Image as ImageIcon,Sparkles,Heart,
- Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal
+ Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal
 } from 'lucide-react';
 import './storefront.css';
 
@@ -33,7 +33,7 @@ function readKioskCameraSize(){
 
 export default function KioskExperience(){
  const token=useAuth(s=>s.token);
- const video=useRef(null),cameraStage=useRef(null);
+ const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
  const [selected,setSelected]=useState(null);
@@ -43,6 +43,7 @@ export default function KioskExperience(){
  const [cameraBusy,setCameraBusy]=useState(false);
  const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false);
  const [cameraSize,setCameraSize]=useState(readKioskCameraSize);
+ const cameraSizeRef=useRef(cameraSize);
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -135,21 +136,52 @@ export default function KioskExperience(){
  },[stream,job?.status]);
 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
+ function beginCameraResize(event){
+  if(!cameraStage.current)return;
+  event.preventDefault();event.stopPropagation();
+  const rect=cameraStage.current.getBoundingClientRect();
+  cameraResizeDrag.current={pointerId:event.pointerId,x:event.clientX,y:event.clientY,width:rect.width,height:rect.height};
+  event.currentTarget.setPointerCapture?.(event.pointerId);
+ }
+ function moveCameraResize(event){
+  const drag=cameraResizeDrag.current,stage=cameraStage.current;
+  if(!drag||drag.pointerId!==event.pointerId||!stage)return;
+  event.preventDefault();
+  const availableWidth=stage.parentElement?.clientWidth||window.innerWidth;
+  const minWidth=Math.min(260,availableWidth),maxWidth=Math.max(minWidth,availableWidth);
+  const minHeight=220,maxHeight=Math.max(minHeight,Math.floor(window.innerHeight*.78));
+  setCameraSize({
+   width:Math.round(Math.max(minWidth,Math.min(maxWidth,drag.width+event.clientX-drag.x))),
+   height:Math.round(Math.max(minHeight,Math.min(maxHeight,drag.height+event.clientY-drag.y)))
+  });
+ }
+ function finishCameraResize(event){
+  const drag=cameraResizeDrag.current,stage=cameraStage.current;
+  if(!drag||!stage||(event?.pointerId!==undefined&&drag.pointerId!==event.pointerId))return;
+  cameraResizeDrag.current=null;
+  const rect=stage.getBoundingClientRect();
+  const next={width:Math.round(rect.width),height:Math.round(rect.height)};
+  if(next.width<Math.min(240,stage.parentElement?.clientWidth||240)||next.height<220)return;
+  try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+  cameraSizeRef.current=next;
+  setCameraSize(next);
+ }
+ useEffect(()=>{cameraSizeRef.current=cameraSize},[cameraSize]);
  useEffect(()=>{
-  if(!cameraResizeEnabled||!cameraStage.current)return;
-  const node=cameraStage.current;
-  const persist=()=>{
-   const rect=node.getBoundingClientRect();
-   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
-   if(next.width<240||next.height<220)return;
-   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
-   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
+  const clampToViewport=()=>{
+   const saved=cameraSizeRef.current,stage=cameraStage.current,parent=stage?.parentElement;
+   if(!saved||!parent)return;
+   const next={width:Math.min(saved.width,Math.max(240,parent.clientWidth)),height:Math.min(saved.height,Math.max(220,Math.floor(window.innerHeight*.78)))};
+   if(next.width!==saved.width||next.height!==saved.height){
+    setCameraSize(next);
+    cameraSizeRef.current=next;
+    try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   }
   };
-  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
-  observer?.observe(node);
-  node.addEventListener('pointerup',persist);
-  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
- },[cameraResizeEnabled]);
+  const frame=requestAnimationFrame(clampToViewport);
+  window.addEventListener('resize',clampToViewport);
+  return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',clampToViewport)};
+ },[]);
 
  useEffect(()=>{
   if(!stream)return;
@@ -410,7 +442,8 @@ export default function KioskExperience(){
    <section className="kiosk-camera-column">
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`kiosk-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`kiosk-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
-     <button type="button" className="kiosk-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><RotateCcw size={14}/></button>
+     <button type="button" className="kiosk-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;cameraSizeRef.current=null;try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
+     {cameraResizeEnabled&&<button type="button" className="kiosk-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>}
      {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
@@ -427,7 +460,7 @@ export default function KioskExperience(){
       :job?.status==='failed'?<div className="kiosk-camera-placeholder kiosk-job-failed"><ImageIcon size={32}/><b>We couldn't complete this fitting</b><p>{job.error||'Please try capturing again.'}</p><button type="button" onClick={()=>{setJob(null);setPhotos({});setTryonError('')}}>Try again</button></div>
       :stream?<><span className="kiosk-live-pill"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="kiosk-physical-tip"><b>In-store capture</b><span>Hold the garment near the area where it would be worn, keeping your face and the item clearly visible.</span></div>}</>:
       <div className="kiosk-camera-placeholder"><Camera size={30}/><b>Live camera preview</b><p>Allow photo processing and the webcam will start automatically.</p></div>}
-     {stream&&consent?.ai_photo_processing&&!isGenerating&&job?.status!=='succeeded'&&job?.status!=='failed'&&<button className="kiosk-camera-switch" type="button" onClick={switchCamera} title="Switch camera"><RotateCcw size={18}/></button>}
+     {stream&&consent?.ai_photo_processing&&!isGenerating&&job?.status!=='succeeded'&&job?.status!=='failed'&&<button className="kiosk-camera-switch" type="button" onClick={switchCamera} title="Switch camera" aria-label="Switch camera"><SwitchCamera size={16}/></button>}
     </div>
 
     <div className="kiosk-capture-controls">

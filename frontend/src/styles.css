@@ -2715,3 +2715,235 @@ body { overflow-x: hidden; }
     min-width: 32px;
   }
 }
+
+/* Reliable camera resizing: use the explicit pointer handle, not browser-native resize. */
+.tryon-inline-camera-stage.is-resizable,
+.tryon-inline-camera-stage.has-saved-size,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable,
+.mm-kiosk-v2 .kiosk-camera-stage.has-saved-size {
+  resize: none !important;
+  overflow: hidden !important;
+  max-width: 100% !important;
+  max-height: min(78svh, 900px) !important;
+  flex: 0 1 auto !important;
+  align-self: center !important;
+  aspect-ratio: auto !important;
+  box-sizing: border-box !important;
+}
+.tryon-inline-camera-stage.is-resizable > video,
+.tryon-inline-camera-stage.has-saved-size > video,
+.tryon-inline-camera-stage.is-resizable .tryon-generation-stage > video,
+.tryon-inline-camera-stage.has-saved-size .tryon-generation-stage > video,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable > video,
+.mm-kiosk-v2 .kiosk-camera-stage.has-saved-size > video,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable .kiosk-generation-stage > video,
+.mm-kiosk-v2 .kiosk-camera-stage.has-saved-size .kiosk-generation-stage > video {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  object-fit: cover !important;
+  object-position: center center !important;
+  background: transparent !important;
+}
+.tryon-camera-resize-handle,
+.kiosk-camera-resize-handle {
+  position: absolute !important;
+  right: 8px !important;
+  bottom: 8px !important;
+  z-index: 45 !important;
+  display: grid !important;
+  place-items: center !important;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255, 255, 255, .65) !important;
+  border-radius: 9px !important;
+  background: rgba(5, 25, 52, .78) !important;
+  color: #fff !important;
+  box-shadow: 0 3px 13px rgba(0, 0, 0, .2) !important;
+  cursor: nwse-resize !important;
+  touch-action: none !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+.tryon-camera-resize-handle:hover,
+.kiosk-camera-resize-handle:hover {
+  border-color: #7ae8ff !important;
+  background: rgba(5, 105, 180, .94) !important;
+}
+.tryon-pro .tryon-camera-switch,
+.mm-kiosk-v2 .kiosk-camera-switch {
+  position: absolute !important;
+  top: 9px !important;
+  right: 91px !important;
+  z-index: 36 !important;
+  width: 34px !important;
+  height: 34px !important;
+  min-width: 34px !important;
+  min-height: 34px !important;
+  display: grid !important;
+  place-items: center !important;
+  padding: 0 !important;
+  border: 1px solid rgba(255, 255, 255, .55) !important;
+  border-radius: 10px !important;
+  background: rgba(5, 25, 52, .76) !important;
+  color: #fff !important;
+  box-shadow: 0 3px 13px rgba(0, 0, 0, .18) !important;
+}
+.tryon-pro .tryon-camera-switch:disabled,
+.mm-kiosk-v2 .kiosk-camera-switch:disabled {
+  opacity: .45 !important;
+  cursor: not-allowed !important;
+}
+.tryon-pro .tryon-camera-size-reset,
+.mm-kiosk-v2 .kiosk-camera-size-reset {
+  right: 49px !important;
+}
+.tryon-pro .tryon-camera-resize-toggle,
+.mm-kiosk-v2 .kiosk-camera-resize-toggle {
+  right: 9px !important;
+}
+@media (max-width: 900px), (orientation: portrait) {
+  .tryon-inline-camera-stage.is-resizable,
+  .tryon-inline-camera-stage.has-saved-size,
+  .mm-kiosk-v2 .kiosk-camera-stage.is-resizable,
+  .mm-kiosk-v2 .kiosk-camera-stage.has-saved-size {
+    max-width: 100% !important;
+    max-height: 78svh !important;
+  }
+}
+
+/* Compact icon-only product actions shared by retailer, staff and super-admin. */
+.product-inline-actions {
+  margin-top: 5px;
+}
+.product-row-actions,
+.product-approval-tools,
+.product-approval-fields,
+.product-action-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.product-row-actions {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  row-gap: 8px;
+}
+.product-approval-tools {
+  flex-wrap: wrap;
+}
+.product-approval-fields {
+  flex-wrap: wrap;
+}
+.product-approval-fields select {
+  width: 128px;
+  max-width: 128px;
+  min-width: 0;
+  font-size: 11px;
+}
+.product-approval-fields input {
+  width: 72px;
+  max-width: 72px;
+  min-width: 0;
+  font-size: 11px;
+}
+.product-action-icons {
+  flex-wrap: wrap;
+}
+.product-icon-action {
+  display: inline-grid !important;
+  place-items: center !important;
+  flex: 0 0 33px !important;
+  width: 33px !important;
+  height: 33px !important;
+  min-width: 33px !important;
+  min-height: 33px !important;
+  padding: 0 !important;
+  border: 1px solid #c9dcf2 !important;
+  border-radius: 9px !important;
+  background: linear-gradient(145deg, #fff, #edf5ff) !important;
+  color: #1762b8 !important;
+  box-shadow: 0 2px 7px rgba(24, 78, 143, .08) !important;
+  cursor: pointer !important;
+  transition: transform .15s ease, box-shadow .15s ease, border-color .15s ease !important;
+}
+.product-icon-action:hover {
+  transform: translateY(-1px);
+  border-color: #82b5e8 !important;
+  box-shadow: 0 5px 12px rgba(24, 78, 143, .14) !important;
+}
+.product-icon-action:focus-visible {
+  outline: 2px solid #0b73f5 !important;
+  outline-offset: 2px !important;
+}
+.product-icon-action.is-approve {
+  border-color: #a8dfca !important;
+  background: linear-gradient(145deg, #f2fff8, #dff7eb) !important;
+  color: #12845d !important;
+}
+.product-icon-action.is-reject,
+.product-icon-action.is-delete {
+  border-color: #f0c1c1 !important;
+  background: linear-gradient(145deg, #fff8f8, #ffeaea) !important;
+  color: #c33d45 !important;
+}
+.product-icon-action.is-tryon {
+  border-color: #b8d0fa !important;
+  background: linear-gradient(145deg, #f3f8ff, #e2edff) !important;
+  color: #3154d9 !important;
+}
+.product-stock-icon {
+  margin-top: 7px;
+}
+.product-published-label {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  color: #66809b;
+  font-size: 11px;
+  font-weight: 700;
+}
+@media (max-width: 760px) {
+  .product-row-actions {
+    gap: 5px;
+  }
+  .product-approval-tools {
+    align-items: flex-start;
+  }
+  .product-approval-fields select {
+    width: 110px;
+    max-width: 110px;
+  }
+  .product-approval-fields input {
+    width: 62px;
+    max-width: 62px;
+  }
+  .product-icon-action {
+    flex-basis: 31px !important;
+    width: 31px !important;
+    height: 31px !important;
+    min-width: 31px !important;
+    min-height: 31px !important;
+  }
+}
+
+
+/* Override the older combined native-resize rule when a saved preview is being edited. */
+.tryon-inline-camera-stage.is-resizable.has-saved-size,
+.mm-kiosk-v2 .kiosk-camera-stage.is-resizable.has-saved-size {
+  resize: none !important;
+  overflow: hidden !important;
+}
+.tryon-pro .tryon-camera-switch {
+  right: 91px !important;
+}
+.mm-kiosk-v2 .kiosk-camera-switch {
+  top: 9px !important;
+  right: 91px !important;
+  width: 34px !important;
+  height: 34px !important;
+}
