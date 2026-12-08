@@ -1,5 +1,5 @@
 import React from 'react';
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
@@ -26,7 +26,8 @@ const KIOSK_CAMERA_SIZE_KEY='menmozhi.kiosk.camera-size.v1';
 function readKioskCameraSize(){
  try{
   const value=JSON.parse(localStorage.getItem(KIOSK_CAMERA_SIZE_KEY)||'null');
-  if(value&&Number.isFinite(value.width)&&Number.isFinite(value.height)&&value.width>=240&&value.height>=220)return value;
+  if(value&&Number.isFinite(value.widthPercent)&&Number.isFinite(value.height))return {widthPercent:Math.max(55,Math.min(100,value.widthPercent)),height:Math.max(220,Math.min(620,value.height))};
+  if(value&&Number.isFinite(value.height))return {widthPercent:100,height:Math.max(220,Math.min(620,value.height))};
  }catch{}
  return null;
 }
@@ -41,8 +42,9 @@ export default function KioskExperience(){
  const [stream,setStream]=useState(null);
  const [cameraError,setCameraError]=useState('');
  const [cameraBusy,setCameraBusy]=useState(false);
- const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false);
+ const [cameraSizeOpen,setCameraSizeOpen]=useState(false);
  const [cameraSize,setCameraSize]=useState(readKioskCameraSize);
+ const [showCapturedPreview,setShowCapturedPreview]=useState(false),[previewView,setPreviewView]=useState('front');
  const [devices,setDevices]=useState([]);
  const [deviceId,setDeviceId]=useState('');
  const [settingsOpen,setSettingsOpen]=useState(false);
@@ -51,6 +53,8 @@ export default function KioskExperience(){
  const [outputMode,setOutputMode]=useState('single');
  const [captureTarget,setCaptureTarget]=useState('front');
  const [photos,setPhotos]=useState({});
+ const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
+ useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
  const [cartCount,setCartCount]=useState(()=>readLocalArray('menmozhi_shop_cart').reduce((n,x)=>n+Number(x.quantity||0),0));
  const [wishlist,setWishlist]=useState(()=>readLocalArray('menmozhi_shop_wishlist'));
  const [loading,setLoading]=useState(true);
@@ -135,21 +139,7 @@ export default function KioskExperience(){
  },[stream,job?.status]);
 
  useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
- useEffect(()=>{
-  if(!cameraResizeEnabled||!cameraStage.current)return;
-  const node=cameraStage.current;
-  const persist=()=>{
-   const rect=node.getBoundingClientRect();
-   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
-   if(next.width<240||next.height<220)return;
-   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
-   setCameraSize(previous=>previous&&previous.width===next.width&&previous.height===next.height?previous:next);
-  };
-  const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(persist):null;
-  observer?.observe(node);
-  node.addEventListener('pointerup',persist);
-  return()=>{observer?.disconnect();node.removeEventListener('pointerup',persist)};
- },[cameraResizeEnabled]);
+
 
  useEffect(()=>{
   if(!stream)return;
@@ -192,6 +182,7 @@ export default function KioskExperience(){
  function switchCamera(){
   const index=devices.findIndex(device=>device.deviceId===deviceId);
   const next=devices.length?devices[(index+1+devices.length)%devices.length]:null;
+  setShowCapturedPreview(false);
   startCamera(next?.deviceId||'');
  }
  async function acceptPhotoConsent(){
@@ -221,6 +212,7 @@ export default function KioskExperience(){
    const file=new File([blob],`kiosk-${view}-${Date.now()}.jpg`,{type:'image/jpeg'});
    if(file.size>MAX_IMAGE_BYTES){setTryonError('Captured image exceeds 12 MB. Please move closer and try again.');return}
    setPhotos(previous=>({...previous,[view]:file}));
+   setPreviewView(view);setShowCapturedPreview(true);
    const nextViews=outputMode==='four'?VIEW_ORDER:['front'];
    const next=nextViews.find(candidate=>candidate!==view&&!photos[candidate])||nextViews.find(candidate=>!photos[candidate]&&candidate!==view);
    setCaptureTarget(next||view);
@@ -231,14 +223,34 @@ export default function KioskExperience(){
  function setMode(mode){
   setOutputMode(mode);
   const nextViews=mode==='four'?VIEW_ORDER:['front'];
-  setCaptureTarget(nextViews.find(view=>!photos[view])||'front');
+  const next=nextViews.find(view=>!photos[view])||'front';
+  setCaptureTarget(next);setPreviewView(next);setShowCapturedPreview(!!photos[next]);
   setTryonError('');
+ }
+ function setCameraSizeValue(field,value){
+  setCameraSize(previous=>{
+   const next={...(previous||{widthPercent:100,height:380}),[field]:Number(value)};
+   try{localStorage.setItem(KIOSK_CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+   return next;
+  });
+ }
+ function toggleCameraSize(){
+  setCameraSize(previous=>previous||{widthPercent:100,height:Math.round(cameraStage.current?.getBoundingClientRect().height||420)});
+  setCameraSizeOpen(open=>!open);
+ }
+ function resetCameraSize(){try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraSize(null);setCameraSizeOpen(false)}
+ function retakeView(view=previewView){
+  setCaptureTarget(view);setPhotos(previous=>{const next={...previous};delete next[view];return next});
+  setShowCapturedPreview(false);setJob(null);setJobStartedAt(0);setResultSources({});setTryonError('');
+  const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
+  if(activeTracks.length)return;
+  startCamera(deviceId);
  }
  function selectProduct(product){
   setSelected(product);
   setSelectedVariant(product?.variants?.find(v=>v.in_stock!==false)||product?.variants?.[0]||null);
   setProductDetailsOpen(false);setNotice('');setTryonError('');setSource('catalogue');setOutputMode('single');
-  setJob(null);setPhotos({});
+  setJob(null);setPhotos({});setShowCapturedPreview(false);setPreviewView('front');
   setCaptureTarget('front');
  }
 
@@ -319,9 +331,9 @@ export default function KioskExperience(){
   }catch(e){setTopupError(e.response?.data?.detail||e.message||'Unable to start payment.');setTopupBusy(false)}
  }
  async function backToLiveWebcam(){
-   setTryonError('');setJob(null);setJobStartedAt(0);setResultSources({});
+   setShowCapturedPreview(false);setTryonError('');setJob(null);setJobStartedAt(0);setResultSources({});
    const activeTracks=stream?.getVideoTracks?.().filter(track=>track.readyState==='live')||[];
-   if(activeTracks.length)return;
+   if(activeTracks.length){if(video.current){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}return}
    await startCamera(deviceId);
   }
   async function submitTryOn(){
@@ -413,13 +425,13 @@ export default function KioskExperience(){
      </button>)}
      {!products.length&&<div className="kiosk-loading">{loading?'Loading products…':'No published products found'}</div>}
     </div>
-    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
+    <button type="button" className={'kiosk-instore-capture '+(source==='physical'?'selected':'')} onClick={()=>{setSource('physical');setOutputMode('single');setTryonError('');setJob(null);setPhotos({});setShowCapturedPreview(false);setPreviewView('front');setCaptureTarget('front')}}><Camera size={16}/> In-store capture</button>
    </aside>
 
    <section className="kiosk-camera-column">
-    <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`kiosk-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
-     <button type="button" className={`kiosk-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
-     {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
+    <div ref={cameraStage} style={cameraSize?{'--camera-width':cameraSize.widthPercent+'%','--camera-height':cameraSize.height+'px'}:undefined} className={`kiosk-camera-stage${cameraSize?' has-custom-size':''}`}>
+     <button type="button" className={`kiosk-camera-size-toggle${cameraSizeOpen?' active':''}`} aria-label="Adjust webcam preview size" title="Adjust webcam preview size" aria-expanded={cameraSizeOpen} onClick={toggleCameraSize}><SlidersHorizontal size={16}/></button>{cameraSizeOpen&&<div className="kiosk-camera-size-popover" role="group" aria-label="Webcam size preferences"><label>Width <b>{cameraSize?.widthPercent||100}%</b><input type="range" min="55" max="100" step="5" value={cameraSize?.widthPercent||100} onChange={e=>setCameraSizeValue('widthPercent',e.target.value)}/></label><label>Height <b>{cameraSize?.height||420}px</b><input type="range" min="220" max="620" step="20" value={cameraSize?.height||420} onChange={e=>setCameraSizeValue('height',e.target.value)}/></label><button type="button" onClick={resetCameraSize}>Reset size</button></div>}
+     {consent?.ai_photo_processing&&stream&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
       <p>Your photo is securely processed to generate the fitting preview. Original photos are not retained unless you allow it.</p>
@@ -433,7 +445,7 @@ export default function KioskExperience(){
        <div className="kiosk-generation-caption"><Sparkles size={24}/><b>{job.status==='queued'?'Preparing your fitting room':'Creating your look'}</b><span>{job.provider_stage==='request_started'?'Applying the selected garment and refining the fit':'Scanning your selected view and applying the item'}</span><small>{job.provider_current_view?VIEW_LABEL[job.provider_current_view]||job.provider_current_view:'Virtual Try-On in progress'}</small></div>
       </div>:job?.status==='succeeded'?Object.keys(resultSources).length?<div className={'kiosk-stage-results '+(Object.keys(resultSources).length===1?'single':'multi')}><div className="kiosk-stage-result-grid">{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{VIEW_LABEL[view]||view}</b><img src={url} alt={(VIEW_LABEL[view]||view)+' fitting preview'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={async()=>{try{const response=await fetch(url);const blob=await response.blob();const file=new File([blob],'menmozhi-tryon-'+view+'.png',{type:blob.type||'image/png'});if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]})))await navigator.share({title:'Menmozhi Virtual Try-On',files:[file]});else setTryonError('Download the image to share it from this device.')}catch(e){if(e.name!=='AbortError')setTryonError('Unable to share this preview.')}}}><Share2 size={13}/> Share</button></div></article>)}</div><button type="button" className="kiosk-back-live" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button></div>:<div className="kiosk-camera-placeholder"><RefreshCw className="spin"/><b>Loading your fitting preview…</b></div>
       :job?.status==='failed'?<div className="kiosk-camera-placeholder kiosk-job-failed"><ImageIcon size={32}/><b>We couldn't complete this fitting</b><p>{job.error||'Please try capturing again.'}</p><button type="button" onClick={()=>{setJob(null);setPhotos({});setTryonError('')}}>Try again</button></div>
-      :stream?<><span className="kiosk-live-pill"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="kiosk-physical-tip"><b>In-store capture</b><span>Hold the garment near the area where it would be worn, keeping your face and the item clearly visible.</span></div>}</>:
+      :showCapturedPreview&&previewUrls[previewView]?<div className="kiosk-captured-photo-wrap"><img className="kiosk-captured-photo" src={previewUrls[previewView]} alt={`${VIEW_LABEL[previewView]} captured photo`}/><div className="kiosk-captured-photo-overlay"><b>{VIEW_LABEL[previewView]} photo captured</b><span>Press TryOn Now to continue or retake this view.</span><button type="button" onClick={()=>retakeView(previewView)}><RotateCcw size={13}/> Retake</button><button type="button" onClick={backToLiveWebcam}><Camera size={13}/> Back to live webcam</button></div></div>:stream?<><span className="kiosk-live-pill"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="kiosk-physical-tip"><b>In-store capture</b><span>Hold the garment near the area where it would be worn, keeping your face and the item clearly visible.</span></div>}</>:
       <div className="kiosk-camera-placeholder"><Camera size={30}/><b>Live camera preview</b><p>Allow photo processing and the webcam will start automatically.</p></div>}
      {stream&&consent?.ai_photo_processing&&!isGenerating&&job?.status!=='succeeded'&&job?.status!=='failed'&&<button className="kiosk-camera-switch" type="button" onClick={switchCamera} title="Switch camera"><RotateCcw size={18}/></button>}
     </div>
@@ -443,9 +455,9 @@ export default function KioskExperience(){
       <button type="button" className={'kiosk-mode-pill '+(outputMode==='single'?'chosen':'')} onClick={()=>setMode('single')}><CheckCircle2 size={15}/> Front View only</button>
       <button type="button" className={'kiosk-mode-pill '+(outputMode==='four'?'chosen':'')} onClick={()=>setMode('four')}><Layers size={15}/> Multiview</button>
      </div>
-     {outputMode==='four'&&<div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} onClick={()=>setCaptureTarget(view)}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div>}
+     {outputMode==='four'&&<div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} onClick={()=>{setCaptureTarget(view);setPreviewView(view);setShowCapturedPreview(!!photos[view])}}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div>}
      <div className="kiosk-capture-actions">
-      <button type="button" className="kiosk-capture-photo" onClick={()=>captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={17}/>{photos[currentView]?'Retake':'Capture'} {VIEW_LABEL[currentView]}</button>
+      <button type="button" className="kiosk-capture-photo" onClick={()=>photos[currentView]?retakeView(currentView):captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={17}/>{photos[currentView]?'Retake':'Capture'} {VIEW_LABEL[currentView]}</button>
       <button type="button" className="kiosk-tryon-action" onClick={submitTryOn} disabled={!consent?.ai_photo_processing||!sessionReady||missingViews.length>0||tryonBusy||isGenerating||!stream}><Sparkles size={18}/><b>{tryonBusy?'Preparing…':isGenerating?'Generating…':'TryOn Now'}</b><span>→</span></button>
      </div>
      {outputMode==='single'&&<small className="kiosk-capture-hint">{photos.front?'Front photo captured. Retake or press TryOn Now.':'Capture one front-facing photo before starting Try-On.'}</small>}
