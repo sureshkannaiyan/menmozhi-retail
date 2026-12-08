@@ -5,7 +5,7 @@ from hashlib import sha256
 from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session
 from sqlalchemy import select, func, or_
 from redis import Redis
 from rq import Queue
@@ -13,13 +13,12 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
 from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog
-from app.models.catalog import Product
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
 from app.services.device_analytics import classify_device_type
 router=APIRouter()
-def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=(u.role.code if u.role else 'unassigned'),is_active=u.is_active)
+def user_out(u): return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=u.role.code,is_active=u.is_active)
 def audit(db, actor, action, typ, rid=None, before=None, after=None, request=None):
     db.add(AuditLog(actor_user_id=actor.id if actor else None,action=action,resource_type=typ,resource_id=rid,before_data=before,after_data=after,ip_address=request.client.host if request and request.client else None))
 def send_email(to_email: str, subject: str, body: str, html: str | None = None):
@@ -291,14 +290,14 @@ def list_roles(user: User = Depends(allow_roles('admin','super_admin')), db: Ses
 @router.get('/users')
 def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     rows=[]
-    user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
+    user_query=select(User).order_by(User.created_at.desc())
     if user.role.code == 'admin':
         tenant_id=user.retailer_id or user.id
         user_query=user_query.where(User.id!=user.id,or_(User.retailer_id==tenant_id,User.parent_user_id==user.id))
     for u in db.scalars(user_query).all():
         branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==u.id)).all())
         overrides=db.execute(select(Permission.code,UserPermission.granted).join(UserPermission,UserPermission.permission_id==Permission.id).where(UserPermission.user_id==u.id)).all()
-        rows.append({**user_out(u).model_dump(),"phone":u.phone,"is_verified":u.is_verified,"branch_ids":branch_ids,"retailer_id":u.retailer_id,"parent_user_id":u.parent_user_id,"permission_overrides":[{"code":c,"granted":g} for c,g in overrides]})
+        rows.append({**user_out(u).model_dump(),"phone":u.phone,"is_verified":u.is_verified,"branch_ids":branch_ids,"permission_overrides":[{"code":c,"granted":g} for c,g in overrides]})
     return rows
 
 @router.post('/users')
@@ -311,34 +310,17 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     if data.role_code not in allowed_roles: raise HTTPException(400,'You cannot create an account with this role')
     role=db.scalar(select(Role).where(Role.code==data.role_code))
     if not role: raise HTTPException(400,'Invalid role')
-    tenant_user=None
-    tenant_id=None
-    if user.role.code == "admin":
-        tenant_user=user
-        tenant_id=user.retailer_id or user.id
-    elif user.role.code == "super_admin" and data.role_code == "end_user":
-        if not data.retailer_id:
-            raise HTTPException(400,'Select the retailer account for this staff member')
-        tenant_user=db.get(User,data.retailer_id)
-        if not tenant_user or tenant_user.role.code!='admin' or not tenant_user.is_active:
-            raise HTTPException(400,'Selected retailer account is invalid or inactive')
-        tenant_id=tenant_user.retailer_id or tenant_user.id
     branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
-    if tenant_id:
+    if user.role.code == "admin":
+        tenant_id=user.retailer_id or user.id
         branches=[b for b in branches if b.retailer_id in (tenant_id,None)]
-        if len(branches)!=len(set(data.branch_ids)):
-            raise HTTPException(400,'One or more branches are outside the selected retailer account')
-    if len(branches)!=len(set(data.branch_ids)):
-        raise HTTPException(400,'One or more branches are invalid')
-    parent_user_id=tenant_user.id if tenant_user else (user.id if user.role.code!='super_admin' else None)
-    new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=parent_user_id)
+        if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
+    if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
+    new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=user.id if user.role.code!='super_admin' else None)
     db.add(new); db.flush()
-    if data.role_code == "admin":
-        new.retailer_id=new.id
-    elif tenant_id:
-        new.retailer_id=tenant_id
-    for b in branches:
-        db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
+    if data.role_code == "admin": new.retailer_id=new.id
+    elif user.role.code == "admin": new.retailer_id=user.retailer_id or user.id
+    for b in branches: db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
     valid_permissions=set(db.scalars(select(Permission.code).where(Permission.code.in_(data.permission_codes))).all()) if data.permission_codes else set()
     if valid_permissions != set(data.permission_codes): raise HTTPException(400,'One or more permissions are invalid')
     if data.permission_codes:
@@ -356,7 +338,7 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         raise HTTPException(404,'Account not found')
     if user.role.code == "admin" and target.role.code == "admin" and target.parent_user_id != user.id:
         raise HTTPException(404,'Retailer account not found')
-    before={"full_name":target.full_name,"phone":target.phone,"is_active":target.is_active,"retailer_id":target.retailer_id,"parent_user_id":target.parent_user_id}
+    before={"full_name":target.full_name,"phone":target.phone,"is_active":target.is_active}
     payload=data.model_dump(exclude_unset=True)
     if 'full_name' in payload: target.full_name=payload['full_name']
     if 'phone' in payload: target.phone=payload['phone']
@@ -368,29 +350,6 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
             for sess in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
                 sess.revoked_at=ended
                 sess.ended_at=ended
-    if 'retailer_id' in payload:
-        if user.role.code != 'super_admin':
-            raise HTTPException(403,'Only Super Admin can assign a staff member to a retailer')
-        if target.role.code != 'end_user':
-            raise HTTPException(400,'Retailer assignment is only available for Staff accounts')
-        tenant=db.get(User,payload['retailer_id']) if payload['retailer_id'] else None
-        if not tenant or tenant.role.code!='admin' or not tenant.is_active:
-            raise HTTPException(400,'Select a valid active retailer account')
-        tenant_id=tenant.retailer_id or tenant.id
-        current_branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())
-        current_branches=db.scalars(select(Branch).where(Branch.id.in_(current_branch_ids))).all() if current_branch_ids else []
-        if any(branch.retailer_id not in (tenant_id,None) for branch in current_branches):
-            raise HTTPException(400,'The staff member has branch access outside this retailer. Review branch access before reassignment.')
-        target.retailer_id=tenant_id
-        target.parent_user_id=tenant.id
-        # Re-home only unowned products created by this staff account; shared
-        # catalogue items owned by other users are left untouched.
-        db.query(Product).filter(
-            Product.created_by==target.id,
-            Product.retailer_id.is_(None),
-            Product.is_published.is_(False),
-            Product.is_archived.is_(False)
-        ).update({Product.retailer_id:tenant_id,Product.updated_by:user.id},synchronize_session=False)
     if 'branch_ids' in payload:
         ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
         if user.role.code == 'admin':
@@ -406,7 +365,7 @@ def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User
         for old in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all(): db.delete(old)
         for perm in perms: db.add(UserPermission(user_id=target.id,permission_id=perm.id,granted=True))
     audit(db,user,'user.update','user',target.id,before,payload,request); db.commit()
-    return {**user_out(target).model_dump(),"phone":target.phone,"retailer_id":target.retailer_id,"parent_user_id":target.parent_user_id,"branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())}
+    return {**user_out(target).model_dump(),"phone":target.phone,"branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())}
 
 @router.get('/system/health')
 def system_health(user:User=Depends(current_user)):
