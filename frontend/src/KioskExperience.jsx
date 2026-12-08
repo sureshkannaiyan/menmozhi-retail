@@ -387,20 +387,11 @@ export default function KioskExperience(){
  const availableViews=Number(usage?.available_views??(Number(usage?.remaining||0)+Number(usage?.ai_credits||0)));
 
  return <main className="kiosk-shell mm-kiosk-v2" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
-  <header className="kiosk-topbar">
-   <div className="kiosk-brand">
-    {branding.logo_url?<img src={photo(branding.logo_url)} alt={business.display_name||'Store logo'}/>:<span className="kiosk-brand-mark">M</span>}
-    <span><b title={business.display_name||'Menmozhi Technologies'}>{shortBusinessName}</b><small>{business.tagline||'Virtual Try-On Experience'}</small></span>
-   </div>
-   <div className="kiosk-page-title"><small>IN-STORE EXPERIENCE</small><h1>Kiosk Mode</h1></div>
-   <div className="kiosk-top-actions">
-    <span className="kiosk-credit-badge"><small>{guestMode?'Kiosk guest credits':'Try-On views'}</small><b>{sessionReady?(usage?.is_unlimited_daily?'∞':availableViews):'—'}</b></span>
-    {!token&&<button type="button" title="New visitor" onClick={startNewVisitor}><RefreshCw size={17}/></button>}
-    <button type="button" title="Camera settings" onClick={()=>setSettingsOpen(true)}><Settings size={20}/></button>
-    <button type="button" title="Go to storefront" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={20}/></button>
-    <button type="button" title={token?'Return to workspace':'Sign in'} onClick={()=>{stopCamera();window.location.href=token?'/':'/login?mode=kiosk'}}>{token?<ArrowLeft size={20}/>:<LogIn size={20}/>}</button>
-   </div>
-  </header>
+  <div className="kiosk-corner-actions" aria-label="Kiosk quick actions">
+   {!token&&<button type="button" title="New visitor" aria-label="Start new visitor" onClick={startNewVisitor}><RefreshCw size={15}/></button>}
+   <button type="button" title="Camera settings" aria-label="Camera settings" onClick={()=>setSettingsOpen(true)}><Settings size={16}/></button>
+   <button type="button" title="Go to home page" aria-label="Go to home page" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={17}/></button>
+  </div>
 
   <div className="kiosk-layout">
    <aside className="kiosk-product-rail">
@@ -419,6 +410,7 @@ export default function KioskExperience(){
    <section className="kiosk-camera-column">
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`kiosk-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`kiosk-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
+     <button type="button" className="kiosk-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{try{localStorage.removeItem(KIOSK_CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><RotateCcw size={14}/></button>
      {consent?.ai_photo_processing&&stream&&<video ref={video} autoPlay playsInline muted/>}
      {!consent?.ai_photo_processing&&sessionReady?<div className="kiosk-consent-overlay">
       <span className="kiosk-consent-icon"><ShieldCheck size={26}/></span><small>PHOTO PRIVACY</small><b>Before we create your look</b>
