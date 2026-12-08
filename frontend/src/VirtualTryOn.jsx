@@ -121,6 +121,7 @@ export default function VirtualTryOn(){
   const next={width:Math.round(rect.width),height:Math.round(rect.height)};
   if(next.width<Math.min(240,stage.parentElement?.clientWidth||240)||next.height<220)return;
   try{localStorage.setItem(CAMERA_SIZE_KEY,JSON.stringify(next))}catch{}
+  cameraSizeRef.current=next;
   setCameraSize(next);
  }
  useEffect(()=>{cameraSizeRef.current=cameraSize},[cameraSize]);
@@ -412,7 +413,7 @@ export default function VirtualTryOn(){
    <div className="tryon-inline-camera">
     <div ref={cameraStage} style={cameraSize?{width:`${cameraSize.width}px`,height:`${cameraSize.height}px`}:undefined} className={`tryon-inline-camera-stage${cameraSize?' has-saved-size':''}${cameraResizeEnabled?' is-resizable':''}`}>
      <button type="button" className={`tryon-camera-resize-toggle${cameraResizeEnabled?' active':''}`} aria-label={cameraResizeEnabled?'Finish adjusting webcam size':'Adjust webcam size'} title="Adjust preview size. When enabled, drag the lower-right corner; the size is saved in this browser." aria-pressed={cameraResizeEnabled} onClick={()=>setCameraResizeEnabled(value=>!value)}><SlidersHorizontal size={16}/></button>
-     <button type="button" className="tryon-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
+     <button type="button" className="tryon-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;cameraSizeRef.current=null;try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
      {cameraResizeEnabled&&<button type="button" className="tryon-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>}
      <button type="button" className="tryon-camera-switch" title="Switch camera" aria-label="Switch camera" onClick={switchCamera} disabled={!stream}><SwitchCamera size={16}/></button>
      {generationBusy?<div className="tryon-generation-stage">
