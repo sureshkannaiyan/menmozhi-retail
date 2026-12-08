@@ -57,6 +57,8 @@ def record_order_activity(db,order,event_type,extra_data=None):
   'payment_method':order.payment_method,'payment_status':order.payment_status,
   'order_status':order.status,'order_total':str(money(order.total)),
   'products':products,
+  'contact_name':(order.address_snapshot or {}).get('recipient_name'),
+  'contact_phone':(order.address_snapshot or {}).get('phone'),
  }
  if extra_data: payload.update(extra_data)
  db.add(CommerceActivityEvent(
@@ -467,7 +469,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
    db.commit()
    if order.payment_status in ('paid','partially_refunded','refunded'):
     notify_new_order(db,order,'order_placed')
-  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded'):
+  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded','failed'):
    pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; previous_status=order.status; order.status='payment_failed'
    append_order_status(db,order,None,'payment_failed',f'Razorpay payment failed; status changed from {previous_status} to payment_failed',previous_status=previous_status)
    record_order_activity(db,order,'payment_failed',{'payment_mode':'razorpay_webhook'})
@@ -674,7 +676,7 @@ def admin_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None
   except ValueError: raise HTTPException(400,'End date must use YYYY-MM-DD')
  if query:
   term=f'%{query.strip()}%'
-  filters.append((User.full_name.ilike(term))|(User.email.ilike(term))|(CommerceActivityEvent.product_name.ilike(term))|(CommerceActivityEvent.sku.ilike(term)))
+  filters.append((User.full_name.ilike(term))|(User.email.ilike(term))|(User.phone.ilike(term))|(CommerceActivityEvent.product_name.ilike(term))|(CommerceActivityEvent.sku.ilike(term)))
  summary_rows=db.execute(select(CommerceActivityEvent.event_type,func.count()).join(User,User.id==CommerceActivityEvent.user_id).where(*filters).group_by(CommerceActivityEvent.event_type)).all()
  counts={kind:int(count) for kind,count in summary_rows}
  unique_customers=int(db.scalar(select(func.count(func.distinct(CommerceActivityEvent.user_id))).join(User,User.id==CommerceActivityEvent.user_id).where(*filters)) or 0)
