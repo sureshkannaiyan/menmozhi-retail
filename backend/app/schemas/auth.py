@@ -20,6 +20,7 @@ class StaffCreateIn(BaseModel):
 class StaffUpdateIn(BaseModel):
     full_name: str | None = Field(default=None, min_length=2, max_length=160)
     phone: str | None = None
+    retailer_id: str | None = None
     is_active: bool | None = None
     branch_ids: list[str] | None = None
     permission_codes: list[str] | None = None
