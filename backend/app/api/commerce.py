@@ -192,7 +192,7 @@ def get_cart(db,user_id):
    or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
   )
   stock=int(db.scalar(stockq) or 0)
-  stock_is_shared=bool(v and inventory_variant_id is None)
+  stock_is_shared=inventory_variant_id is None
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
   out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'variant_attributes':dict(v.attributes or {}) if v else {},'price':str(price),'quantity':row.quantity,'stock':stock,'stock_is_shared':stock_is_shared,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
  return out
