@@ -17,10 +17,11 @@ PERMISSIONS = {
     'invoice.create':'Create invoices', 'crm.manage':'Manage CRM', 'billing.configure':'Configure billing',
     'tryon.credits.allocate':'Allocate Virtual Try-On AI credits to customers','orders.view':'View retailer order notifications',
     'storefront.manage':'Manage storefront branding and checkout settings',
+    'orders.manage':'Update order payment and fulfilment status',
 }
 DEFAULT_ROLE_PERMISSIONS = {
     'admin': list(PERMISSIONS),
-    'end_user': ['branch.view','product.create','product.edit','product.approve','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','storefront.manage'],
+    'end_user': ['branch.view','product.create','product.edit','product.approve','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','orders.manage','storefront.manage'],
     'customer': [], 'super_admin': list(PERMISSIONS),
 }
 def bootstrap():
