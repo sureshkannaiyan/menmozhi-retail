@@ -816,3 +816,12 @@
  .shop-categories button{min-height:40px!important;padding:9px 15px!important;font-size:12px!important}
  .shop-categories button span{display:inline!important}
 }
+
+
+/* Consistent colour swatches on product cards and product detail selections. */
+.shop-product-colours{display:flex;align-items:center;gap:6px;min-height:18px;margin:7px 0 2px}
+.shop-product-colours>span{display:inline-block;width:15px;height:15px;border:1px solid #b9c7d8;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.24)}
+.colour-options button:disabled{opacity:.42;cursor:not-allowed;filter:grayscale(.2)}
+.colour-options button:disabled span{opacity:.7}
+.shop-detail .colour-options button span{flex:0 0 20px;width:20px;height:20px;border:1px solid #cbd5e1;border-radius:50%}
+.checkout-variant-details{display:block;color:#62748b;font-size:12px;line-height:1.45}

@@ -60,21 +60,35 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
+def product_uses_variant_inventory(db,product_id):
+ """Return True once any stock row is assigned to a product variant."""
+ return db.scalar(
+  select(Inventory.id).where(
+   Inventory.product_id==product_id,
+   Inventory.variant_id.is_not(None),
+  ).limit(1)
+ ) is not None
+
+
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
- """Lock and allocate a requested quantity across active branch stock rows."""
+ """Reserve either a variant's own stock or the product's single shared stock pool."""
+ effective_variant_id=variant_id
+ if variant_id and not product_uses_variant_inventory(db,product_id):
+  # Product-level opening stock is a shared pool, not multiplied by each size/colour.
+  effective_variant_id=None
  query=select(Inventory).where(
   Inventory.product_id==product_id,
-  Inventory.variant_id==variant_id,
+  Inventory.variant_id==effective_variant_id,
   Inventory.quantity>Inventory.reserved_quantity,
  )
  if preferred_branch_id:
-  query=query.where(Inventory.branch_id==preferred_branch_id)
+  # Branch-less stock is showroom-wide and remains usable with a branch selected.
+  query=query.where(or_(Inventory.branch_id==preferred_branch_id,Inventory.branch_id.is_(None)))
  else:
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
   query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids)))
- # Lock inventory rows only. Avoid FOR UPDATE on an outer-joined branch table,
- # which PostgreSQL rejects for the nullable side of the join.
- rows=db.scalars(query.order_by(Inventory.branch_id.asc(),Inventory.updated_at.desc()).with_for_update()).all()
+ # Prefer the selected branch's stock, then fall back to retailer-wide stock.
+ rows=db.scalars(query.order_by(Inventory.branch_id.is_(None).asc(),Inventory.updated_at.desc()).with_for_update()).all()
  remaining=int(quantity)
  allocations=[]
  for inventory in rows:
@@ -156,13 +170,19 @@ def get_cart(db,user_id):
   if not p or not p.is_published or p.status!='approved' or p.is_archived: continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+  effective_variant_id=row.variant_id
+  if row.variant_id and not product_uses_variant_inventory(db,p.id):
+   effective_variant_id=None
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
-   Inventory.product_id==p.id,Inventory.variant_id==row.variant_id,
+   Inventory.product_id==p.id,Inventory.variant_id==effective_variant_id,
    or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
   )
   stock=int(db.scalar(stockq) or 0)
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
-  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
+  attrs=(v.attributes or {}) if v else {}
+  colour=attrs.get('color') or attrs.get('color_label') or attrs.get('colour') or attrs.get('colour_label')
+  size=attrs.get('size') or attrs.get('size_label')
+  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'variant_attributes':attrs,'variant_color':colour,'variant_size':size,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
  return out
 
 @router.get('/config')
