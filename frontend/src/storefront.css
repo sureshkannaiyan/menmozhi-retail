@@ -816,3 +816,50 @@
  .shop-categories button{min-height:40px!important;padding:9px 15px!important;font-size:12px!important}
  .shop-categories button span{display:inline!important}
 }
+
+
+/* Persistent back-to-collections control for desktop, tablet and mobile. */
+.shop-detail>.back-shop-floating{
+ position:fixed!important;
+ top:calc(82px + env(safe-area-inset-top,0px) + 9px)!important;
+ left:clamp(10px,2.6vw,34px)!important;
+ z-index:80!important;
+ display:grid!important;
+ place-items:center!important;
+ width:44px!important;
+ min-width:44px!important;
+ height:44px!important;
+ min-height:44px!important;
+ margin:0!important;
+ padding:0!important;
+ border:1px solid rgba(73,118,174,.3)!important;
+ border-radius:50%!important;
+ background:rgba(255,255,255,.64)!important;
+ color:#1b579c!important;
+ box-shadow:0 5px 18px rgba(17,54,98,.15)!important;
+ -webkit-backdrop-filter:blur(13px);
+ backdrop-filter:blur(13px);
+ cursor:pointer;
+}
+.shop-detail>.back-shop-floating:hover{
+ background:rgba(255,255,255,.88)!important;
+ border-color:rgba(35,101,174,.48)!important;
+ transform:translateY(-1px);
+}
+.shop-detail>.back-shop-floating:focus-visible{
+ outline:3px solid rgba(36,112,196,.35)!important;
+ outline-offset:3px!important;
+}
+@media(max-width:760px){
+ .shop-detail>.back-shop-floating{
+  top:calc(62px + env(safe-area-inset-top,0px) + 8px)!important;
+  left:10px!important;
+  width:40px!important;
+  min-width:40px!important;
+  height:40px!important;
+  min-height:40px!important;
+ }
+}
+@media(prefers-reduced-motion:reduce){
+ .shop-detail>.back-shop-floating{transition:none!important}
+}

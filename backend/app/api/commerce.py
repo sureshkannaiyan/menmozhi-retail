@@ -60,20 +60,32 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
+def has_active_variant_inventory(db,product_id):
+ tracked=exists(
+  select(Inventory.id)
+  .join(ProductVariant,ProductVariant.id==Inventory.variant_id)
+  .where(Inventory.product_id==product_id,ProductVariant.is_active.is_(True))
+ )
+ return bool(db.scalar(select(tracked)))
+
+
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
- """Lock and allocate a requested quantity across active branch stock rows."""
+ """Allocate variant stock when variant tracking exists; otherwise use shared base stock."""
+ effective_variant_id=variant_id
+ if variant_id and not has_active_variant_inventory(db,product_id):
+  effective_variant_id=None
  query=select(Inventory).where(
   Inventory.product_id==product_id,
-  Inventory.variant_id==variant_id,
+  Inventory.variant_id==effective_variant_id,
   Inventory.quantity>Inventory.reserved_quantity,
  )
  if preferred_branch_id:
-  query=query.where(Inventory.branch_id==preferred_branch_id)
+  # Allow retailer-wide/unassigned stock as well as the selected branch.
+  query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id==preferred_branch_id))
  else:
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
   query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids)))
- # Lock inventory rows only. Avoid FOR UPDATE on an outer-joined branch table,
- # which PostgreSQL rejects for the nullable side of the join.
+ # Lock inventory rows only; untracked variants share the same base-stock row.
  rows=db.scalars(query.order_by(Inventory.branch_id.asc(),Inventory.updated_at.desc()).with_for_update()).all()
  remaining=int(quantity)
  allocations=[]
@@ -88,7 +100,7 @@ def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferr
   if remaining==0:
    break
  if remaining:
-  raise HTTPException(409,'Insufficient stock across available branches for this product; reduce the quantity or remove the item')
+  raise HTTPException(409,'Insufficient stock across available branches for this product option; reduce the quantity or remove the item')
  return allocations
 
 
@@ -150,95 +162,37 @@ def ensure_invoice(db, order):
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
 def get_cart(db,user_id):
- rows=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user_id)).all(); out=[]
+ rows=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user_id)).all()
+ out=[]
  for row in rows:
-  p=db.get(Product,row.product_id); v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
-  if not p or not p.is_published or p.status!='approved' or p.is_archived: continue
+  p=db.get(Product,row.product_id)
+  v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
+  if not p or not p.is_published or p.status!='approved' or p.is_archived:
+   continue
+  if row.variant_id and (not v or not v.is_active):
+   continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
+  variant_stock_managed=bool(row.variant_id) and has_active_variant_inventory(db,p.id)
+  stock_variant_id=row.variant_id if variant_stock_managed else None
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
-   Inventory.product_id==p.id,Inventory.variant_id==row.variant_id,
+   Inventory.product_id==p.id,
+   Inventory.variant_id==stock_variant_id,
    or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
   )
-  stock=int(db.scalar(stockq) or 0)
+  stock=max(0,int(db.scalar(stockq) or 0))
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
-  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
+  out.append({
+   'id':row.id,'product_id':p.id,'variant_id':row.variant_id,
+   'sku':v.sku if v else p.sku,'name':p.name,
+   'variant_name':v.name if v else None,
+   'variant_attributes':(v.attributes or {}) if v else {},
+   'price':str(price),'quantity':row.quantity,'stock':stock,
+   'stock_pool_key':f"{p.id}:{stock_variant_id or 'base'}",
+   'stock_pool_shared':bool(row.variant_id and not variant_stock_managed),
+   'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image
+  })
  return out
-
-@router.get('/config')
-def commerce_config(db:Session=Depends(get_db)):
- row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
- cfg=row.value if row else {}
- profile=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile')); brand=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_branding'))
- return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile.value if profile else {},'branding':brand.value if brand else {}}
-
-@router.post('/register')
-def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
- from app.core.security import hash_password, validate_password_strength
- from datetime import timedelta
- email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
- if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
- from app.api.routes import check_captcha
- check_captcha(db,data.get('captcha_id'),data.get('captcha_answer'))
- if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
- try:
-  ai_ok,storage_ok=validate_registration_photo_consents(
-   data.get('ai_photo_processing_consent'),
-   data.get('photo_server_storage_consent'),
-  )
- except ValueError as error:
-  raise HTTPException(400,str(error))
- role=db.scalar(select(Role).where(Role.code=='customer'))
- if not role: raise HTTPException(500,'Customer role is not configured')
- user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
- db.add(user); db.flush()
- consent=UserPrivacyConsent(
-  user_id=user.id,
-  ai_photo_processing=ai_ok,
-  photo_server_storage=storage_ok,
-  policy_version='2026-12-06-v1',
-  consented_at=datetime.now(timezone.utc),
-  withdrawn_at=None,
-  source='registration',
-  ip_address=(request.client.host if request.client else None),
-  user_agent=request.headers.get('user-agent','')[:1000],
- )
- db.add(consent); db.commit()
- from app.api.routes import issue_otp
- try:
-  challenge=issue_otp(db,email,'verify_email',request)
- except HTTPException as error:
-  if error.status_code!=503:
-   raise
-  # The account is already safely created. Keep the customer on the OTP screen
-  # so they can retry delivery with Resend OTP after the mail service is fixed.
-  db.rollback()
-  challenge={
-   'ok':False,
-   'delivery_status':'failed',
-   'message':'Your account was created, but the verification email could not be sent. Please use Resend OTP to try again.',
-   'resend_after_seconds':0,
-  }
-  return {'created':True,'message':challenge['message'],'verification':challenge}
- return {'created':True,'message':'Account created. Verify your email using the code sent to you.','verification':challenge}
-
-@router.get('/addresses')
-def list_addresses(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- return [address_dict(x) for x in db.scalars(select(CustomerAddress).where(CustomerAddress.user_id==user.id).order_by(CustomerAddress.is_default.desc(),CustomerAddress.created_at.desc())).all()]
-
-@router.post('/addresses')
-def create_address(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- required=['recipient_name','phone','line1','city','state','pincode']
- if any(not str(data.get(k,'')).strip() for k in required): raise HTTPException(400,'Complete all required address fields')
- if data.get('is_default'): db.query(CustomerAddress).filter(CustomerAddress.user_id==user.id).update({'is_default':False})
- a=CustomerAddress(user_id=user.id,label=data.get('label','Home'),recipient_name=data['recipient_name'],phone=data['phone'],line1=data['line1'],line2=data.get('line2'),city=data['city'],state=data['state'],pincode=data['pincode'],country=data.get('country','India'),is_default=bool(data.get('is_default')))
- db.add(a); db.commit(); db.refresh(a); return address_dict(a)
-
-@router.delete('/addresses/{address_id}')
-def delete_address(address_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
- if not a: raise HTTPException(404,'Address not found')
- db.delete(a); db.commit(); return {'deleted':True}
 
 @router.get('/cart')
 def cart_get(user:User=Depends(shopper_user),db:Session=Depends(get_db)):

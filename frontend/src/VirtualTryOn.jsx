@@ -451,7 +451,7 @@ export default function VirtualTryOn(){
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
    {error&&<div className="tryon-error d-flex align-items-center gap-2" role="alert"><AlertCircle size={18}/><span className="flex-grow-1">{String(error)}</span><button type="button" className="btn-close btn-close-white flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
-   <button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button>
+   <div className="tryon-submit-dock"><button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button></div>
   </form></section>
   <aside className="tryon-pro-side">
    <div className="tryon-pro-card tryon-output-card">

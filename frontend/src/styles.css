@@ -3047,3 +3047,69 @@ body { overflow-x: hidden; }
  .workspace-toast{top:10px!important;min-height:50px!important;padding:9px 10px!important;border-radius:13px!important}
  .workspace-toast-message{font-size:12px!important}
 }
+
+
+/* Responsive Try-On action dock: keep the primary action visible at normal zoom. */
+.tryon-pro .tryon-submit-dock{
+ position:sticky!important;
+ bottom:calc(env(safe-area-inset-bottom,0px) + 6px)!important;
+ z-index:90!important;
+ width:100%!important;
+ margin:2px 0 0!important;
+ padding:10px 0 max(10px,env(safe-area-inset-bottom,0px))!important;
+ background:linear-gradient(180deg,rgba(245,249,255,0),rgba(245,249,255,.94) 28%,rgba(245,249,255,.98) 100%)!important;
+ -webkit-backdrop-filter:blur(10px);
+ backdrop-filter:blur(10px);
+}
+.tryon-pro .tryon-submit-dock .tryon-submit-btn{
+ position:relative!important;
+ display:flex!important;
+ width:100%!important;
+ min-height:clamp(56px,7vh,72px)!important;
+ max-height:none!important;
+ margin:0!important;
+ border:0!important;
+ border-radius:22px!important;
+ background:linear-gradient(102deg,#04bde9,#0759ef 52%,#6517e9)!important;
+ color:#fff!important;
+ font-size:clamp(17px,1.55vw,23px)!important;
+ font-weight:950!important;
+ letter-spacing:.1px!important;
+ box-shadow:0 9px 24px rgba(18,73,221,.28),inset 0 1px 0 rgba(255,255,255,.5)!important;
+}
+.tryon-pro .tryon-submit-dock .tryon-submit-btn:disabled{opacity:.56!important;filter:none!important}
+@media(max-width:900px),(orientation:portrait){
+ .tryon-pro .tryon-submit-dock{
+  bottom:env(safe-area-inset-bottom,0px)!important;
+  margin-top:3px!important;
+  padding:8px 0 max(8px,env(safe-area-inset-bottom,0px))!important;
+ }
+ .tryon-pro .tryon-submit-dock .tryon-submit-btn{
+  min-height:62px!important;
+  border-radius:19px!important;
+  font-size:18px!important;
+ }
+}
+
+/* Fit tall/wide images inside their display boxes without cutting off the source. */
+.tryon-pro .tryon-inline-camera-stage>img,
+.tryon-pro .tryon-stage-results>article>img,
+.tryon-pro .tryon-output-tile>img,
+.tryon-pro .tryon-result-image,
+.tryon-pro .tryon-product-tile-image>img,
+.tryon-pro .tryon-product-mini-list img,
+.tryon-pro .tryon-history-thumb img,
+.kiosk-featured-image>img,
+.kiosk-details-image>img,
+.checkout-summary-photo>img,
+.shop-detail .detail-image>img,
+.shop-detail .detail-thumbs img,
+.shop-product .product-photo>img{
+ object-fit:contain!important;
+ object-position:center!important;
+ max-width:100%!important;
+ max-height:100%!important;
+}
+.checkout-summary-photo>img{background:#f6faff!important;padding:4px;box-sizing:border-box}
+.shop-product .product-photo>img{padding:8px!important;box-sizing:border-box}
+.tryon-pro .tryon-inline-camera-stage>img{background:#071b32!important}

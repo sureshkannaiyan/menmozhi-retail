@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, or_, func, exists
+from sqlalchemy import select, or_, and_, func, exists
 from sqlalchemy.orm import Session
 from decimal import Decimal
 from app.core.database import get_db
@@ -18,19 +18,64 @@ def storefront_manage_access(user:User=Depends(current_user),db:Session=Depends(
     raise HTTPException(403,"Missing permission: storefront.manage")
 
 
+def inventory_branch_scope(branch_id=None):
+    if branch_id:
+        # Unassigned stock is shared with every active branch.
+        return or_(Inventory.branch_id.is_(None), Inventory.branch_id == branch_id)
+    active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+    return or_(Inventory.branch_id.is_(None), Inventory.branch_id.in_(active_branch_ids))
+
+
+def has_active_variant_inventory(db, product_id):
+    tracked=exists(
+        select(Inventory.id)
+        .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
+        .where(Inventory.product_id == product_id, ProductVariant.is_active.is_(True))
+    )
+    return bool(db.scalar(select(tracked)))
+
+
+def available_stock(db, product_id, variant_id=None, branch_id=None):
+    total=db.scalar(
+        select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0))
+        .where(
+            Inventory.product_id == product_id,
+            Inventory.variant_id == variant_id,
+            inventory_branch_scope(branch_id),
+        )
+    )
+    return max(0, int(total or 0))
+
+
 def product_payload(p, db, branch_id=None):
     images=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order, ProductImage.created_at)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id, ProductVariant.is_active.is_(True))).all()
-    stock_query=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)
-    if branch_id: stock_query=stock_query.where(Inventory.branch_id==branch_id)
-    stock=int(db.scalar(stock_query) or 0)
+    variant_stock_managed=bool(variants) and has_active_variant_inventory(db,p.id)
+    base_stock=available_stock(db,p.id,None,branch_id)
     variant_payload=[]
     for v in variants:
-        vq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id,Inventory.variant_id==v.id)
-        if branch_id: vq=vq.where(Inventory.branch_id==branch_id)
-        vstock=int(db.scalar(vq) or 0)
-        variant_payload.append({"id":v.id,"sku":v.sku,"name":v.name,"attributes":v.attributes or {},"selling_price":str(v.selling_price) if v.selling_price is not None else None,"image_url":v.image_url,"stock":vstock,"in_stock":vstock>0})
-    return {"id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,"brand":p.brand,"description":p.description,"attributes":p.attributes or {},"selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),"currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,"stock":stock,"in_stock":stock>0,"stock_status":"in_stock" if stock>0 else "out_of_stock","images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],"variants":variant_payload}
+        vstock=available_stock(db,p.id,v.id,branch_id) if variant_stock_managed else base_stock
+        variant_payload.append({
+            "id":v.id,
+            "sku":v.sku,
+            "name":v.name,
+            "attributes":v.attributes or {},
+            "selling_price":str(v.selling_price) if v.selling_price is not None else None,
+            "image_url":v.image_url,
+            "stock":vstock,
+            "in_stock":vstock>0,
+            "stock_shared":not variant_stock_managed,
+        })
+    stock=sum(item["stock"] for item in variant_payload) if variant_stock_managed else base_stock
+    return {
+        "id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,
+        "brand":p.brand,"description":p.description,"attributes":p.attributes or {},
+        "selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),
+        "currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,
+        "stock":stock,"in_stock":stock>0,"stock_status":"in_stock" if stock>0 else "out_of_stock",
+        "images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],
+        "variants":variant_payload,
+    }
 
 @router.get('/config')
 def storefront_config(db:Session=Depends(get_db)):
@@ -65,10 +110,46 @@ def storefront_products(q:str|None=None,category_id:str|None=None,brand:str|None
     if min_price is not None: query=query.where(func.coalesce(Product.discount_price,Product.selling_price)>=min_price)
     if max_price is not None: query=query.where(func.coalesce(Product.discount_price,Product.selling_price)<=max_price)
     if stock in ('in_stock','out_of_stock') or branch_id:
-        available=exists(select(Inventory.id).where(Inventory.product_id==Product.id, Inventory.quantity>Inventory.reserved_quantity, *([Inventory.branch_id==branch_id] if branch_id else [])))
+        variant_managed=exists(
+            select(Inventory.id)
+            .join(ProductVariant, ProductVariant.id==Inventory.variant_id)
+            .where(Inventory.product_id==Product.id, ProductVariant.is_active.is_(True))
+        )
+        variant_available=exists(
+            select(Inventory.id)
+            .join(ProductVariant, ProductVariant.id==Inventory.variant_id)
+            .where(
+                Inventory.product_id==Product.id,
+                ProductVariant.is_active.is_(True),
+                Inventory.quantity>Inventory.reserved_quantity,
+                inventory_branch_scope(branch_id),
+            )
+        )
+        base_available=exists(
+            select(Inventory.id).where(
+                Inventory.product_id==Product.id,
+                Inventory.variant_id.is_(None),
+                Inventory.quantity>Inventory.reserved_quantity,
+                inventory_branch_scope(branch_id),
+            )
+        )
+        available=or_(and_(variant_managed,variant_available),and_(~variant_managed,base_available))
         if stock=='in_stock': query=query.where(available)
         elif stock=='out_of_stock': query=query.where(~available)
-        elif branch_id: query=query.where(exists(select(Inventory.id).where(Inventory.product_id==Product.id, Inventory.branch_id==branch_id)))
+        elif branch_id:
+            variant_rows=exists(
+                select(Inventory.id)
+                .join(ProductVariant, ProductVariant.id==Inventory.variant_id)
+                .where(Inventory.product_id==Product.id,ProductVariant.is_active.is_(True),inventory_branch_scope(branch_id))
+            )
+            base_rows=exists(
+                select(Inventory.id).where(
+                    Inventory.product_id==Product.id,
+                    Inventory.variant_id.is_(None),
+                    inventory_branch_scope(branch_id),
+                )
+            )
+            query=query.where(or_(and_(variant_managed,variant_rows),and_(~variant_managed,base_rows)))
     total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
     if sort=='price_low': query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).asc())
     elif sort=='price_high': query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).desc())
