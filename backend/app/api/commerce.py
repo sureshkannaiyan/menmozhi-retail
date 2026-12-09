@@ -205,7 +205,21 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
  )
  db.add(consent); db.commit()
  from app.api.routes import issue_otp
- challenge=issue_otp(db,email,'verify_email',request)
+ try:
+  challenge=issue_otp(db,email,'verify_email',request)
+ except HTTPException as error:
+  if error.status_code!=503:
+   raise
+  # The account is already safely created. Keep the customer on the OTP screen
+  # so they can retry delivery with Resend OTP after the mail service is fixed.
+  db.rollback()
+  challenge={
+   'ok':False,
+   'delivery_status':'failed',
+   'message':'Your account was created, but the verification email could not be sent. Please use Resend OTP to try again.',
+   'resend_after_seconds':0,
+  }
+  return {'created':True,'message':challenge['message'],'verification':challenge}
  return {'created':True,'message':'Account created. Verify your email using the code sent to you.','verification':challenge}
 
 @router.get('/addresses')
