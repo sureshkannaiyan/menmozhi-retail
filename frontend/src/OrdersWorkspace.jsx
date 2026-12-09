@@ -23,6 +23,8 @@ export default function OrdersWorkspace(){
  const [dialog,setDialog]=useState(null);
  const [paymentNote,setPaymentNote]=useState('');
  const [paymentReference,setPaymentReference]=useState('');
+ const [refundAmount,setRefundAmount]=useState('');
+ const [refundReason,setRefundReason]=useState('');
  const [actionBusy,setActionBusy]=useState(false);
  const [page,setPage]=useState(1);
  const [pageSize,setPageSize]=useState(20);
@@ -94,7 +96,24 @@ export default function OrdersWorkspace(){
   }catch(error){notify(error.response?.data?.detail||'Unable to load order history.','danger')}
  }
  async function refund(order){
-  notify('Refunds remain available through the payment gateway refund workflow.','info');
+  setRefundAmount(String(order.total??''));
+  setRefundReason('');
+  setDialog({type:'refund',order});
+ }
+ async function submitRefund(e){
+  e.preventDefault();if(!dialog)return;
+  const amount=Number(refundAmount);
+  if(!Number.isFinite(amount)||amount<=0||amount>Number(dialog.order.total)){
+   notify('Enter a valid refund amount within the order total.','danger');return;
+  }
+  if(!refundReason.trim()){notify('Please enter a refund reason.','danger');return}
+  setActionBusy(true);
+  try{
+   await api.post('/commerce/admin/orders/'+dialog.order.id+'/refund',{amount,reason:refundReason.trim()});
+   setDialog(null);notify('Refund request submitted.');
+   await load();
+  }catch(error){notify(error.response?.data?.detail||'Unable to submit the refund.','danger')}
+  finally{setActionBusy(false)}
  }
  async function submitPayment(e){
   e.preventDefault();if(!dialog)return;
@@ -175,6 +194,18 @@ export default function OrdersWorkspace(){
      {!historyEvents.length&&<p className="text-muted">No order activity has been recorded.</p>}
     </div>
     <div className="mm-modal-actions"><button className="btn btn-light" onClick={()=>setHistoryOrder(null)}>Close</button></div>
+   </section>
+  </div>}
+  {dialog?.type==='refund'&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}>
+   <section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="order-refund-title">
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT REFUND</span><h5 id="order-refund-title">Issue customer refund</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
+    <form onSubmit={submitRefund}>
+     <label className="form-label">Refund amount (₹)</label>
+     <input className="form-control mb-3" type="number" min="0.01" max={dialog.order.total} step="0.01" value={refundAmount} onChange={e=>setRefundAmount(e.target.value)} required/>
+     <label className="form-label">Reason for refund</label>
+     <textarea className="form-control" rows="3" maxLength="500" value={refundReason} onChange={e=>setRefundReason(e.target.value)} placeholder="Explain why this refund is being issued" required/>
+     <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Submitting…':'Submit refund'}</button></div>
+    </form>
    </section>
   </div>}
   {dialog&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}>
