@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from fastapi import HTTPException
 
 from app.api.commerce import record_order_activity, allocate_inventory_across_branches
+from app.api.storefront import product_payload
 
 from app.models import (
     CommerceActivityEvent,
@@ -75,6 +76,60 @@ class CommerceHistoryModelTests(unittest.TestCase):
 
         self.assertEqual(caught.exception.status_code, 409)
         self.assertIn("across available branches", caught.exception.detail)
+
+    def test_checkout_uses_shared_base_stock_when_variants_have_no_stock_rows(self):
+        base_stock = SimpleNamespace(
+            id="base-stock", branch_id=None, quantity=8,
+            reserved_quantity=2, updated_at=None,
+        )
+        db = Mock()
+        db.scalar.return_value = None  # No variant-specific inventory exists.
+        db.scalars.return_value.all.return_value = [base_stock]
+
+        allocations = allocate_inventory_across_branches(
+            db, "product-1", "variant-size-m", 3, preferred_branch_id="branch-1"
+        )
+
+        self.assertEqual([(row.id, quantity) for row, quantity in allocations],
+                         [("base-stock", 3)])
+        query = db.scalars.call_args.args[0]
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("variant_id IS NULL", sql)
+        self.assertIn("branch_id = 'branch-1'", sql)
+        self.assertIn("branch_id IS NULL", sql)
+
+    def test_storefront_shares_base_stock_across_size_variants_without_multiplying_it(self):
+        variants = [
+            SimpleNamespace(
+                id="variant-s", sku="TS-S", name="Small",
+                attributes={"size": "S", "size_label": "S"},
+                selling_price=None, image_url=None,
+            ),
+            SimpleNamespace(
+                id="variant-m", sku="TS-M", name="Medium",
+                attributes={"size": "M", "size_label": "M"},
+                selling_price=None, image_url=None,
+            ),
+        ]
+        product = SimpleNamespace(
+            id="product-1", sku="TS-001", name="T-shirt", category_id=None,
+            brand=None, description="", attributes={}, selling_price=Decimal("500"),
+            discount_price=None, currency="INR", tax_rate=Decimal("0"),
+            vto_eligible=True,
+        )
+        db = Mock()
+        db.scalars.side_effect = [
+            SimpleNamespace(all=lambda: []),
+            SimpleNamespace(all=lambda: variants),
+        ]
+        db.scalar.side_effect = [None, 6]  # No variant inventory; six base units available.
+
+        payload = product_payload(product, db)
+
+        self.assertEqual(payload["stock"], 6)
+        self.assertEqual(payload["stock_mode"], "shared")
+        self.assertEqual([variant["stock"] for variant in payload["variants"]], [6, 6])
+        self.assertTrue(all(variant["in_stock"] for variant in payload["variants"]))
 
     def test_conversion_event_names_fit_activity_column(self):
         for event_name in ("tryon_clicked", "checkout_started", "cod_opted",
