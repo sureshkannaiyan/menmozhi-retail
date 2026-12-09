@@ -75,7 +75,7 @@ class AccountDirectoryVisibilityTests(unittest.TestCase):
     def test_user_out_accepts_generated_kiosk_guest_email(self):
         guest = SimpleNamespace(
             id="guest-user",
-            email="kiosk-93d2cfd9cbc142a8a0@example-guest.invalid",
+            email="kiosk-93d2cfd9cbc142a8a0@guest.menmozhi.invalid",
             full_name="Kiosk Guest",
             role=SimpleNamespace(code="customer"),
             is_active=True,
