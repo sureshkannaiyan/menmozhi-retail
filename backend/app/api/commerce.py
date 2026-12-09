@@ -425,7 +425,19 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  buyer_gst_requested=bool(data.get('buyer_gst_requested'))
  buyer_gstin=str(data.get('buyer_gstin') or '').strip().upper() or None
  buyer_gst_name=str(data.get('buyer_gst_name') or '').strip() or None
- gstin_pattern=r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z] raise HTTPException(400,'Select a valid delivery address')
+ gstin_pattern=r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$'
+ if buyer_gst_requested:
+  if not buyer_gstin or not re.fullmatch(gstin_pattern,buyer_gstin):
+   raise HTTPException(400,'Enter a valid 15-character GSTIN or turn off GST invoice details.')
+  if not buyer_gst_name or len(buyer_gst_name)>160:
+   raise HTTPException(400,'Enter the registered billing name for the GST invoice.')
+ else:
+  buyer_gstin=None
+  buyer_gst_name=None
+ address_id=data.get('address_id')
+ a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
+ if not a:
+  raise HTTPException(400,'Select a valid delivery address')
  cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
  if not cart: raise HTTPException(400,'Your cart is empty')
  cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
