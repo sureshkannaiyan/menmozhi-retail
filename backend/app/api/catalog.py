@@ -43,6 +43,13 @@ def require_product_owner(product,user,*,allow_shared_read=False):
     """
     return
 
+def initial_product_publication(user):
+    """Admins publish showroom products immediately; staff submissions await approval."""
+    role_code = getattr(getattr(user, "role", None), "code", None)
+    if role_code in ("admin", "super_admin"):
+        return "approved", True
+    return "pending_approval", False
+
 def validate_unique_sku(db, sku, *, product_id=None, variant_id=None):
     product_q=select(Product).where(Product.sku==sku)
     variant_q=select(ProductVariant).where(ProductVariant.sku==sku)
@@ -242,10 +249,18 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
     values=data.model_dump(exclude={'initial_stock','branch_id'})
     values['sku']=sku; values['barcode']=barcode
     values['retailer_id']=retailer_owner_id(user)
-    p=Product(**values,status='pending_approval',is_published=False,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
+    initial_status, is_published = initial_product_publication(user)
+    p=Product(**values,status=initial_status,is_published=is_published,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
+    if is_published:
+        db.add(ProductApproval(
+            product_id=p.id,
+            actor_user_id=user.id,
+            decision='approve',
+            reason='Automatically approved on creation by showroom administrator',
+        ))
     if data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Opening stock entered during product creation')
-    db.add(AuditLog(actor_user_id=user.id,action='product.create',resource_type='product',resource_id=p.id,after_data={'sku':p.sku,'name':p.name,'initial_stock':data.initial_stock,'branch_id':data.branch_id},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
+    db.add(AuditLog(actor_user_id=user.id,action='product.create',resource_type='product',resource_id=p.id,after_data={'sku':p.sku,'name':p.name,'status':p.status,'is_published':p.is_published,'initial_stock':data.initial_stock,'branch_id':data.branch_id},ip_address=request.client.host if request.client else None));db.commit();db.refresh(p)
     return product_dict(p,db)
 
 @router.post('/products/bulk-archive')
