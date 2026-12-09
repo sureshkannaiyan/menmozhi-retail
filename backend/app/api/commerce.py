@@ -50,7 +50,32 @@ def order_dict(o,db):
   for reservation,inventory,branch in reservation_rows
  ]
  fulfilment_branches=sorted({row['branch_name'] for row in fulfilment})
- return {'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,'payment_method':o.payment_method,'notes':o.notes,'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,'address':o.address_snapshot,'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],'created_at':o.created_at}
+ refund_rows=db.execute(
+  select(RetailRefund,User).outerjoin(User,User.id==RetailRefund.actor_user_id)
+  .join(RetailPayment,RetailPayment.id==RetailRefund.payment_id)
+  .where(RetailPayment.order_id==o.id)
+  .order_by(RetailRefund.created_at.asc())
+ ).all()
+ refunds=[{
+  'id':refund.id,'amount':str(refund.amount),'status':refund.status,'reason':refund.reason,
+  'method':refund.refund_method,'reference':refund.reference,'gateway_refund_id':refund.gateway_refund_id,
+  'actor_name':actor.full_name if actor else 'System','actor_email':actor.email if actor else None,
+  'created_at':refund.created_at,'processed_at':refund.processed_at
+ } for refund,actor in refund_rows]
+ processed_refund_total=sum((money(row['amount']) for row in refunds if row['status']=='processed'),Decimal('0.00'))
+ return {
+  'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,
+  'payment_method':o.payment_method,'notes':o.notes,
+  'buyer_gst_requested':bool(o.buyer_gst_requested),'buyer_gstin':o.buyer_gstin,'buyer_gst_name':o.buyer_gst_name,
+  'refunds':refunds,'refund_total':str(processed_refund_total),
+  'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,
+  'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),
+  'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,
+  'address':o.address_snapshot,
+  'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,
+   'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],
+  'created_at':o.created_at
+}
 def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,extra_data=None):
  variant_name=(getattr(variant,'name',None) or '') if variant else None
  unit_price=getattr(variant,'selling_price',None) if variant else getattr(product,'selling_price',None)
@@ -124,6 +149,9 @@ def record_order_activity(db,order,event_type,extra_data=None):
   'products':products,
   'contact_name':(order.address_snapshot or {}).get('recipient_name'),
   'contact_phone':(order.address_snapshot or {}).get('phone'),
+  'buyer_gst_requested':bool(order.buyer_gst_requested),
+  'buyer_gstin':order.buyer_gstin,
+  'buyer_gst_name':order.buyer_gst_name,
  }
  if extra_data: payload.update(extra_data)
  db.add(CommerceActivityEvent(
@@ -157,7 +185,10 @@ def ensure_invoice(db, order):
  story.append(Spacer(1,8*mm)); story.append(Paragraph('TAX INVOICE',styles['Heading1']))
  story.append(Paragraph(f'Invoice: {number}<br/>Order: {order.order_number}<br/>Date: {now.strftime("%d-%m-%Y %H:%M UTC")}',styles['Normal']))
  a=order.address_snapshot or {}; story.append(Spacer(1,4*mm)); story.append(Paragraph('Bill to / Ship to',styles['Heading2']))
- story.append(Paragraph('<br/>'.join(escape(str(a.get(k,''))) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country'] if a.get(k)),styles['Normal']))
+ buyer_lines=[str(a.get(k,'')) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country'] if a.get(k)]
+ if order.buyer_gst_requested and order.buyer_gstin:
+  buyer_lines.extend([f'GSTIN: {order.buyer_gstin}',f'GST billing name: {order.buyer_gst_name or a.get("recipient_name","")}'])
+ story.append(Paragraph('<br/>'.join(escape(value) for value in buyer_lines),styles['Normal']))
  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
  rows=[['Item / SKU','Qty','Unit price','Tax','Line total']]
  for item in items: rows.append([f'{item.product_name} / {item.sku}',str(item.quantity),f'INR {money(item.unit_price):,.2f}',f'INR {money(item.tax_amount):,.2f}',f'INR {money(item.line_total):,.2f}'])
@@ -391,6 +422,782 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled')
  notes=str(data.get('notes') or '').strip() or None
  if notes and len(notes)>1000: raise HTTPException(400,'Customer instructions must be 1,000 characters or fewer')
+ buyer_gst_requested=bool(data.get('buyer_gst_requested'))
+ buyer_gstin=str(data.get('buyer_gstin') or '').strip().upper() or None
+ buyer_gst_name=str(data.get('buyer_gst_name') or '').strip() or None
+ gstin_pattern=r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]
+ if not a: raise HTTPException(400,'Select a valid delivery address')
+ cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
+ if not cart: raise HTTPException(400,'Your cart is empty')
+ cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
+ if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
+ seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
+ if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
+ seller_id=next(iter(seller_ids),None)
+ db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
+ if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
+  raise HTTPException(400,'Select an active delivery branch')
+ for ci in cart:
+  p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
+  v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
+  if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
+  if seller_id and p.retailer_id not in (seller_id,None): raise HTTPException(409,'Cart products must belong to one retailer')
+  if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
+  price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
+  try:
+   allocations=allocate_inventory_across_branches(db,p.id,ci.variant_id,ci.quantity,preferred_branch_id)
+  except HTTPException as exc:
+   if exc.status_code==409:
+    raise HTTPException(409,f'Insufficient stock for {p.name} across available branches; update the quantity or remove this item')
+   raise
+  line=price*ci.quantity; tax=(line*Decimal(str(p.tax_rate))/Decimal('100')).quantize(CENT)
+  subtotal+=line; tax_total+=tax; lines.append((ci,p,v,allocations,price,tax,line))
+ fulfilment_branch_ids={inv.branch_id for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations if inv.branch_id}
+ has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
+ order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
+ ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
+ db.add(order); db.flush()
+ db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
+ if buyer_gst_requested:
+  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status='buyer_gst_details_added',note=f'Buyer requested a GST invoice. GSTIN: {buyer_gstin}; billing name: {buyer_gst_name}.'))
+ else:
+  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status='buyer_gst_not_requested',note='Buyer chose not to provide GST details.'))
+ for ci,p,v,allocations,price,tax,line in lines:
+  db.add(RetailOrderItem(order_id=order.id,product_id=p.id,variant_id=v.id if v else None,sku=v.sku if v else p.sku,product_name=p.name,quantity=ci.quantity,unit_price=price,tax_rate=p.tax_rate,tax_amount=tax,line_total=line+tax))
+  for inventory,allocated_qty in allocations:
+   inventory.reserved_quantity+=allocated_qty
+   db.add(OrderInventoryReservation(order_id=order.id,inventory_id=inventory.id,quantity=allocated_qty,status='reserved'))
+ db.flush()
+ record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
+ if method=='razorpay':
+  payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
+  try:
+   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Simulation is only a local-development fallback when no retailer account
+   # has been configured; it never overrides stored gateway credentials.
+   creds=retailer_credentials(db,seller_id)
+   gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
+  except HTTPException as gateway_error:
+   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
+       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
+    creds=None
+    gateway_mode='simulation'
+   else:
+    raise
+  if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
+   raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='simulation':
+   gateway_id='SIM-'+uuid4().hex.upper()
+   pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
+   db.add(pay)
+   for ci in cart: db.delete(ci)
+   db.commit(); db.refresh(order)
+   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
+  creds=creds or retailer_credentials(db,seller_id)
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  try:
+   resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
+  except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
+  pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
+  for ci in cart: db.delete(ci)
+  db.commit(); db.refresh(order)
+  result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
+ # COD is confirmed but deliberately unpaid
+ for ci in cart: db.delete(ci)
+ db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
+
+@router.post('/payments/verify')
+def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
+ if not order: raise HTTPException(404,'Order not found')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id).with_for_update())
+ if not pay: raise HTTPException(404,'Payment not found')
+ if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
+ if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
+ creds=retailer_credentials(db,order.retailer_id)
+ sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
+ if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
+ try:
+  gateway_payment=requests.get(f"{creds['api_base_url']}/v1/payments/{data['razorpay_payment_id']}",auth=(creds['key_id'],creds['key_secret']),timeout=15); gateway_payment.raise_for_status(); gp=gateway_payment.json()
+ except Exception: raise HTTPException(502,'Unable to confirm payment status with Razorpay; order remains pending')
+ if gp.get('order_id')!=pay.gateway_order_id or int(gp.get('amount',-1))!=int(money(pay.amount)*100) or gp.get('currency')!=pay.currency or gp.get('status')!='captured': raise HTTPException(409,'Razorpay payment is not captured or does not match this order amount')
+ if pay.status not in ('captured','partially_refunded','refunded'):
+  pay.gateway_payment_id=data['razorpay_payment_id']; pay.status='captured'; order.payment_status='paid'; previous_status=order.status; order.status='confirmed'; pay.raw_payload={'verified_by':'checkout_signature'}
+  append_order_status(db,order,user,'confirmed',f'Payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+  record_order_activity(db,order,'purchase_succeeded')
+  reservations=db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all()
+  for r in reservations:
+   inv=db.get(Inventory,r.inventory_id)
+   if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
+   r.status='consumed'
+  ensure_invoice(db,order)
+  db.commit()
+  notify_new_order(db, order, 'order_placed')
+ return {'verified':True,'order':order_dict(order,db)}
+
+@router.post('/payments/abandoned')
+def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
+ if not order: raise HTTPException(404,'Order not found')
+ if order.payment_method!='razorpay' or order.payment_status!='pending':
+  raise HTTPException(409,'Only pending online-payment orders can be marked as abandoned')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id).with_for_update())
+ if not pay or pay.status in ('captured','failed','refunded','partially_refunded'):
+  raise HTTPException(409,'This payment is no longer pending')
+ record_order_activity(db,order,'payment_abandoned')
+ db.commit()
+ return {'recorded':True,'order_id':order.id}
+
+
+@router.post('/payments/simulate')
+def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production':
+  raise HTTPException(404,'Payment simulation is disabled')
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
+ if not order: raise HTTPException(404,'Order not found')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id, RetailPayment.gateway=='simulation').with_for_update())
+ if not pay: raise HTTPException(404,'Simulation payment not found')
+ outcome=str(data.get('outcome','success')).lower()
+ if outcome not in ('success','failure'): raise HTTPException(400,'Outcome must be success or failure')
+ if pay.status in ('captured','failed'):
+  return {'simulated':True,'order':order_dict(order,db),'message':'This simulation has already been completed'}
+ if outcome=='success':
+  pay.status='captured'; pay.gateway_payment_id='SIM-PAY-'+uuid4().hex.upper(); pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'success'}
+  order.payment_status='paid'; previous_status=order.status; order.status='confirmed'
+  append_order_status(db,order,user,'confirmed',f'Simulation payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+  record_order_activity(db,order,'purchase_succeeded',{'payment_mode':'simulation'})
+  for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+   inv=db.scalar(select(Inventory).where(Inventory.id==r.inventory_id).with_for_update())
+   if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
+   r.status='consumed'
+  ensure_invoice(db,order)
+ else:
+  pay.status='failed'; pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'failure'}
+  order.payment_status='failed'; previous_status=order.status; order.status='payment_failed'
+  append_order_status(db,order,user,'payment_failed',f'Simulation payment failed; status changed from {previous_status} to payment_failed',previous_status=previous_status)
+  record_order_activity(db,order,'payment_failed',{'payment_mode':'simulation'})
+  for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+   inv=db.scalar(select(Inventory).where(Inventory.id==r.inventory_id).with_for_update())
+   if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity)
+   r.status='released'
+ db.commit(); db.refresh(order)
+ if outcome=='success': notify_new_order(db, order, 'order_placed')
+ return {'simulated':True,'order':order_dict(order,db),'message':'Simulation complete; no real payment was processed'}
+
+@router.post('/payments/webhook')
+async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:str|None=Header(None,alias='X-Razorpay-Signature')):
+ raw=await request.body()
+ try: event=json.loads(raw)
+ except Exception: raise HTTPException(400,'Invalid Razorpay webhook payload')
+ event_type=str(event.get('event') or 'unknown')
+ payload=event.get('payload') or {}
+ pay=None
+ if event_type in ('payment.captured','payment.failed'):
+  p=((payload.get('payment') or {}).get('entity') or {})
+  gateway_order=p.get('order_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+ elif event_type in ('refund.processed','refund.failed'):
+  refund_payload=((payload.get('refund') or {}).get('entity') or {})
+  gateway_payment=refund_payload.get('payment_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_payment_id==gateway_payment).with_for_update()) if gateway_payment else None
+ else:
+  return {'received':True,'ignored':True}
+ if not pay:
+  return {'received':True,'matched':False}
+ order_for_signature=db.get(RetailOrder,pay.order_id)
+ if not order_for_signature:
+  return {'received':True,'matched':False}
+ creds=retailer_credentials(db,order_for_signature.retailer_id)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
+ event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
+ ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
+ if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
+ if event_type in ('payment.captured','payment.failed'):
+  p=((payload.get('payment') or {}).get('entity') or {})
+  gateway_order=p.get('order_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_order_id==gateway_order).with_for_update()) if gateway_order else None
+  if not pay:
+   finish_webhook(db,ledger,'ignored','No matching storefront payment')
+   return {'received':True,'matched':False}
+  order=db.scalar(select(RetailOrder).where(RetailOrder.id==pay.order_id).with_for_update())
+  if not order:
+   finish_webhook(db,ledger,'ignored','No matching order')
+   return {'received':True,'matched':False}
+  if event_type=='payment.captured':
+   if int(p.get('amount',0))!=int(Decimal(str(pay.amount))*100) or p.get('currency')!=pay.currency:
+    finish_webhook(db,ledger,'failed','Captured payment amount or currency does not match the order')
+    raise HTTPException(409,'Captured payment amount or currency does not match the order')
+   if pay.status not in ('captured','partially_refunded','refunded'):
+    pay.status='captured'; pay.gateway_payment_id=p.get('id'); pay.raw_payload=event
+    order.payment_status='paid'; previous_status=order.status; order.status='confirmed'
+    append_order_status(db,order,None,'confirmed',f'Razorpay payment captured; status changed from {previous_status} to confirmed',previous_status=previous_status)
+    record_order_activity(db,order,'purchase_succeeded',{'payment_mode':'razorpay_webhook'})
+    for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+     inv=db.get(Inventory,reservation.inventory_id)
+     if inv:
+      inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
+      inv.quantity=max(0,inv.quantity-reservation.quantity)
+     reservation.status='consumed'
+    ensure_invoice(db,order)
+   db.commit()
+   if order.payment_status in ('paid','partially_refunded','refunded'):
+    notify_new_order(db,order,'order_placed')
+  elif event_type=='payment.failed' and pay.status not in ('captured','partially_refunded','refunded','failed'):
+   pay.status='failed'; pay.raw_payload=event; order.payment_status='failed'; previous_status=order.status; order.status='payment_failed'
+   append_order_status(db,order,None,'payment_failed',f'Razorpay payment failed; status changed from {previous_status} to payment_failed',previous_status=previous_status)
+   record_order_activity(db,order,'payment_failed',{'payment_mode':'razorpay_webhook'})
+   for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+    inv=db.get(Inventory,reservation.inventory_id)
+    if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-reservation.quantity)
+    reservation.status='released'
+   db.commit()
+  finish_webhook(db,ledger,'processed')
+  return {'received':True,'matched':True}
+ if event_type in ('refund.processed','refund.failed'):
+  refund_payload=((payload.get('refund') or {}).get('entity') or {})
+  gateway_refund=refund_payload.get('id')
+  gateway_payment=refund_payload.get('payment_id')
+  pay=db.scalar(select(RetailPayment).where(RetailPayment.gateway_payment_id==gateway_payment).with_for_update()) if gateway_payment else None
+  refund=db.scalar(select(RetailRefund).where(RetailRefund.gateway_refund_id==gateway_refund).with_for_update()) if gateway_refund else None
+  if not refund and pay and refund_payload.get('amount') is not None:
+   refund_amount=(Decimal(str(refund_payload.get('amount')))/Decimal('100')).quantize(CENT)
+   refund=db.scalar(select(RetailRefund).where(RetailRefund.payment_id==pay.id,RetailRefund.amount==refund_amount,RetailRefund.gateway_refund_id.is_(None)).order_by(RetailRefund.created_at.desc()).with_for_update())
+  if not pay or not refund:
+   finish_webhook(db,ledger,'failed','Matching local refund record is not available yet')
+   raise HTTPException(503,'Refund record is not available yet; retry the webhook')
+  order=db.get(RetailOrder,pay.order_id)
+  if not order:
+   finish_webhook(db,ledger,'ignored','No matching order for refund')
+   return {'received':True,'matched':False}
+  refund.gateway_refund_id=refund.gateway_refund_id or gateway_refund
+  refund.status='processed' if event_type=='refund.processed' else 'failed'
+  db.flush()
+  processed_total=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id,RetailRefund.status=='processed')) or Decimal('0')
+  previous_status=order.status
+  if processed_total>=Decimal(str(pay.amount)):
+   pay.status='refunded'; order.payment_status='refunded'; order.status='refunded'
+  elif processed_total>0:
+   pay.status='partially_refunded'; order.payment_status='partially_refunded'
+   if order.status=='refunded': order.status='confirmed'
+  elif event_type=='refund.failed':
+   pay.status='captured'; order.payment_status='paid'
+   if order.status=='refund_pending': order.status='confirmed'
+  if order.status!=previous_status:
+   append_order_status(db,order,None,order.status,f'Razorpay refund event {event_type}; status changed from {previous_status} to {order.status}',previous_status=previous_status)
+  db.commit()
+  finish_webhook(db,ledger,'processed')
+  return {'received':True,'matched':True,'refund_status':refund.status}
+ finish_webhook(db,ledger,'ignored')
+ return {'received':True,'ignored':True,'event':event_type}
+
+def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
+ if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+  return user
+ raise HTTPException(403,'Missing permission: orders.view')
+
+@router.get('/admin/notifications/events')
+def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ initial={'connected':True,'user_id':user.id}
+ db.close()
+ return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+  headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
+
+@router.get('/admin/notifications')
+def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ q=select(OrderNotification)
+ if unread_only: q=q.where(OrderNotification.is_read.is_(False))
+ rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
+ unread=db.scalar(select(func.count()).select_from(OrderNotification).where(OrderNotification.is_read.is_(False))) or 0
+ return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
+
+@router.patch('/admin/notifications/{notification_id}/read')
+def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ n=db.get(OrderNotification,notification_id)
+ if not n: raise HTTPException(404,'Notification not found')
+ n.is_read=True; db.commit()
+ return {'id':n.id,'is_read':True}
+
+@router.post('/admin/notifications/read-all')
+def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
+ db.commit(); return {'ok':True}
+
+@router.get('/orders')
+def my_orders(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ rows=db.scalars(select(RetailOrder).where(RetailOrder.user_id==user.id).order_by(RetailOrder.created_at.desc())).all(); return [order_dict(x,db) for x in rows]
+@router.get('/orders/{order_id}')
+def my_order(order_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id,RetailOrder.user_id==user.id))
+ if not o: raise HTTPException(404,'Order not found')
+ return order_dict(o,db)
+
+@router.get('/orders/{order_id}/invoice')
+def download_invoice(order_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id,RetailOrder.user_id==user.id))
+ if not order or order.payment_status not in ('paid','refunded'): raise HTTPException(404,'Invoice is not available')
+ invoice=db.scalar(select(RetailInvoice).where(RetailInvoice.order_id==order.id))
+ if not invoice: invoice=ensure_invoice(db,order); db.commit()
+ path=Path(invoice.file_path)
+ if not path.exists(): raise HTTPException(404,'Invoice file is missing')
+ return FileResponse(path,media_type='application/pdf',filename=f'{invoice.invoice_number}.pdf')
+
+def require_order_management(db,user):
+ if user.role.code in ('admin','super_admin'):
+  return
+ if not has_permission(db,user,'orders.manage'):
+  raise HTTPException(403,'Missing permission: orders.manage')
+
+
+def order_scope_filters(db,user):
+ if user.role.code=='super_admin':
+  return []
+ tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
+ if not tenant_id:
+  return [RetailOrder.id=='__no_matching_order__']
+ filters=[RetailOrder.retailer_id==tenant_id]
+ if user.role.code not in ('admin','super_admin'):
+  branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+  if branch_ids:
+   filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+ return filters
+
+
+def order_is_in_scope(db,user,order_id):
+ return bool(db.scalar(select(RetailOrder.id).where(
+  RetailOrder.id==order_id,*order_scope_filters(db,user)
+ ).limit(1)))
+
+
+def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
+ q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ if status: q=q.where(RetailOrder.status==status)
+ if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
+ if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
+ if date_from:
+  start=datetime.combine(date_from,datetime.min.time(),tzinfo=timezone.utc)
+  q=q.where(RetailOrder.created_at>=start)
+ if date_to:
+  end=datetime.combine(date_to+timedelta(days=1),datetime.min.time(),tzinfo=timezone.utc)
+  q=q.where(RetailOrder.created_at<end)
+ if search and search.strip():
+  needle='%'+search.strip()+'%'
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+ return q
+
+
+@router.get('/admin/orders')
+def admin_orders(status:str|None=None,payment_status:str|None=None,payment_method:str|None=None,
+ date_from:date|None=None,date_to:date|None=None,search:str|None=None,
+ page:int=1,page_size:int=20,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ page=max(1,page);page_size=min(100,max(1,page_size))
+ q=build_admin_order_query(db,user,status,payment_status,payment_method,date_from,date_to,search)
+ total=db.scalar(select(func.count()).select_from(q.subquery())) or 0
+ rows=db.execute(q.order_by(RetailOrder.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+ return {'items':[order_dict(order,db) for order,customer in rows],'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size}
+
+
+def make_orders_xlsx(headers,rows):
+ def column_name(number):
+  result=''
+  while number:
+   number,remainder=divmod(number-1,26)
+   result=chr(65+remainder)+result
+  return result
+ def cell_xml(reference,value):
+  if value is None: return f'<c r="{reference}"/>'
+  if isinstance(value,(int,float,Decimal)) and not isinstance(value,bool):
+   return f'<c r="{reference}"><v>{value}</v></c>'
+  return f'<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
+ all_rows=[headers]+rows
+ xml_rows=[]
+ for row_number,row in enumerate(all_rows,1):
+  cells=''.join(cell_xml(f'{column_name(index)}{row_number}',value) for index,value in enumerate(row,1))
+  xml_rows.append(f'<row r="{row_number}">{cells}</row>')
+ last_cell=f'{column_name(len(headers))}{max(1,len(all_rows))}'
+ worksheet=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+  '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+  f'<dimension ref="A1:{last_cell}"/><sheetData>{"".join(xml_rows)}</sheetData></worksheet>')
+ output=BytesIO()
+ with ZipFile(output,'w',ZIP_DEFLATED) as workbook:
+  workbook.writestr('[Content_Types].xml','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>''')
+  workbook.writestr('_rels/.rels','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>''')
+  workbook.writestr('xl/workbook.xml','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>''')
+  workbook.writestr('xl/_rels/workbook.xml.rels','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>''')
+  workbook.writestr('xl/worksheets/sheet1.xml',worksheet)
+ return output.getvalue()
+
+
+@router.get('/admin/orders/export')
+def export_admin_orders(status:str|None=None,payment_status:str|None=None,payment_method:str|None=None,
+ date_from:date|None=None,date_to:date|None=None,search:str|None=None,
+ user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ q=build_admin_order_query(db,user,status,payment_status,payment_method,date_from,date_to,search)
+ records=db.execute(q.order_by(RetailOrder.created_at.desc())).all()
+ rows=[]
+ for order,customer in records:
+  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
+  item_summary='; '.join(f'{item.product_name} ({item.sku}) × {item.quantity}' for item in items)
+  address=order.address_snapshot or {}
+  delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
+  created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
+  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
+   order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
+   order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
+ headers=['Order number','Created at (UTC)','Customer','Email','Phone','Items','Units','Subtotal','Discount','Tax','Shipping','Total','Currency','Payment method','Payment status','Fulfilment status','Retailer ID','Branch ID','Delivery address','Customer instructions']
+ data=make_orders_xlsx(headers,rows)
+ stamp=datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+ return StreamingResponse(BytesIO(data),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  headers={'Content-Disposition':f'attachment; filename="retail-orders-{stamp}.xlsx"'})
+
+@router.patch('/admin/orders/{order_id}')
+def update_order(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ require_order_management(db,user)
+ o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
+ if not o or not order_is_in_scope(db,user,order_id):
+  raise HTTPException(404,'Order not found')
+ new=data.get('status')
+ allowed={'processing','packed','ready_for_pickup','shipped','in_transit','delivered','collected','cancelled','returned'}
+ if new not in allowed: raise HTTPException(400,'Invalid order status')
+ if new=='returned' and o.status not in ('delivered','collected','shipped','in_transit'):
+  raise HTTPException(409,'Only shipped, delivered or collected orders can be marked returned')
+ if new=='cancelled' and o.status in ('delivered','collected','returned'):
+  raise HTTPException(409,'Delivered or returned orders must use the return workflow')
+ if new=='cancelled' and o.payment_status in ('pending','failed'):
+  for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==o.id,OrderInventoryReservation.status=='reserved')).all():
+   inventory=db.get(Inventory,reservation.inventory_id)
+   if inventory: inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity)
+   reservation.status='released'
+ previous=o.status
+ o.status=new
+ refund_due=o.payment_status in ('paid','partially_refunded') and new in ('cancelled','returned')
+ note=f'Fulfilment status changed from {previous} to {new}. {str(data.get("note") or "").strip()}'
+ if refund_due: note+=' Payment was collected; record the customer refund from the order refund action.'
+ append_order_status(db,o,user,new,note,previous_status=previous)
+ db.commit()
+ return order_dict(o,db)
+
+
+@router.patch('/admin/orders/{order_id}/payment')
+def settle_cod_payment(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ require_order_management(db,user)
+ o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
+ if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
+ if o.payment_method!='cod' or o.payment_status!='pending': raise HTTPException(409,'Only unpaid Cash on Delivery orders can be marked paid here')
+ if data.get('payment_status')!='paid': raise HTTPException(400,'Set payment_status to paid after confirming receipt')
+ note=str(data.get('note') or '').strip()
+ reference=str(data.get('reference') or '').strip()
+ if len(note)>500 or len(reference)>120: raise HTTPException(400,'Payment note or reference is too long')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==o.id).with_for_update())
+ if not pay:
+  pay=RetailPayment(order_id=o.id,gateway='manual_cod',amount=o.total,currency=o.currency or 'INR',
+   status='captured',raw_payload={'recorded_by':user.id,'payment_method':'cod','payment_reference':reference or None})
+  db.add(pay)
+ else:
+  pay.status='captured'
+  pay.raw_payload={**(pay.raw_payload or {}),'recorded_by':user.id,'payment_method':'cod','payment_reference':reference or None}
+ previous_order_status=o.status
+ o.payment_status='paid'
+ if o.status=='pending_payment': o.status='confirmed'
+ for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==o.id,OrderInventoryReservation.status=='reserved')).all():
+  inventory=db.get(Inventory,reservation.inventory_id)
+  if inventory:
+   inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity)
+   inventory.quantity=max(0,inventory.quantity-reservation.quantity)
+  reservation.status='consumed'
+ ensure_invoice(db,o)
+ payment_note=f"Payment marked paid by {user.full_name} ({user.email}) via COD."
+ if reference: payment_note+=f" Reference: {reference}."
+ if note: payment_note+=f" Note: {note}"
+ db.add(RetailOrderStatusEvent(order_id=o.id,actor_user_id=user.id,previous_status='payment_pending',new_status='payment_paid',note=payment_note))
+ if o.status!=previous_order_status:
+  append_order_status(db,o,user,o.status,'Order confirmed after COD collection was marked paid.',previous_status=previous_order_status)
+ record_order_activity(db,o,'purchase_succeeded',{'payment_mode':'cod','manually_marked_paid':True,'payment_reference':reference or None})
+ db.commit()
+ return order_dict(o,db)
+
+
+@router.post('/admin/orders/{order_id}/refund')
+def refund_order(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ require_order_management(db,user)
+ o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
+ if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
+ if o.payment_status not in ('paid','partially_refunded'):
+  raise HTTPException(409,'Only orders with collected payment can be refunded')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==o.id).with_for_update())
+ if not pay and o.payment_method!='razorpay':
+  pay=RetailPayment(order_id=o.id,gateway='manual_legacy',amount=o.total,currency=o.currency or 'INR',status='captured',raw_payload={'legacy_manual_payment':True})
+  db.add(pay); db.flush()
+ if not pay or pay.status not in ('captured','partially_refunded'):
+  raise HTTPException(409,'A captured payment record is not available for this order')
+ amount=money(data.get('amount',o.total))
+ reason=str(data.get('reason') or '').strip()
+ method=str(data.get('refund_method') or ('gateway' if pay.gateway=='razorpay' else 'manual')).lower()
+ reference=str(data.get('reference') or '').strip()
+ if not reason or len(reason)>1000: raise HTTPException(400,'Enter a refund reason up to 1,000 characters')
+ if amount<=0: raise HTTPException(400,'Refund amount must be greater than zero')
+ if method not in ('gateway','manual'): raise HTTPException(400,'Refund method must be gateway or manual')
+ if method=='manual' and not reference: raise HTTPException(400,'Enter the bank/UPI refund reference after completing the manual refund')
+ if len(reference)>120: raise HTTPException(400,'Refund reference must be 120 characters or fewer')
+ if method=='gateway' and (pay.gateway!='razorpay' or not pay.gateway_payment_id):
+  raise HTTPException(409,'Gateway refunds are available only for captured Razorpay payments. Choose manual refund for COD or offline payments.')
+ already=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id,RetailRefund.status.notin_(['failed','cancelled']))) or Decimal('0.00')
+ remaining=money(pay.amount)-money(already)
+ if amount>remaining: raise HTTPException(409,f'Refund amount exceeds the remaining refundable balance of INR {remaining:.2f}')
+ gateway_refund_id=None
+ refund_status='processed' if method=='manual' else 'requested'
+ processed_at=datetime.now(timezone.utc) if method=='manual' else None
+ if method=='gateway':
+  creds=retailer_credentials(db,o.retailer_id)
+  try:
+   response=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",
+    auth=(creds['key_id'],creds['key_secret']),
+    json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20)
+   response.raise_for_status()
+   gateway_result=response.json()
+   gateway_refund_id=gateway_result.get('id')
+   raw_status=str(gateway_result.get('status') or 'pending').lower()
+   refund_status='processed' if raw_status=='processed' else ('failed' if raw_status=='failed' else 'requested')
+   processed_at=datetime.now(timezone.utc) if refund_status=='processed' else None
+  except Exception: raise HTTPException(502,'Unable to create refund with payment gateway')
+ refund=RetailRefund(payment_id=pay.id,gateway_refund_id=gateway_refund_id,amount=amount,status=refund_status,reason=reason,
+  refund_method=method,reference=reference or None,actor_user_id=user.id,processed_at=processed_at)
+ db.add(refund); db.flush()
+ processed_total=money(db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id,RetailRefund.status=='processed')) or Decimal('0.00'))
+ previous_payment_status=o.payment_status
+ if processed_total>=money(pay.amount):
+  pay.status='refunded'; o.payment_status='refunded'
+ elif processed_total>0:
+  pay.status='partially_refunded'; o.payment_status='partially_refunded'
+ note=f'{method.title()} refund {amount:.2f} {refund_status} by {user.full_name} ({user.email}). Reason: {reason}.'
+ if reference: note+=f' Reference: {reference}.'
+ if gateway_refund_id: note+=f' Gateway refund ID: {gateway_refund_id}.'
+ append_order_status(db,o,user,'refund_'+refund_status,note,previous_status='payment_'+previous_payment_status)
+ record_order_activity(db,o,'refund_processed' if refund_status=='processed' else 'refund_requested',{
+  'refund_id':refund.id,'refund_method':method,'refund_amount':str(amount),'refund_status':refund_status,
+  'refund_reference':reference or None,'gateway_refund_id':gateway_refund_id,'actor_user_id':user.id})
+ db.commit()
+ return {'refund_id':refund.id,'gateway_refund_id':gateway_refund_id,'status':refund_status,
+  'refund_method':method,'reference':reference or None,'amount':str(amount),
+  'payment_status':o.payment_status,'refundable_balance':str(max(Decimal('0.00'),remaining-amount))}
+
+
+
+@router.get('/orders/{order_id}/history')
+def customer_order_history(order_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id,RetailOrder.user_id==user.id))
+ if not order: raise HTTPException(404,'Order not found')
+ rows=db.scalars(select(RetailOrderStatusEvent).where(RetailOrderStatusEvent.order_id==order.id).order_by(RetailOrderStatusEvent.created_at)).all()
+ return {'order_id':order.id,'order_number':order.order_number,'current_status':order.status,'events':[{'id':x.id,'previous_status':x.previous_status,'status':x.new_status,'note':x.note,'created_at':x.created_at} for x in rows]}
+
+
+@router.get('/admin/orders/{order_id}/history')
+def admin_order_history(order_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ order=db.get(RetailOrder,order_id)
+ if not order or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
+ rows=db.execute(select(RetailOrderStatusEvent,User).outerjoin(User,User.id==RetailOrderStatusEvent.actor_user_id).where(RetailOrderStatusEvent.order_id==order.id).order_by(RetailOrderStatusEvent.created_at)).all()
+ return {'order_id':order.id,'order_number':order.order_number,'current_status':order.status,'events':[{'id':e.id,'previous_status':e.previous_status,'status':e.new_status,'note':e.note,'actor_name':actor.full_name if actor else 'System','actor_email':actor.email if actor else None,'created_at':e.created_at} for e,actor in rows]}
+
+
+@router.get('/activity')
+def my_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ page=max(1,page);page_size=min(100,max(1,page_size))
+ q=select(CommerceActivityEvent).where(CommerceActivityEvent.user_id==user.id)
+ if event_type=='wishlist': q=q.where(CommerceActivityEvent.event_type.like('wishlist_%'))
+ elif event_type=='cart': q=q.where(CommerceActivityEvent.event_type.like('cart_%'))
+ elif event_type: q=q.where(CommerceActivityEvent.event_type==event_type)
+ total=int(db.scalar(select(func.count()).select_from(q.subquery())) or 0)
+ rows=db.scalars(q.order_by(CommerceActivityEvent.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+ return {'items':[{'id':x.id,'event_type':x.event_type,'product_id':x.product_id,'variant_id':x.variant_id,'product_name':x.product_name,'sku':x.sku,'variant_name':x.variant_name,'quantity':x.quantity,'unit_price':str(x.unit_price) if x.unit_price is not None else None,'currency':x.currency,'created_at':x.created_at} for x in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
+
+
+@router.get('/admin/activity')
+def admin_commerce_activity(page:int=1,page_size:int=30,event_type:str|None=None,query:str|None=None,
+                            start_date:str|None=None,end_date:str|None=None,
+                            user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ page=max(1,page);page_size=min(100,max(1,page_size))
+ base=select(CommerceActivityEvent,User).join(User,User.id==CommerceActivityEvent.user_id)
+ filters=[]
+ if start_date:
+  try: filters.append(CommerceActivityEvent.created_at>=datetime.strptime(start_date,'%Y-%m-%d').replace(tzinfo=timezone.utc))
+  except ValueError: raise HTTPException(400,'Start date must use YYYY-MM-DD')
+ if end_date:
+  try: filters.append(CommerceActivityEvent.created_at<datetime.strptime(end_date,'%Y-%m-%d').replace(tzinfo=timezone.utc)+timedelta(days=1))
+  except ValueError: raise HTTPException(400,'End date must use YYYY-MM-DD')
+ if query:
+  term=f'%{query.strip()}%'
+  filters.append((User.full_name.ilike(term))|(User.email.ilike(term))|(User.phone.ilike(term))|(CommerceActivityEvent.product_name.ilike(term))|(CommerceActivityEvent.sku.ilike(term)))
+ summary_rows=db.execute(select(CommerceActivityEvent.event_type,func.count()).join(User,User.id==CommerceActivityEvent.user_id).where(*filters).group_by(CommerceActivityEvent.event_type)).all()
+ counts={kind:int(count) for kind,count in summary_rows}
+ unique_customers=int(db.scalar(select(func.count(func.distinct(CommerceActivityEvent.user_id))).join(User,User.id==CommerceActivityEvent.user_id).where(*filters)) or 0)
+ summary={
+  'total_events':sum(counts.values()),'unique_customers':unique_customers,
+  'tryon_clicks':counts.get('tryon_clicked',0),'wishlist_adds':counts.get('wishlist_added',0),
+  'cart_adds':counts.get('cart_added',0),'checkout_started':counts.get('checkout_started',0),
+  'cod_opted':counts.get('cod_opted',0),'payment_failures':counts.get('payment_failed',0),
+  'payment_abandoned':counts.get('payment_abandoned',0),'purchases_succeeded':counts.get('purchase_succeeded',0),
+ }
+ q=base.where(*filters) if filters else base
+ if event_type=='wishlist': q=q.where(CommerceActivityEvent.event_type.like('wishlist_%'))
+ elif event_type=='cart': q=q.where(CommerceActivityEvent.event_type.like('cart_%'))
+ elif event_type: q=q.where(CommerceActivityEvent.event_type==event_type)
+ total=int(db.scalar(select(func.count()).select_from(q.subquery())) or 0)
+ rows=db.execute(q.order_by(CommerceActivityEvent.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+ return {
+  'items':[{'id':e.id,'event_type':e.event_type,'product_id':e.product_id,'variant_id':e.variant_id,
+   'product_name':e.product_name,'sku':e.sku,'variant_name':e.variant_name,'quantity':e.quantity,
+   'unit_price':str(e.unit_price) if e.unit_price is not None else None,'currency':e.currency,
+   'extra_data':e.extra_data or {},'created_at':e.created_at,'user_id':shopper.id,
+   'user_name':shopper.full_name,'user_email':shopper.email,'user_phone':shopper.phone,
+   'user_role':shopper.role.code} for e,shopper in rows],
+  'summary':summary,'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size
+ }
+
+
+def _issue_dict(issue,user,include_internal=False):
+ return {'id':issue.id,'issue_number':issue.issue_number,'subject':issue.subject,'category':issue.category,'description':issue.description,'status':issue.status,'priority':issue.priority,'order_id':issue.order_id,'assigned_to_user_id':issue.assigned_to_user_id,'resolution_note':issue.resolution_note,'created_at':issue.created_at,'updated_at':issue.updated_at,'resolved_at':issue.resolved_at,'customer':{'id':user.id,'name':user.full_name,'email':user.email,'phone':user.phone} if user else None}
+
+
+@router.get('/issues')
+def customer_issues(user:User=Depends(current_user),db:Session=Depends(get_db)):
+ rows=db.scalars(select(CustomerIssue).where(CustomerIssue.user_id==user.id).order_by(CustomerIssue.created_at.desc())).all()
+ return [_issue_dict(x,user) for x in rows]
+
+
+@router.post('/issues')
+def create_customer_issue(data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+ subject=str(data.get('subject','')).strip()
+ description=str(data.get('description','')).strip()
+ category=str(data.get('category','general')).strip().lower()
+ allowed_categories={'order','delivery','payment','product','return_refund','tryon','technical','general'}
+ if len(subject)<4 or len(subject)>180: raise HTTPException(400,'Issue subject must be between 4 and 180 characters')
+ if len(description)<10 or len(description)>5000: raise HTTPException(400,'Issue description must be between 10 and 5000 characters')
+ if category not in allowed_categories: raise HTTPException(400,'Choose a valid issue category')
+ order_id=data.get('order_id')
+ if order_id:
+  order_query=select(RetailOrder.id).where(RetailOrder.id==order_id)
+  if user.role.code=='customer': order_query=order_query.where(RetailOrder.user_id==user.id)
+  if not db.scalar(order_query): raise HTTPException(404,'The selected order was not found')
+ issue=CustomerIssue(issue_number='ISS-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:7].upper(),
+  user_id=user.id,order_id=order_id,subject=subject,category=category,description=description,status='open',priority='normal')
+ db.add(issue); db.flush()
+ db.add(CustomerIssueMessage(issue_id=issue.id,sender_user_id=user.id,message=description,is_internal=False))
+ db.commit()
+ return _issue_dict(issue,user)
+
+
+@router.get('/issues/{issue_id}')
+def customer_issue_detail(issue_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+ issue=db.scalar(select(CustomerIssue).where(CustomerIssue.id==issue_id,CustomerIssue.user_id==user.id))
+ if not issue: raise HTTPException(404,'Issue not found')
+ messages_query=select(CustomerIssueMessage).where(CustomerIssueMessage.issue_id==issue.id)
+ if user.role.code not in ('admin','super_admin'): messages_query=messages_query.where(CustomerIssueMessage.is_internal.is_(False))
+ messages=db.scalars(messages_query.order_by(CustomerIssueMessage.created_at)).all()
+ return {**_issue_dict(issue,user),'messages':[{'id':m.id,'message':m.message,'sender':'You' if m.sender_user_id==user.id else 'Support','created_at':m.created_at} for m in messages]}
+
+
+@router.post('/issues/{issue_id}/messages')
+def customer_issue_message(issue_id:str,data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+ issue=db.scalar(select(CustomerIssue).where(CustomerIssue.id==issue_id,CustomerIssue.user_id==user.id).with_for_update())
+ if not issue: raise HTTPException(404,'Issue not found')
+ if user.role.code not in ('admin','super_admin') and issue.status in ('resolved','closed'): raise HTTPException(409,'This issue is closed. Open a new issue for further help.')
+ message=str(data.get('message','')).strip()
+ if len(message)<2 or len(message)>5000: raise HTTPException(400,'Message must be between 2 and 5000 characters')
+ db.add(CustomerIssueMessage(issue_id=issue.id,sender_user_id=user.id,message=message,is_internal=False))
+ issue.status='open' if issue.status=='waiting_customer' else issue.status
+ issue.updated_at=datetime.now(timezone.utc)
+ db.commit()
+ return {'sent':True,'issue_id':issue.id}
+
+
+@router.get('/admin/issues')
+def admin_issues(status:str|None=None,priority:str|None=None,page:int=1,page_size:int=25,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ page=max(1,page);page_size=min(100,max(1,page_size))
+ q=select(CustomerIssue,User).join(User,User.id==CustomerIssue.user_id)
+ if status: q=q.where(CustomerIssue.status==status)
+ if priority: q=q.where(CustomerIssue.priority==priority)
+ total=int(db.scalar(select(func.count()).select_from(q.subquery())) or 0)
+ rows=db.execute(q.order_by(CustomerIssue.updated_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+ return {'items':[{**_issue_dict(issue,shopper),'customer':{'id':shopper.id,'name':shopper.full_name,'email':shopper.email,'phone':shopper.phone}} for issue,shopper in rows],'page':page,'page_size':page_size,'total':total,'pages':(total+page_size-1)//page_size}
+
+
+@router.get('/admin/issues/{issue_id}')
+def admin_issue_detail(issue_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ result=db.execute(select(CustomerIssue,User).join(User,User.id==CustomerIssue.user_id).where(CustomerIssue.id==issue_id)).first()
+ if not result: raise HTTPException(404,'Issue not found')
+ issue,shopper=result
+ messages=db.execute(select(CustomerIssueMessage,User).outerjoin(User,User.id==CustomerIssueMessage.sender_user_id).where(CustomerIssueMessage.issue_id==issue.id).order_by(CustomerIssueMessage.created_at)).all()
+ return {**_issue_dict(issue,shopper),'messages':[{'id':m.id,'message':m.message,'sender_name':sender.full_name if sender else 'System','sender_role':sender.role.code if sender else 'system','is_internal':m.is_internal,'created_at':m.created_at} for m,sender in messages]}
+
+
+@router.post('/admin/issues/{issue_id}/messages')
+def admin_issue_message(issue_id:str,data:dict,internal:bool=False,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ issue=db.get(CustomerIssue,issue_id)
+ if not issue: raise HTTPException(404,'Issue not found')
+ message=str(data.get('message','')).strip()
+ if len(message)<2 or len(message)>5000: raise HTTPException(400,'Message must be between 2 and 5000 characters')
+ db.add(CustomerIssueMessage(issue_id=issue.id,sender_user_id=user.id,message=message,is_internal=bool(internal)))
+ issue.updated_at=datetime.now(timezone.utc)
+ db.commit()
+ return {'sent':True,'issue_id':issue.id,'internal':bool(internal)}
+
+
+@router.patch('/admin/issues/{issue_id}')
+def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ issue=db.get(CustomerIssue,issue_id)
+ if not issue: raise HTTPException(404,'Issue not found')
+ allowed_status={'open','in_progress','waiting_customer','resolved','closed'}
+ allowed_priority={'low','normal','high','urgent'}
+ previous=issue.status
+ new_status=data.get('status',issue.status)
+ priority=data.get('priority',issue.priority)
+ if new_status not in allowed_status: raise HTTPException(400,'Invalid issue status')
+ if priority not in allowed_priority: raise HTTPException(400,'Invalid issue priority')
+ issue.status=new_status; issue.priority=priority
+ if 'assigned_to_user_id' in data:
+  assigned=data.get('assigned_to_user_id')
+  if assigned and not db.get(User,assigned): raise HTTPException(404,'Assigned user not found')
+  issue.assigned_to_user_id=assigned
+ if 'resolution_note' in data: issue.resolution_note=str(data.get('resolution_note') or '')[:5000] or None
+ if new_status in ('resolved','closed'):
+  issue.resolved_at=issue.resolved_at or datetime.now(timezone.utc)
+ else: issue.resolved_at=None
+ issue.updated_at=datetime.now(timezone.utc)
+ note=str(data.get('message','')).strip()
+ if note:
+  if len(note)>5000: raise HTTPException(400,'Issue note is too long')
+  db.add(CustomerIssueMessage(issue_id=issue.id,sender_user_id=user.id,message=note,is_internal=bool(data.get('internal',False))))
+ elif new_status!=previous:
+  db.add(CustomerIssueMessage(issue_id=issue.id,sender_user_id=user.id,message=f'Status updated from {previous} to {new_status}.',is_internal=False))
+ db.commit()
+ return {'updated':True,'issue_id':issue.id,'previous_status':previous,'status':issue.status}
+
+ if buyer_gst_requested:
+  if not buyer_gstin or not re.fullmatch(gstin_pattern,buyer_gstin):
+   raise HTTPException(400,'Enter a valid 15-character GSTIN or turn off GST invoice details.')
+  if not buyer_gst_name or len(buyer_gst_name)>160:
+   raise HTTPException(400,'Enter the registered billing name for the GST invoice.')
+ else:
+  buyer_gstin=None
+  buyer_gst_name=None
  address_id=data.get('address_id'); a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
  if not a: raise HTTPException(400,'Select a valid delivery address')
  cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
