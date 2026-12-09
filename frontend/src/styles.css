@@ -3292,3 +3292,25 @@ body { overflow-x: hidden; }
  .register-consent{padding:3px 0!important}
  .register-submit{min-height:35px!important;height:35px!important}
 }
+
+
+/* Super Admin audit logs */
+.audit-logs-workspace .audit-log-filters{
+ display:grid;
+ grid-template-columns:minmax(220px,1.5fr) repeat(2,minmax(150px,1fr)) repeat(2,minmax(125px,.8fr));
+ gap:9px;
+ margin-bottom:14px;
+}
+.audit-log-search{position:relative;display:flex;align-items:center;min-width:0}
+.audit-log-search>svg{position:absolute;left:11px;color:#8397b2;pointer-events:none}
+.audit-log-search input{padding-left:33px}
+.audit-log-filters>label{display:grid;gap:3px;margin:0;color:#7185a4;font-size:9px;font-weight:800}
+.audit-log-filters>label>span{text-transform:uppercase;letter-spacing:.6px}
+.audit-log-filters .form-control,.audit-log-filters .form-select{min-width:0;min-height:38px;height:38px;font-size:11px}
+.audit-log-table{min-width:900px}
+.audit-log-table td time{font-size:10px;color:#6f84a2;white-space:nowrap}
+.audit-log-table td{font-size:11px}
+.audit-log-table details summary{cursor:pointer;color:#2869b5;font-weight:750}
+.audit-log-table details pre{max-width:430px;max-height:250px;overflow:auto;margin:8px 0 0;padding:9px;border-radius:8px;background:#f4f7fc;font-size:9px;white-space:pre-wrap}
+@media(max-width:760px){.audit-logs-workspace .audit-log-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-log-search{grid-column:1/-1}}
+@media(max-width:420px){.audit-logs-workspace .audit-log-filters{grid-template-columns:1fr}.audit-log-search{grid-column:auto}}
