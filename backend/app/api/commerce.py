@@ -33,6 +33,25 @@ def commerce_settings_access(user:User=Depends(current_user),db:Session=Depends(
 def shopper_user(user:User=Depends(current_user)):
  if user.role.code!='customer': raise HTTPException(403,'Customer account required')
  return user
+
+def resolve_checkout_retailer_id(db,user,product_retailer_ids):
+ seller_ids={value for value in product_retailer_ids if value}
+ if len(seller_ids)>1:
+  raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
+ # Products uploaded by Super Admin are shared catalogue items and have no
+ # retailer_id. Use the customer's tenant link for retailer-scoped payments.
+ if seller_ids:
+  return next(iter(seller_ids))
+ tenant_id=getattr(user,'retailer_id',None) or getattr(user,'parent_user_id',None)
+ if tenant_id:
+  return tenant_id
+ # Older customer accounts may predate tenant linking. Fall back only to the
+ # explicitly configured bootstrap retailer, never to an arbitrary tenant.
+ retailer_owner=db.scalar(
+  select(User).join(Role,Role.id==User.role_id)
+  .where(User.email==settings.ADMIN_EMAIL.strip().lower(),Role.code=='admin')
+ )
+ return (retailer_owner.retailer_id or retailer_owner.id) if retailer_owner else None
 CENT=Decimal('0.01')
 def money(v): return Decimal(str(v)).quantize(CENT,rounding=ROUND_HALF_UP)
 def address_dict(a): return {k:getattr(a,k) for k in ['id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default']}
@@ -442,9 +461,9 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  if not cart: raise HTTPException(400,'Your cart is empty')
  cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
  if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
- seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
- if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
- seller_id=next(iter(seller_ids),None)
+ seller_id=resolve_checkout_retailer_id(
+  db,user,(product.retailer_id for product in cart_products.values() if product)
+ )
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
  if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
   raise HTTPException(400,'Select an active delivery branch')
@@ -772,12 +791,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -1236,9 +1276,9 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if not cart: raise HTTPException(400,'Your cart is empty')
  cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
  if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
- seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
- if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
- seller_id=next(iter(seller_ids),None)
+ seller_id=resolve_checkout_retailer_id(
+  db,user,(product.retailer_id for product in cart_products.values() if product)
+ )
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
  if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
   raise HTTPException(400,'Select an active delivery branch')
@@ -1555,12 +1595,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -1937,9 +1998,9 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if not cart: raise HTTPException(400,'Your cart is empty')
  cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
  if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
- seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
- if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
- seller_id=next(iter(seller_ids),None)
+ seller_id=resolve_checkout_retailer_id(
+  db,user,(product.retailer_id for product in cart_products.values() if product)
+ )
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
  if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
   raise HTTPException(400,'Select an active delivery branch')
@@ -2267,12 +2328,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -2731,9 +2813,9 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if not cart: raise HTTPException(400,'Your cart is empty')
  cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
  if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
- seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
- if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
- seller_id=next(iter(seller_ids),None)
+ seller_id=resolve_checkout_retailer_id(
+  db,user,(product.retailer_id for product in cart_products.values() if product)
+ )
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
  if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
   raise HTTPException(400,'Select an active delivery branch')
@@ -3050,12 +3132,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:

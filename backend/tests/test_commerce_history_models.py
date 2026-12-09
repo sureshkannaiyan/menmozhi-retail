@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx, order_scope_filters
+from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx, order_scope_filters, resolve_checkout_retailer_id
 from sqlalchemy import select
 from app.models import RetailOrder
 
@@ -96,7 +96,7 @@ class CommerceHistoryModelTests(unittest.TestCase):
         query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
         sql = str(query.compile(compile_kwargs={"literal_binds": True}))
 
-        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IN ('retailer-a')", sql)
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
         self.assertNotIn("retailer-b", sql)
 
@@ -113,12 +113,85 @@ class CommerceHistoryModelTests(unittest.TestCase):
         query = select(RetailOrder.id).where(*order_scope_filters(db, staff))
         sql = str(query.compile(compile_kwargs={"literal_binds": True}))
 
-        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IN ('retailer-a')", sql)
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
         self.assertIn("retail_orders.branch_id IS NULL", sql)
         self.assertIn("retail_orders.branch_id IN ('branch-a')", sql)
         self.assertNotIn("retailer-b", sql)
         self.assertNotIn("branch-b", sql)
+
+    def test_checkout_uses_customer_tenant_for_shared_super_admin_products(self):
+        db = Mock()
+        customer = SimpleNamespace(
+            retailer_id="retailer-a",
+            parent_user_id="retailer-a",
+            role=SimpleNamespace(code="customer"),
+        )
+
+        retailer_id = resolve_checkout_retailer_id(db, customer, [])
+
+        self.assertEqual(retailer_id, "retailer-a")
+        db.scalar.assert_not_called()
+
+    def test_checkout_uses_customer_parent_for_older_tenant_link(self):
+        db = Mock()
+        customer = SimpleNamespace(
+            retailer_id=None,
+            parent_user_id="retailer-a",
+            role=SimpleNamespace(code="customer"),
+        )
+
+        self.assertEqual(resolve_checkout_retailer_id(db, customer, []), "retailer-a")
+        db.scalar.assert_not_called()
+
+    def test_checkout_prefers_explicit_product_retailer(self):
+        db = Mock()
+        customer = SimpleNamespace(
+            retailer_id="retailer-a",
+            parent_user_id="retailer-a",
+            role=SimpleNamespace(code="customer"),
+        )
+
+        self.assertEqual(
+            resolve_checkout_retailer_id(db, customer, ["retailer-b", None]),
+            "retailer-b",
+        )
+        db.scalar.assert_not_called()
+
+    def test_checkout_rejects_multiple_product_retailers(self):
+        db = Mock()
+        customer = SimpleNamespace(retailer_id="retailer-a", parent_user_id="retailer-a")
+
+        with self.assertRaises(HTTPException) as caught:
+            resolve_checkout_retailer_id(db, customer, ["retailer-a", "retailer-b"])
+
+        self.assertEqual(caught.exception.status_code, 409)
+
+    def test_checkout_falls_back_to_configured_retailer_for_legacy_customer(self):
+        db = Mock()
+        db.scalar.return_value = SimpleNamespace(id="retailer-a", retailer_id=None)
+        customer = SimpleNamespace(retailer_id=None, parent_user_id=None)
+
+        self.assertEqual(resolve_checkout_retailer_id(db, customer, []), "retailer-a")
+        db.scalar.assert_called_once()
+
+
+    def test_retailer_sees_orders_by_product_owner_when_order_snapshot_is_legacy(self):
+        db = Mock()
+        retailer = SimpleNamespace(
+            id="retailer-a",
+            retailer_id=None,
+            parent_user_id=None,
+            role=SimpleNamespace(code="admin"),
+        )
+
+        query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+
+        self.assertIn("retail_orders.retailer_id IN ('retailer-a')", sql)
+        self.assertIn("products.retailer_id IN ('retailer-a')", sql)
+        self.assertIn("retail_order_items.order_id = retail_orders.id", sql)
+        self.assertIn("retail_orders.retailer_id IS NULL", sql)
 
     def test_super_admin_order_scope_remains_global(self):
         db = Mock()
