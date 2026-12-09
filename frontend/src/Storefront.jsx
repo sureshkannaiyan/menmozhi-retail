@@ -3,6 +3,9 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {Search,ShoppingBag,Heart,ArrowLeft,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Info,MonitorPlay,ClipboardList,UserRound,ShoppingCart,Zap,Sparkles} from 'lucide-react';
 import './storefront.css';
+import {productImageUrl} from './utils/productMedia';
+import HomePage from './HomePage';
+import ProductReviews, {ProductReviewSummary} from './ProductReviews';
 
 const NAMED_SWATCHES={
  black:'#171b24',white:'#ffffff',red:'#dc2626',blue:'#2563eb',navy:'#172554',
@@ -18,9 +21,6 @@ function colourSwatchValue(value){
  if(/^#[0-9a-f]{3,8}$/i.test(raw)||/^(rgb|hsl)a?\(/i.test(raw))return raw;
  return NAMED_SWATCHES[raw.toLowerCase().replace(/[^a-z]/g,'')]||'#9aaec8';
 }
-import {productImageUrl} from './utils/productMedia';
-import HomePage from './HomePage';
-import ProductReviews, {ProductReviewSummary} from './ProductReviews';
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
 const image=productImageUrl;
 export default function Storefront(){
