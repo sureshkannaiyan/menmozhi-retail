@@ -20,7 +20,7 @@ class ProductMediaRouteTests(unittest.TestCase):
         self.assertEqual(Path(response.path), image)
         self.assertEqual(response.headers.get("cache-control"), "public, max-age=31536000, immutable")
         self.assertEqual(response.headers.get("x-content-type-options"), "nosniff")
-        self.assertEqual(response.content_disposition_type, "inline")
+        self.assertTrue(response.headers.get("content-disposition", "").startswith("inline;"))
 
     def test_unknown_product_image_returns_not_found(self):
         with tempfile.TemporaryDirectory() as folder:
