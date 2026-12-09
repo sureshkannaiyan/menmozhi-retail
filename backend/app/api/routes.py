@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-import secrets, random, smtplib
+import secrets, random, smtplib, logging, math
 from email.message import EmailMessage
 from hashlib import sha256
 from uuid import uuid4
@@ -18,6 +18,7 @@ from app.api.deps import current_user, allow_roles, has_permission, allowed_bran
 from app.services.realtime import publish_event, redis_event_stream
 from app.services.device_analytics import classify_device_type
 router=APIRouter()
+logger=logging.getLogger(__name__)
 def user_out(u):
     role = getattr(u, "role", None)
     return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=role.code if role else "unassigned",is_active=u.is_active)
@@ -25,9 +26,13 @@ def audit(db, actor, action, typ, rid=None, before=None, after=None, request=Non
     db.add(AuditLog(actor_user_id=actor.id if actor else None,action=action,resource_type=typ,resource_id=rid,before_data=before,after_data=after,ip_address=request.client.host if request and request.client else None))
 def send_email(to_email: str, subject: str, body: str, html: str | None = None):
     if not settings.SMTP_HOST or not settings.SMTP_FROM:
+        logger.error(
+            "SMTP delivery is not configured (SMTP_HOST configured=%s, SMTP_FROM configured=%s)",
+            bool(settings.SMTP_HOST), bool(settings.SMTP_FROM),
+        )
         if settings.APP_ENV == "development":
             return False
-        raise HTTPException(status_code=503, detail="Email delivery is not configured")
+        raise HTTPException(status_code=503, detail="Email delivery is not configured. Please try Resend OTP later.")
     msg = EmailMessage(); msg["Subject"] = subject; msg["From"] = settings.SMTP_FROM; msg["To"] = to_email; msg.set_content(body)
     if html: msg.add_alternative(html, subtype="html")
     try:
@@ -39,7 +44,13 @@ def send_email(to_email: str, subject: str, body: str, html: str | None = None):
                 smtp.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             smtp.send_message(msg)
     except Exception:
-        raise HTTPException(status_code=503, detail="Unable to send email right now")
+        # Log the transport failure without logging OTP content, recipient, or credentials.
+        logger.exception(
+            "SMTP delivery failed (host=%s, port=%s, ssl=%s, starttls=%s)",
+            settings.SMTP_HOST, settings.SMTP_PORT,
+            settings.SMTP_USE_SSL, settings.SMTP_STARTTLS,
+        )
+        raise HTTPException(status_code=503, detail="Unable to send the verification email right now. Please try Resend OTP later.")
     return True
 
 def check_captcha(db: Session, challenge_id: str | None, answer: str | None):
@@ -53,15 +64,37 @@ def check_captcha(db: Session, challenge_id: str | None, answer: str | None):
 def issue_otp(db: Session, email: str, purpose: str, request: Request):
     now = datetime.now(timezone.utc)
     recent = db.scalar(select(AuthChallenge).where(AuthChallenge.email == email, AuthChallenge.purpose == purpose).order_by(AuthChallenge.created_at.desc()))
-    if recent and recent.created_at > now - timedelta(seconds=settings.OTP_RESEND_SECONDS):
-        raise HTTPException(status_code=429, detail="Please wait before requesting another code")
+    if recent:
+        last_created = recent.created_at
+        if last_created.tzinfo is None:
+            last_created = last_created.replace(tzinfo=timezone.utc)
+        elapsed = (now - last_created).total_seconds()
+        remaining = max(0, math.ceil(settings.OTP_RESEND_SECONDS - elapsed))
+        if remaining > 0:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Please wait {remaining} seconds before requesting another code",
+                headers={"Retry-After": str(remaining)},
+            )
     code = f"{secrets.randbelow(1000000):06d}"
     db.add(AuthChallenge(email=email, purpose=purpose, code_hash=digest_value(code), expires_at=now + timedelta(minutes=settings.OTP_TTL_MINUTES), request_ip=request.client.host if request.client else None))
     html = f'''<!doctype html><html><body style="margin:0;background:#f2f6fc;font-family:Arial,sans-serif;color:#17365f;padding:32px 12px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border-radius:18px;overflow:hidden"><tr><td style="padding:24px 30px;background:linear-gradient(110deg,#124aa7,#168bd5);color:#fff"><div style="font-size:12px;letter-spacing:2px;font-weight:bold">MENMOZHI TECHNOLOGIES</div><div style="font-size:22px;font-weight:bold;margin-top:10px">Email verification</div></td></tr><tr><td style="padding:30px"><p style="font-size:15px">Use the verification code below to continue.</p><div style="font-size:32px;letter-spacing:8px;font-weight:bold;text-align:center;color:#1557b8;background:#eef5ff;border-radius:12px;padding:18px;margin:24px 0">{code}</div><p style="font-size:13px;color:#637895">This code expires in {settings.OTP_TTL_MINUTES} minutes. Do not share it with anyone.</p><p style="font-size:12px;color:#8a9ab0">If you did not request this code, you can safely ignore this email.</p></td></tr><tr><td style="padding:18px 30px;background:#f7f9fc;color:#8a9ab0;font-size:11px">© Menmozhi Technologies Pvt Ltd</td></tr></table></td></tr></table></body></html>'''
-    sent = send_email(email, "Virtual TryOn Vetification code", f"Your verification code is {code}. It expires in {settings.OTP_TTL_MINUTES} minutes.", html)
+    sent = send_email(
+        email,
+        "Menmozhi customer account verification code",
+        f"Your Menmozhi verification code is {code}. It expires in {settings.OTP_TTL_MINUTES} minutes.",
+        html,
+    )
     db.commit()
-    result = {"ok": True, "message": "If the account is eligible, a verification code has been sent."}
-    if not sent and settings.APP_ENV == "development": result["development_code"] = code
+    result = {
+        "ok": True,
+        "delivery_status": "sent" if sent else "development",
+        "message": "Verification code sent. Please check your inbox and spam folder.",
+        "resend_after_seconds": settings.OTP_RESEND_SECONDS,
+        "expires_in_seconds": settings.OTP_TTL_MINUTES * 60,
+    }
+    if not sent and settings.APP_ENV == "development":
+        result["development_code"] = code
     return result
 
 def consume_otp(db: Session, email: str, purpose: str, code: str):
@@ -97,8 +130,11 @@ def login(data:LoginIn,request:Request,db:Session=Depends(get_db)):
 @router.post('/auth/otp/request')
 def request_otp(data: OtpRequestIn, request: Request, db: Session = Depends(get_db)):
     email = data.email.lower(); user = db.scalar(select(User).where(User.email == email))
-    if not user: return {"ok": True, "message": "If the account is eligible, a verification code has been sent."}
-    if data.purpose == "verify_email" and user.is_verified: return {"ok": True, "message": "Account is already verified."}
+    if not user:
+        return {"ok": True, "message": "If the account is eligible, a verification code has been sent."}
+    if data.purpose == "verify_email" and user.is_verified:
+        return {"ok": True, "already_verified": True, "resend_after_seconds": 0,
+                "message": "This account is already verified. Please sign in."}
     return issue_otp(db, email, data.purpose, request)
 
 @router.post('/auth/otp/verify')
