@@ -5,7 +5,9 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx
+from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx, order_scope_filters
+from sqlalchemy import select
+from app.models import RetailOrder
 
 from app.models import (
     CommerceActivityEvent,
@@ -80,6 +82,54 @@ class CommerceHistoryModelTests(unittest.TestCase):
         for event_name in ("tryon_clicked", "checkout_started", "cod_opted",
                            "payment_failed", "payment_abandoned", "purchase_succeeded"):
             self.assertLessEqual(len(event_name), CommerceActivityEvent.__table__.c.event_type.type.length)
+
+
+    def test_retailer_can_view_own_and_shared_catalog_orders_without_other_tenants(self):
+        db = Mock()
+        retailer = SimpleNamespace(
+            id="retailer-a",
+            retailer_id="retailer-a",
+            parent_user_id=None,
+            role=SimpleNamespace(code="admin"),
+        )
+
+        query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+
+        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IS NULL", sql)
+        self.assertNotIn("retailer-b", sql)
+
+    def test_staff_can_view_tenant_orders_within_assigned_branches(self):
+        db = Mock()
+        db.scalars.return_value.all.return_value = ["branch-a"]
+        staff = SimpleNamespace(
+            id="staff-a",
+            retailer_id=None,
+            parent_user_id="retailer-a",
+            role=SimpleNamespace(code="end_user"),
+        )
+
+        query = select(RetailOrder.id).where(*order_scope_filters(db, staff))
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+
+        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IS NULL", sql)
+        self.assertIn("retail_orders.branch_id IS NULL", sql)
+        self.assertIn("retail_orders.branch_id IN ('branch-a')", sql)
+        self.assertNotIn("retailer-b", sql)
+        self.assertNotIn("branch-b", sql)
+
+    def test_super_admin_order_scope_remains_global(self):
+        db = Mock()
+        super_admin = SimpleNamespace(
+            id="super-admin",
+            retailer_id=None,
+            parent_user_id=None,
+            role=SimpleNamespace(code="super_admin"),
+        )
+
+        self.assertEqual(order_scope_filters(db, super_admin), [])
 
     def test_orders_export_builds_valid_xlsx_container(self):
         from zipfile import ZipFile

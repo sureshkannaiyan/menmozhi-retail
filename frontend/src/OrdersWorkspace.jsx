@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {RefreshCw,FileSpreadsheet,Clock3,Info,CheckCircle2,Download} from 'lucide-react';
+import {RefreshCw,FileSpreadsheet,Clock3,Info,CheckCircle2,Download,Eye} from 'lucide-react';
 import Pagination from './Pagination';
 
 const FULFILMENT_STATUSES=[
@@ -22,6 +22,7 @@ export default function OrdersWorkspace(){
  const [notice,setNotice]=useState('');
  const [noticeType,setNoticeType]=useState('success');
  const [dialog,setDialog]=useState(null);
+ const [detailOrder,setDetailOrder]=useState(null);
  const [paymentNote,setPaymentNote]=useState('');
  const [paymentReference,setPaymentReference]=useState('');
  const [refundAmount,setRefundAmount]=useState('');
@@ -183,6 +184,7 @@ export default function OrdersWorkspace(){
       <td><div className="d-flex flex-wrap gap-1">
        {order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
        {['admin','super_admin','end_user'].includes(user?.role)&&['paid','partially_refunded'].includes(order.payment_status)&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
+       <button className="btn btn-sm btn-outline-primary" onClick={()=>setDetailOrder(order)} title="View order details"><Eye size={14}/><span className="ms-1">Details</span></button>
        <button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(order)} title="View order history"><Clock3 size={14}/></button>
       </div></td>
      </tr>)}
@@ -191,6 +193,40 @@ export default function OrdersWorkspace(){
    </table>
   </div>
   <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={value=>{setPageSize(value);setPage(1)}} label="orders"/>
+  {detailOrder&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setDetailOrder(null)}}>
+   <section className="mm-modal orders-detail-modal" role="dialog" aria-modal="true" aria-labelledby="order-detail-title">
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">ORDER DETAILS</span><h5 id="order-detail-title">{detailOrder.order_number}</h5><p>{new Date(detailOrder.created_at).toLocaleString('en-IN')}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDetailOrder(null)}>×</button></div>
+    <div className="d-flex flex-wrap gap-2 mb-3">
+     <span className="badge text-bg-light">Fulfilment: {label(detailOrder.status)}</span>
+     <span className="badge text-bg-light">Payment: {label(detailOrder.payment_status)}</span>
+     <span className="badge text-bg-light">Method: {label(detailOrder.payment_method)}</span>
+    </div>
+    <section className="mb-3">
+     <h6>Products ordered</h6>
+     <div className="table-responsive"><table className="table table-sm align-middle">
+      <thead><tr><th>Product</th><th>SKU</th><th className="text-end">Qty</th><th className="text-end">Unit price</th><th className="text-end">Tax</th><th className="text-end">Line total</th></tr></thead>
+      <tbody>{(detailOrder.items||[]).map((item,index)=><tr key={item.product_id+'-'+index}><td><b>{item.name}</b></td><td>{item.sku||'—'}</td><td className="text-end">{item.quantity}</td><td className="text-end">₹{item.unit_price}</td><td className="text-end">₹{item.tax_amount}</td><td className="text-end">₹{item.line_total}</td></tr>)}
+       {!(detailOrder.items||[]).length&&<tr><td colSpan="6" className="text-muted text-center">No item details available.</td></tr>}
+      </tbody>
+     </table></div>
+    </section>
+    <div className="row g-3">
+     <div className="col-md-7"><div className="rounded border p-3 h-100"><h6>Delivery details</h6><b>{detailOrder.address?.recipient_name||'—'}</b><div>{detailOrder.address?.phone||''}</div><div>{[detailOrder.address?.line1,detailOrder.address?.line2,detailOrder.address?.city,detailOrder.address?.state,detailOrder.address?.pincode,detailOrder.address?.country].filter(Boolean).join(', ')||'—'}</div>{(detailOrder.fulfilment_branches||[]).length>0&&<small className="d-block mt-2 text-muted">Fulfilment branch: {detailOrder.fulfilment_branches.join(', ')}</small>}</div></div>
+     <div className="col-md-5"><div className="rounded border p-3 h-100"><h6>Order summary</h6>
+      <div className="d-flex justify-content-between"><span>Subtotal</span><span>₹{detailOrder.subtotal}</span></div>
+      <div className="d-flex justify-content-between"><span>Discount</span><span>₹{detailOrder.discount}</span></div>
+      <div className="d-flex justify-content-between"><span>Tax</span><span>₹{detailOrder.tax_amount}</span></div>
+      <div className="d-flex justify-content-between"><span>Shipping</span><span>₹{detailOrder.shipping_amount}</span></div>
+      <hr className="my-2"/><div className="d-flex justify-content-between fw-bold"><span>Total</span><span>₹{detailOrder.total}</span></div>
+     </div></div>
+    </div>
+    <div className="rounded border p-3 mt-3"><h6>Invoice and instructions</h6>
+     {detailOrder.buyer_gst_requested?<div>GST billing name: <b>{detailOrder.buyer_gst_name||'—'}</b><br/>Buyer GSTIN: <b>{detailOrder.buyer_gstin||'—'}</b></div>:<div className="text-muted">Buyer did not request a GST invoice.</div>}
+     {detailOrder.notes&&<div className="mt-2">Customer instructions: {detailOrder.notes}</div>}
+    </div>
+    <div className="mm-modal-actions"><button className="btn btn-light" onClick={()=>setDetailOrder(null)}>Close</button></div>
+   </section>
+  </div>}
   {historyOrder&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setHistoryOrder(null)}}>
    <section className="mm-modal orders-history-modal" role="dialog" aria-modal="true">
     <div className="mm-modal-head"><div><span className="mm-modal-kicker">ORDER AUDIT TRAIL</span><h5>Order activity</h5><p>{historyOrder.order_number} · {historyOrder.address?.recipient_name}</p></div><button type="button" className="mm-modal-close" onClick={()=>setHistoryOrder(null)}>×</button></div>
