@@ -1,9 +1,15 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from fastapi import HTTPException
+
+# Importing the catalogue router creates the configured upload directories.
+# Give CI a writable temporary root before that import; production remains unchanged.
+_TEST_UPLOADS_ROOT = tempfile.TemporaryDirectory(prefix="menmozhi-product-media-tests-")
+os.environ["UPLOADS_ROOT"] = _TEST_UPLOADS_ROOT.name
 
 from app.api import catalog
 
