@@ -30,11 +30,12 @@ class OtpRequestIn(BaseModel):
 class OtpVerifyIn(BaseModel):
     email: EmailStr
     purpose: str = Field(pattern="^(verify_email|password_reset)$")
-    code: str = Field(min_length=6, max_length=6)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
+
 
 class PasswordResetIn(BaseModel):
     email: EmailStr
-    code: str = Field(min_length=6, max_length=6)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$")
     new_password: str = Field(min_length=10)
 
 class CaptchaVerifyIn(BaseModel):

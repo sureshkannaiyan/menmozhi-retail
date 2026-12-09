@@ -30,7 +30,8 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         payload = {
             "email": "customer@example.com",
             "full_name": "Customer Example",
-            "password": "StrongPassword123!",
+            "password": "Strong1!a",
+            "confirm_password": "Strong1!a",
             "phone": "9876543210",
             "captcha_id": "captcha-id",
             "captcha_answer": "8",
@@ -45,6 +46,32 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         self.assertEqual(result["verification"]["resend_after_seconds"], 0)
         self.db.commit.assert_called_once()
         self.db.rollback.assert_called_once()
+
+    def test_registration_rejects_password_outside_customer_policy(self):
+        payload = {
+            "email": "customer@example.com",
+            "full_name": "Customer Example",
+            "phone": "9876543210",
+            "password": "Short1!",
+            "confirm_password": "Short1!",
+        }
+        with self.assertRaises(HTTPException) as raised:
+            commerce.validate_customer_registration_fields(payload)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("8–15 characters", raised.exception.detail)
+
+    def test_registration_requires_matching_confirm_password(self):
+        payload = {
+            "email": "customer@example.com",
+            "full_name": "Customer Example",
+            "phone": "9876543210",
+            "password": "Strong1!a",
+            "confirm_password": "Different1!",
+        }
+        with self.assertRaises(HTTPException) as raised:
+            commerce.validate_customer_registration_fields(payload)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("do not match", raised.exception.detail)
 
     def test_captcha_accepts_localized_decimal_digits(self):
         challenge = SimpleNamespace(

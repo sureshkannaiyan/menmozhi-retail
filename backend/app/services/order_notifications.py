@@ -30,9 +30,12 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     item_lines = [f"{item.product_name} × {item.quantity}" for item in items]
     address = order.address_snapshot or {}
     title = f"New order {order.order_number}"
+    instructions = (order.notes or "").strip()
     message = (f"New {order.payment_method.upper()} order {order.order_number}. "
                f"Total: ₹{order.total}. Customer: {address.get('recipient_name', 'Customer')}. "
                f"Items: {', '.join(item_lines)}")
+    if instructions:
+        message += f" Customer instructions: {instructions}"
     email_ready = bool((profile.get("email") or "").strip() and settings.SMTP_HOST and settings.SMTP_FROM)
     phone = (settings.RETAILER_WHATSAPP_NUMBER or profile.get("whatsapp") or profile.get("phone") or "").strip()
     whatsapp_ready = bool(phone and settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
@@ -44,7 +47,7 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
         details={"order_number": order.order_number, "total": str(order.total),
                  "payment_method": order.payment_method, "payment_status": order.payment_status,
                  "customer": address.get("recipient_name"), "phone": address.get("phone"),
-                 "items": item_lines},
+                 "items": item_lines, "customer_instructions": instructions},
         email_status="queued" if email_ready else "not_configured",
         whatsapp_status="queued" if whatsapp_ready else "not_configured",
     )

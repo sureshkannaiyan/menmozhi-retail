@@ -2,7 +2,7 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
-import hashlib, hmac, json, requests
+import hashlib, hmac, json, re, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, or_
@@ -47,7 +47,7 @@ def order_dict(o,db):
   for reservation,inventory,branch in reservation_rows
  ]
  fulfilment_branches=sorted({row['branch_name'] for row in fulfilment})
- return {'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,'payment_method':o.payment_method,'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,'address':o.address_snapshot,'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],'created_at':o.created_at}
+ return {'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,'payment_method':o.payment_method,'notes':o.notes,'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,'address':o.address_snapshot,'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],'created_at':o.created_at}
 def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,extra_data=None):
  variant_name=(getattr(variant,'name',None) or '') if variant else None
  unit_price=getattr(variant,'selling_price',None) if variant else getattr(product,'selling_price',None)
@@ -198,16 +198,46 @@ def get_cart(db,user_id):
 @router.get('/config')
 def commerce_config(db:Session=Depends(get_db)):
  row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
- cfg=row.value if row else {}
- profile=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile')); brand=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_branding'))
- return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile.value if profile else {},'branding':brand.value if brand else {}}
+ cfg=row.value if row and isinstance(row.value,dict) else {}
+ profile=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
+ brand=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_branding'))
+ profile_data=profile.value if profile and isinstance(profile.value,dict) else {}
+ brand_data=brand.value if brand and isinstance(brand.value,dict) else {}
+ try:
+  shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
+ except Exception:
+  shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
+ return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+
+def validate_customer_registration_fields(data):
+ from app.core.security import validate_password_strength
+ email=str(data.get('email') or '').strip().lower()
+ full_name=str(data.get('full_name') or '').strip()
+ phone=str(data.get('phone') or '').strip()
+ password=str(data.get('password') or '')
+ confirm_password=str(data.get('confirm_password') or '')
+ if not full_name or not email or not phone or not password or not confirm_password:
+  raise HTTPException(400,'Please complete your name, email, phone, password and confirm password fields.')
+ if len(full_name)<3:
+  raise HTTPException(400,'Name must contain at least 3 characters.')
+ if len(full_name)>160:
+  raise HTTPException(400,'Name must be 160 characters or fewer.')
+ if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):
+  raise HTTPException(400,'Enter a valid email address.')
+ if not re.fullmatch(r'[0-9+().\-\s]+',phone) or not 7<=len(re.sub(r'\D','',phone))<=15:
+  raise HTTPException(400,'Enter a valid phone number containing 7 to 15 digits.')
+ if not validate_password_strength(password):
+  raise HTTPException(400,'Password must be 8–15 characters and include at least one uppercase letter, one lowercase letter, one number and one special character.')
+ if password!=confirm_password:
+  raise HTTPException(400,'Password and confirm password do not match.')
+ return email,full_name,phone,password
+
 
 @router.post('/register')
 def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
- from app.core.security import hash_password, validate_password_strength
+ from app.core.security import hash_password
  from datetime import timedelta
- email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
- if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
+ email,full_name,phone,password=validate_customer_registration_fields(data)
  from app.api.routes import check_captcha
  check_captcha(db,data.get('captcha_id'),data.get('captcha_answer'))
  if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
@@ -220,7 +250,7 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
   raise HTTPException(400,str(error))
  role=db.scalar(select(Role).where(Role.code=='customer'))
  if not role: raise HTTPException(500,'Customer role is not configured')
- user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
+ user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=phone,is_active=True,is_verified=False)
  db.add(user); db.flush()
  consent=UserPrivacyConsent(
   user_id=user.id,
@@ -342,6 +372,8 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  commerce=settings_row.value if settings_row else {}
  cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
  if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled')
+ notes=str(data.get('notes') or '').strip() or None
+ if notes and len(notes)>1000: raise HTTPException(400,'Customer instructions must be 1,000 characters or fewer')
  address_id=data.get('address_id'); a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
  if not a: raise HTTPException(400,'Select a valid delivery address')
  cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
@@ -373,7 +405,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
  order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=data.get('notes'))
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes)
  db.add(order); db.flush()
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
  for ci,p,v,allocations,price,tax,line in lines:
