@@ -472,7 +472,37 @@ def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_ad
 
 
 @router.patch('/users/{user_id}')
-def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def update_staff@router.patch('/users/{user_id}/addresses/{address_id}')
+def update_customer_delivery_address(user_id:str,address_id:str,data:dict,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    if not has_permission(db,user,'user.edit'):
+        raise HTTPException(403,'Missing permission: user.edit')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or target.role.code!='customer' or target.deleted_at or not account_in_retailer_scope(db,user,target):
+        raise HTTPException(404,'Customer account not found')
+    address=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==target.id))
+    if not address:
+        raise HTTPException(404,'Customer delivery address not found')
+    allowed={'label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default'}
+    if set(data)-allowed:
+        raise HTTPException(400,'Unsupported delivery address field')
+    for required in ('recipient_name','phone','line1','city','state','pincode'):
+        value=data.get(required,getattr(address,required))
+        if not str(value or '').strip():
+            raise HTTPException(400,'Complete all required customer address fields')
+    if data.get('is_default'):
+        db.query(CustomerAddress).filter(
+            CustomerAddress.user_id==target.id,
+            CustomerAddress.id!=address.id,
+        ).update({'is_default':False})
+    for key,value in data.items():
+        setattr(address,key,value.strip() if isinstance(value,str) else value)
+    audit(db,user,'customer.address.update','user',target.id,after={'address_id':address.id},request=request)
+    db.commit()
+    db.refresh(address)
+    return {key:getattr(address,key) for key in ('id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default')}
+
+
+(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     if not has_permission(db,user,'user.edit'):
         raise HTTPException(403,'Missing permission: user.edit')
     target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
