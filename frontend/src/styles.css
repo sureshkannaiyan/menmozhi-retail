@@ -3047,3 +3047,61 @@ body { overflow-x: hidden; }
  .workspace-toast{top:10px!important;min-height:50px!important;padding:9px 10px!important;border-radius:13px!important}
  .workspace-toast-message{font-size:12px!important}
 }
+
+
+/* Product images always fit the available frame without cropping portrait assets. */
+.tryon-pro .tryon-product-mini-list>button>span{
+ display:grid!important;place-items:center!important;overflow:hidden!important;
+}
+.tryon-pro .tryon-product-rail img,
+.tryon-pro .tryon-product-mini-list img,
+.tryon-pro .tryon-product-strip img,
+.tryon-pro .tryon-product-tile-image img,
+.tryon-pro .tryon-output-tile>img,
+.tryon-pro .tryon-capture-thumb img,
+.tryon-pro .tryon-history-thumb img{
+ display:block!important;max-width:100%!important;max-height:100%!important;
+ object-fit:contain!important;object-position:center center!important;
+}
+.tryon-pro .tryon-product-mini-list img{
+ width:100%!important;height:100%!important;background:#fff!important;
+}
+.tryon-pro .tryon-output-tile>img{
+ width:100%!important;height:clamp(125px,22vh,280px)!important;
+ border-radius:9px!important;background:#e9f2fb!important;
+}
+.tryon-pro .tryon-output-grid.single-view .tryon-output-tile>img{
+ height:clamp(220px,42vh,520px)!important;object-fit:contain!important;
+}
+.tryon-pro .tryon-capture-thumb img,
+.tryon-pro .tryon-history-thumb img{background:#edf4fb!important}
+
+/* Dock the regular Try-On action within the scroll viewport like the kiosk CTA. */
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main{overflow:visible!important}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-pro-main form{overflow:visible!important}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-submit-dock{
+ position:sticky!important;bottom:max(8px,env(safe-area-inset-bottom))!important;
+ z-index:120!important;display:block!important;width:100%!important;
+ margin:0!important;padding:8px!important;border:1px solid rgba(157,205,255,.9)!important;
+ border-radius:23px!important;
+ background:linear-gradient(155deg,rgba(244,250,255,.92),rgba(220,237,255,.88))!important;
+ box-shadow:0 12px 30px rgba(0,30,110,.23),inset 0 1px 0 rgba(255,255,255,.94)!important;
+ backdrop-filter:blur(14px)!important;-webkit-backdrop-filter:blur(14px)!important;
+}
+.tryon-pro:not(.tryon-kiosk-mode) .tryon-submit-dock .tryon-submit-btn{
+ width:100%!important;min-height:58px!important;max-height:none!important;
+ margin:0!important;border-radius:17px!important;font-size:clamp(17px,1.6vw,23px)!important;
+}
+.tryon-pro:not(.tryon-kiosk-mode){padding-bottom:calc(76px + env(safe-area-inset-bottom))!important}
+@media(max-width:760px){
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-submit-dock{padding:6px!important;border-radius:18px!important}
+ .tryon-pro:not(.tryon-kiosk-mode) .tryon-submit-dock .tryon-submit-btn{min-height:54px!important;font-size:17px!important}
+}
+
+/* Fixed translucent return control remains reachable while the page scrolls. */
+.tryon-home-shortcut{
+ width:40px!important;height:40px!important;min-width:40px!important;
+ background:rgba(255,255,255,.13)!important;border-color:rgba(192,232,255,.72)!important;
+ box-shadow:0 4px 14px rgba(3,33,94,.18)!important;
+}
+.tryon-home-shortcut:hover{background:rgba(255,255,255,.24)!important}
