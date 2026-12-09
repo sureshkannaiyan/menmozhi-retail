@@ -5,7 +5,7 @@ from uuid import uuid4
 import hashlib, hmac, json, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, exists
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -32,6 +32,33 @@ def shopper_user(user:User=Depends(current_user)):
  return user
 CENT=Decimal('0.01')
 def money(v): return Decimal(str(v)).quantize(CENT,rounding=ROUND_HALF_UP)
+
+
+def inventory_variant_bucket_id(variant_id, has_variant_inventory):
+ """Use per-variant stock when configured; otherwise use the product's shared stock."""
+ return variant_id if variant_id and has_variant_inventory else None
+
+
+def effective_inventory_variant_id(db, product_id, variant_id, preferred_branch_id=None):
+ """Resolve the stock bucket used by catalogue, cart and checkout.
+
+ Older product creation saved opening stock against the base product before
+ colour/size variants existed. Treat that quantity as shared only when there
+ are no variant-specific inventory rows in the eligible branch scope.
+ """
+ if not variant_id:
+  return None
+ conditions = [
+  Inventory.product_id == product_id,
+  Inventory.variant_id.is_not(None),
+ ]
+ if preferred_branch_id:
+  conditions.append(Inventory.branch_id == preferred_branch_id)
+ else:
+  active_branch_ids = select(Branch.id).where(Branch.is_active.is_(True))
+  conditions.append(or_(Inventory.branch_id.is_(None), Inventory.branch_id.in_(active_branch_ids)))
+ has_variant_inventory = bool(db.scalar(select(exists().where(*conditions))))
+ return inventory_variant_bucket_id(variant_id, has_variant_inventory)
 def address_dict(a): return {k:getattr(a,k) for k in ['id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default']}
 def order_dict(o,db):
  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==o.id)).all()
@@ -60,7 +87,7 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
-def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
+def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None,planned_allocations=None):
  """Lock and allocate a requested quantity across active branch stock rows."""
  query=select(Inventory).where(
   Inventory.product_id==product_id,
@@ -77,13 +104,16 @@ def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferr
  rows=db.scalars(query.order_by(Inventory.branch_id.asc(),Inventory.updated_at.desc()).with_for_update()).all()
  remaining=int(quantity)
  allocations=[]
+ planned_allocations = planned_allocations if planned_allocations is not None else {}
  for inventory in rows:
-  available=max(0,int(inventory.quantity or 0)-int(inventory.reserved_quantity or 0))
+  already_planned=int(planned_allocations.get(inventory.id,0))
+  available=max(0,int(inventory.quantity or 0)-int(inventory.reserved_quantity or 0)-already_planned)
   if not available:
    continue
   take=min(remaining,available)
   if take:
    allocations.append((inventory,take))
+   planned_allocations[inventory.id]=already_planned+take
    remaining-=take
   if remaining==0:
    break
@@ -155,14 +185,16 @@ def get_cart(db,user_id):
   p=db.get(Product,row.product_id); v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
   if not p or not p.is_published or p.status!='approved' or p.is_archived: continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
+  inventory_variant_id=effective_inventory_variant_id(db,p.id,row.variant_id)
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
-   Inventory.product_id==p.id,Inventory.variant_id==row.variant_id,
+   Inventory.product_id==p.id,Inventory.variant_id==inventory_variant_id,
    or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
   )
   stock=int(db.scalar(stockq) or 0)
+  stock_is_shared=bool(v and inventory_variant_id is None)
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))
-  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'price':str(price),'quantity':row.quantity,'stock':stock,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
+  out.append({'id':row.id,'product_id':p.id,'variant_id':row.variant_id,'sku':v.sku if v else p.sku,'name':p.name,'variant_name':v.name if v else None,'variant_attributes':dict(v.attributes or {}) if v else {},'price':str(price),'quantity':row.quantity,'stock':stock,'stock_is_shared':stock_is_shared,'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image})
  return out
 
 @router.get('/config')
@@ -321,7 +353,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  seller_ids={p.retailer_id for p in cart_products.values() if p.retailer_id}
  if len(seller_ids)>1: raise HTTPException(409,'Your cart contains products from multiple retailers. Checkout one retailer at a time.')
  seller_id=next(iter(seller_ids),None)
- db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
+ db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id'); planned_inventory_allocations={}
  if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
   raise HTTPException(400,'Select an active delivery branch')
  for ci in cart:
@@ -332,7 +364,11 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   if method=='cod' and not bool(p.cod_enabled): raise HTTPException(400,f'Cash on Delivery is disabled for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   try:
-   allocations=allocate_inventory_across_branches(db,p.id,ci.variant_id,ci.quantity,preferred_branch_id)
+   inventory_variant_id=effective_inventory_variant_id(db,p.id,ci.variant_id,preferred_branch_id)
+   allocations=allocate_inventory_across_branches(
+    db,p.id,inventory_variant_id,ci.quantity,preferred_branch_id,
+    planned_allocations=planned_inventory_allocations,
+   )
   except HTTPException as exc:
    if exc.status_code==409:
     raise HTTPException(409,f'Insufficient stock for {p.name} across available branches; update the quantity or remove this item')
