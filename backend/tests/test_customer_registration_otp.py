@@ -5,13 +5,45 @@ from unittest.mock import Mock, patch
 
 from fastapi import HTTPException
 
-from app.api import routes
+from app.api import routes, commerce
 
 
 class CustomerRegistrationOtpTests(unittest.TestCase):
     def setUp(self):
         self.db = Mock()
         self.request = SimpleNamespace(client=SimpleNamespace(host="127.0.0.1"))
+
+    @patch("app.api.routes.issue_otp", side_effect=HTTPException(503, "SMTP unavailable"))
+    @patch("app.api.routes.check_captcha")
+    @patch("app.api.commerce.validate_registration_photo_consents", return_value=(True, True))
+    @patch("app.core.security.hash_password", return_value="hashed-password")
+    @patch("app.core.security.validate_password_strength", return_value=True)
+    def test_registration_keeps_account_in_verification_flow_when_smtp_fails(
+        self, _password_strength, _hash_password, _consents, _captcha, _issue_otp
+    ):
+        self.db.scalar.side_effect = [None, SimpleNamespace(id="customer-role")]
+        request = SimpleNamespace(
+            client=SimpleNamespace(host="127.0.0.1"),
+            headers={"user-agent": "OTP test"},
+        )
+        payload = {
+            "email": "customer@example.com",
+            "full_name": "Customer Example",
+            "password": "StrongPassword123!",
+            "phone": "9876543210",
+            "captcha_id": "captcha-id",
+            "captcha_answer": "8",
+            "ai_photo_processing_consent": True,
+            "photo_server_storage_consent": True,
+        }
+
+        result = commerce.customer_register(payload, request, self.db)
+
+        self.assertTrue(result["created"])
+        self.assertEqual(result["verification"]["delivery_status"], "failed")
+        self.assertEqual(result["verification"]["resend_after_seconds"], 0)
+        self.db.commit.assert_called_once()
+        self.db.rollback.assert_called_once()
 
     @patch("app.api.routes.send_email", return_value=True)
     @patch("app.api.routes.secrets.randbelow", return_value=123456)
