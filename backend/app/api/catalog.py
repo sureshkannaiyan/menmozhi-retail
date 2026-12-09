@@ -3,6 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
+from fastapi.responses import FileResponse
 from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -336,6 +337,25 @@ def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Ses
         for img in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)).all(): img.is_primary=False
     img=ProductImage(product_id=p.id,**data.model_dump());db.add(img);db.commit();db.refresh(img);return {'id':img.id,'image_url':img.image_url,'is_primary':img.is_primary}
 
+@router.get('/media/products/{filename}', include_in_schema=False)
+def serve_product_image(filename:str):
+    # Filenames are generated UUIDs; never allow directory traversal.
+    if Path(filename).name!=filename or Path(filename).suffix.lower() not in {'.jpg','.png','.webp'}:
+        raise HTTPException(404,'Product image not found')
+    root=PRODUCT_UPLOADS.resolve()
+    image_path=(root/filename).resolve()
+    if image_path.parent!=root or not image_path.is_file():
+        raise HTTPException(404,'Product image not found')
+    return FileResponse(
+        path=image_path,
+        content_disposition_type='inline',
+        headers={
+            'Cache-Control':'public, max-age=31536000, immutable',
+            'X-Content-Type-Options':'nosniff',
+        },
+    )
+
+
 @router.post('/products/images/upload')
 async def upload_product_image(file:UploadFile=File(...),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db)
@@ -351,7 +371,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
     except Exception: raise HTTPException(400,'Invalid image file')
     base=PRODUCT_UPLOADS;base.mkdir(parents=True,exist_ok=True)
     name=f'{uuid.uuid4().hex}.{allowed[file.content_type]}';(base/name).write_bytes(content)
-    return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(content)}
+    return {'image_url':f"{settings.API_V1_PREFIX.rstrip('/')}/media/products/{name}",'filename':name,'size':len(content)}
 
 @router.post('/products/{product_id}/approval')
 def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
