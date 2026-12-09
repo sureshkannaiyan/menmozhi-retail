@@ -195,6 +195,81 @@ def get_cart(db,user_id):
   })
  return out
 
+@router.get('/config')
+def commerce_config(db:Session=Depends(get_db)):
+ row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
+ cfg=row.value if row else {}
+ profile=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile')); brand=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_branding'))
+ return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile.value if profile else {},'branding':brand.value if brand else {}}
+
+@router.post('/register')
+def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
+ from app.core.security import hash_password, validate_password_strength
+ from datetime import timedelta
+ email=str(data.get('email','')).strip().lower(); full_name=str(data.get('full_name','')).strip(); password=str(data.get('password',''))
+ if not email or '@' not in email or not full_name or not validate_password_strength(password): raise HTTPException(400,'Provide a valid email, full name and strong password (minimum 10 characters with mixed character types)')
+ from app.api.routes import check_captcha
+ check_captcha(db,data.get('captcha_id'),data.get('captcha_answer'))
+ if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
+ try:
+  ai_ok,storage_ok=validate_registration_photo_consents(
+   data.get('ai_photo_processing_consent'),
+   data.get('photo_server_storage_consent'),
+  )
+ except ValueError as error:
+  raise HTTPException(400,str(error))
+ role=db.scalar(select(Role).where(Role.code=='customer'))
+ if not role: raise HTTPException(500,'Customer role is not configured')
+ user=User(email=email,full_name=full_name,password_hash=hash_password(password),role_id=role.id,phone=data.get('phone'),is_active=True,is_verified=False)
+ db.add(user); db.flush()
+ consent=UserPrivacyConsent(
+  user_id=user.id,
+  ai_photo_processing=ai_ok,
+  photo_server_storage=storage_ok,
+  policy_version='2026-12-06-v1',
+  consented_at=datetime.now(timezone.utc),
+  withdrawn_at=None,
+  source='registration',
+  ip_address=(request.client.host if request.client else None),
+  user_agent=request.headers.get('user-agent','')[:1000],
+ )
+ db.add(consent); db.commit()
+ from app.api.routes import issue_otp
+ try:
+  challenge=issue_otp(db,email,'verify_email',request)
+ except HTTPException as error:
+  if error.status_code!=503:
+   raise
+  # The account is already safely created. Keep the customer on the OTP screen
+  # so they can retry delivery with Resend OTP after the mail service is fixed.
+  db.rollback()
+  challenge={
+   'ok':False,
+   'delivery_status':'failed',
+   'message':'Your account was created, but the verification email could not be sent. Please use Resend OTP to try again.',
+   'resend_after_seconds':0,
+  }
+  return {'created':True,'message':challenge['message'],'verification':challenge}
+ return {'created':True,'message':'Account created. Verify your email using the code sent to you.','verification':challenge}
+
+@router.get('/addresses')
+def list_addresses(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ return [address_dict(x) for x in db.scalars(select(CustomerAddress).where(CustomerAddress.user_id==user.id).order_by(CustomerAddress.is_default.desc(),CustomerAddress.created_at.desc())).all()]
+
+@router.post('/addresses')
+def create_address(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ required=['recipient_name','phone','line1','city','state','pincode']
+ if any(not str(data.get(k,'')).strip() for k in required): raise HTTPException(400,'Complete all required address fields')
+ if data.get('is_default'): db.query(CustomerAddress).filter(CustomerAddress.user_id==user.id).update({'is_default':False})
+ a=CustomerAddress(user_id=user.id,label=data.get('label','Home'),recipient_name=data['recipient_name'],phone=data['phone'],line1=data['line1'],line2=data.get('line2'),city=data['city'],state=data['state'],pincode=data['pincode'],country=data.get('country','India'),is_default=bool(data.get('is_default')))
+ db.add(a); db.commit(); db.refresh(a); return address_dict(a)
+
+@router.delete('/addresses/{address_id}')
+def delete_address(address_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
+ if not a: raise HTTPException(404,'Address not found')
+ db.delete(a); db.commit(); return {'deleted':True}
+
 @router.get('/cart')
 def cart_get(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
  items=get_cart(db,user.id); subtotal=sum((money(x['price'])*x['quantity'] for x in items),Decimal('0.00'))
