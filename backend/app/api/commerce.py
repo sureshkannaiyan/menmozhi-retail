@@ -210,7 +210,7 @@ def commerce_config(db:Session=Depends(get_db)):
  return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
- from app.core.security import validate_password_strength
+ from app.core.security import validate_customer_password
  email=str(data.get('email') or '').strip().lower()
  full_name=str(data.get('full_name') or '').strip()
  phone=str(data.get('phone') or '').strip()
@@ -226,7 +226,7 @@ def validate_customer_registration_fields(data):
   raise HTTPException(400,'Enter a valid email address.')
  if not re.fullmatch(r'[0-9+().\-\s]+',phone) or not 7<=len(re.sub(r'\D','',phone))<=15:
   raise HTTPException(400,'Enter a valid phone number containing 7 to 15 digits.')
- if not validate_password_strength(password):
+ if not validate_customer_password(password):
   raise HTTPException(400,'Password must be 8–15 characters and include at least one uppercase letter, one lowercase letter, one number and one special character.')
  if password!=confirm_password:
   raise HTTPException(400,'Password and confirm password do not match.')

@@ -20,6 +20,14 @@ def digest_value(value: str) -> str:
     return hmac.new(settings.SECRET_KEY.encode(), value.encode(), sha256).hexdigest()
 
 def validate_password_strength(password: str) -> bool:
+    """Existing password-reset/staff rule; preserve its 10-character minimum."""
+    return (len(password) >= 10 and any(c.islower() for c in password) and
+            any(c.isupper() for c in password) and any(c.isdigit() for c in password) and
+            any(not c.isalnum() for c in password))
+
+
+def validate_customer_password(password: str) -> bool:
+    """Customer signup policy: 8–15 characters with all required character classes."""
     return (8 <= len(password) <= 15 and any(c.islower() for c in password) and
             any(c.isupper() for c in password) and any(c.isdigit() for c in password) and
             any(not c.isalnum() for c in password))

@@ -18,7 +18,7 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
     @patch("app.api.routes.check_captcha")
     @patch("app.api.commerce.validate_registration_photo_consents", return_value=(True, True))
     @patch("app.core.security.hash_password", return_value="hashed-password")
-    @patch("app.core.security.validate_password_strength", return_value=True)
+    @patch("app.core.security.validate_customer_password", return_value=True)
     def test_registration_keeps_account_in_verification_flow_when_smtp_fails(
         self, _password_strength, _hash_password, _consents, _captcha, _issue_otp
     ):
@@ -72,6 +72,15 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
             commerce.validate_customer_registration_fields(payload)
         self.assertEqual(raised.exception.status_code, 400)
         self.assertIn("do not match", raised.exception.detail)
+
+    def test_customer_password_accepts_only_8_to_15_with_required_classes(self):
+        from app.core.security import validate_customer_password, validate_password_strength
+
+        self.assertTrue(validate_customer_password("Strong1!a"))
+        self.assertFalse(validate_customer_password("Short1!"))
+        self.assertFalse(validate_customer_password("LongPassword123!"))
+        self.assertTrue(validate_password_strength("StrongPassword123!"))
+        self.assertFalse(validate_password_strength("Strong1!a"))
 
     def test_captcha_accepts_localized_decimal_digits(self):
         challenge = SimpleNamespace(
