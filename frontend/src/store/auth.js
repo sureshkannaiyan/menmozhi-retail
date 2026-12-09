@@ -8,8 +8,9 @@ const volatileStorage = new Map();
 function safeStorageGet(key){
  try{
   const value=window.localStorage.getItem(key);
-  if(value!==null){volatileStorage.set(key,value);return value;}
-  return volatileStorage.has(key)?volatileStorage.get(key):null;
+  if(value===null){volatileStorage.delete(key);return null;}
+  volatileStorage.set(key,value);
+  return value;
  }catch{
   return volatileStorage.has(key)?volatileStorage.get(key):null;
  }
