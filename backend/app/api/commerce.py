@@ -674,19 +674,26 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
    return {'received':True,'matched':False}
   refund.gateway_refund_id=refund.gateway_refund_id or gateway_refund
   refund.status='processed' if event_type=='refund.processed' else 'failed'
+  refund.processed_at=datetime.now(timezone.utc) if refund.status=='processed' else None
   db.flush()
-  processed_total=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id,RetailRefund.status=='processed')) or Decimal('0')
-  previous_status=order.status
+  processed_total=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(
+   RetailRefund.payment_id==pay.id,RetailRefund.status=='processed'
+  )) or Decimal('0')
+  previous_payment_status=order.payment_status
   if processed_total>=Decimal(str(pay.amount)):
-   pay.status='refunded'; order.payment_status='refunded'; order.status='refunded'
+   pay.status='refunded'
+   order.payment_status='refunded'
   elif processed_total>0:
-   pay.status='partially_refunded'; order.payment_status='partially_refunded'
-   if order.status=='refunded': order.status='confirmed'
+   pay.status='partially_refunded'
+   order.payment_status='partially_refunded'
   elif event_type=='refund.failed':
-   pay.status='captured'; order.payment_status='paid'
-   if order.status=='refund_pending': order.status='confirmed'
-  if order.status!=previous_status:
-   append_order_status(db,order,None,order.status,f'Razorpay refund event {event_type}; status changed from {previous_status} to {order.status}',previous_status=previous_status)
+   pay.status='captured'
+   order.payment_status='paid'
+  append_order_status(
+   db,order,None,'refund_'+refund.status,
+   f'Razorpay refund event {event_type}; refund {refund.id} is {refund.status}.',
+   previous_status='payment_'+previous_payment_status,
+  )
   db.commit()
   finish_webhook(db,ledger,'processed')
   return {'received':True,'matched':True,'refund_status':refund.status}
@@ -858,14 +865,13 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   address=order.address_snapshot or {}
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
-  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+  rows.append([
+   order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
-   order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
- headers=['Order number','Created at (UTC)','Customer','Email','Phone','Items','Units','Subtotal','Discount','Tax','Shipping','Total','Currency','Payment method','Payment status','Fulfilment status','Retailer ID','Branch ID','Delivery address','Customer instructions']
- data=make_orders_xlsx(headers,rows)
- stamp=datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
- return StreamingResponse(BytesIO(data),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+   order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
+   order.buyer_gstin or '',order.buyer_gst_name or '',bool(order.buyer_gst_requested)
+  ])
   headers={'Content-Disposition':f'attachment; filename="retail-orders-{stamp}.xlsx"'})
 
 @router.patch('/admin/orders/{order_id}')
