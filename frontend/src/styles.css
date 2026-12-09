@@ -3006,3 +3006,44 @@ body { overflow-x: hidden; }
  animation:none!important;
  transition:none!important;
 }
+
+/* Product/catalogue success and error messages use a floating popup toast. */
+.workspace-toast{
+ position:fixed!important;top:16px!important;left:50%!important;
+ transform:translateX(-50%)!important;z-index:1800!important;
+ display:flex!important;align-items:center!important;gap:11px!important;
+ width:min(620px,calc(100vw - 28px))!important;min-height:54px!important;
+ padding:11px 13px!important;border:1px solid #c8def6!important;
+ border-radius:15px!important;background:rgba(239,247,255,.98)!important;
+ color:#1b4b7b!important;box-shadow:0 12px 36px rgba(17,48,84,.2)!important;
+ backdrop-filter:blur(16px)!important;-webkit-backdrop-filter:blur(16px)!important;
+ animation:workspace-toast-in .18s ease-out both!important;
+}
+.workspace-toast.is-error{
+ border-color:#f2bcc2!important;background:rgba(255,241,242,.98)!important;color:#a22b3d!important
+}
+.workspace-toast.is-success{
+ border-color:#bce7d2!important;background:rgba(237,252,245,.98)!important;color:#176b4d!important
+}
+.workspace-toast-icon{
+ flex:0 0 30px!important;width:30px!important;height:30px!important;
+ display:grid!important;place-items:center!important;border-radius:50%!important;
+ background:#dcecff!important;color:#1768bd!important
+}
+.workspace-toast.is-error .workspace-toast-icon{background:#ffe0e4!important;color:#b83148!important}
+.workspace-toast.is-success .workspace-toast-icon{background:#d6f5e5!important;color:#12845a!important}
+.workspace-toast-message{flex:1!important;min-width:0!important;font-size:14px!important;font-weight:700!important;line-height:1.35!important}
+.workspace-toast-dismiss{
+ flex:0 0 32px!important;width:32px!important;height:32px!important;
+ display:grid!important;place-items:center!important;border:0!important;border-radius:9px!important;
+ background:transparent!important;color:inherit!important;opacity:.78!important
+}
+.workspace-toast-dismiss:hover{background:rgba(40,75,110,.09)!important;opacity:1!important}
+@keyframes workspace-toast-in{
+ from{opacity:0;transform:translate(-50%,-8px)}
+ to{opacity:1;transform:translate(-50%,0)}
+}
+@media(max-width:650px){
+ .workspace-toast{top:10px!important;min-height:50px!important;padding:9px 10px!important;border-radius:13px!important}
+ .workspace-toast-message{font-size:12px!important}
+}
