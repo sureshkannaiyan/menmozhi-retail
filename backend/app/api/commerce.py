@@ -5,7 +5,7 @@ from uuid import uuid4
 import hashlib, hmac, json, re, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, exists
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -68,6 +68,11 @@ def has_variant_inventory(db,product_id,variant_id):
   )
  )
  return bool(db.scalar(select(tracked)))
+
+def cod_is_available(commerce_settings,product):
+ settings_data=commerce_settings if isinstance(commerce_settings,dict) else {}
+ retailer_enabled=bool(settings_data.get('cod_enabled',settings.COD_ENABLED))
+ return retailer_enabled and bool(getattr(product,'cod_enabled',False))
 
 
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
@@ -369,7 +374,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  method=str(data.get('payment_method','razorpay')).lower()
  if method not in ('razorpay','cod'): raise HTTPException(400,'Unsupported payment method')
  settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
- commerce=settings_row.value if settings_row else {}
+ commerce=settings_row.value if settings_row and isinstance(settings_row.value,dict) else {}
  cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
  if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled')
  notes=str(data.get('notes') or '').strip() or None
@@ -391,7 +396,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
   if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
   if seller_id and p.retailer_id not in (seller_id,None): raise HTTPException(409,'Cart products must belong to one retailer')
-  if method=='cod' and not bool(p.cod_enabled): raise HTTPException(400,f'Cash on Delivery is disabled for {p.name}')
+  if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   try:
    allocations=allocate_inventory_across_branches(db,p.id,ci.variant_id,ci.quantity,preferred_branch_id)
