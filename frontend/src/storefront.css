@@ -816,3 +816,27 @@
  .shop-categories button{min-height:40px!important;padding:9px 15px!important;font-size:12px!important}
  .shop-categories button span{display:inline!important}
 }
+
+
+/* Show the complete product photo instead of cropping tall gallery images. */
+.product-photo img,.detail-thumbs img,.cart-line img,.checkout-summary-photo img{
+ object-fit:contain!important;object-position:center center!important;
+ background:#f5f8fc!important;
+}
+.product-photo img{padding:7px!important}
+.detail-thumbs img{padding:3px!important}
+
+/* Back-to-collections remains as a translucent floating icon while scrolling. */
+.back-shop-floating{
+ position:fixed!important;left:max(12px,env(safe-area-inset-left))!important;
+ top:50%!important;transform:translateY(-50%)!important;z-index:5000!important;
+ display:grid!important;place-items:center!important;width:44px!important;height:44px!important;
+ padding:0!important;margin:0!important;border:1px solid rgba(135,190,238,.62)!important;
+ border-radius:50%!important;background:rgba(255,255,255,.28)!important;
+ color:#1d5797!important;box-shadow:0 5px 18px rgba(21,61,111,.15)!important;
+ backdrop-filter:blur(12px)!important;-webkit-backdrop-filter:blur(12px)!important;
+}
+.back-shop-floating:hover{background:rgba(255,255,255,.5)!important}
+@media(max-width:650px){
+ .back-shop-floating{left:max(8px,env(safe-area-inset-left))!important;width:40px!important;height:40px!important}
+}
