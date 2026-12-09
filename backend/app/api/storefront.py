@@ -32,7 +32,8 @@ def product_payload(p, db, branch_id=None):
         vstock=int(db.scalar(vq) or 0)
         stock_is_shared=inventory_variant_id is None
         variant_payload.append({"id":v.id,"sku":v.sku,"name":v.name,"attributes":v.attributes or {},"selling_price":str(v.selling_price) if v.selling_price is not None else None,"image_url":v.image_url,"stock":vstock,"in_stock":vstock>0,"stock_is_shared":stock_is_shared})
-    return {"id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,"brand":p.brand,"description":p.description,"attributes":p.attributes or {},"selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),"currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,"stock":stock,"in_stock":stock>0,"stock_status":"in_stock" if stock>0 else "out_of_stock","images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],"variants":variant_payload}
+    product_in_stock=any(item["in_stock"] for item in variant_payload) if variant_payload else stock>0
+    return {"id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,"brand":p.brand,"description":p.description,"attributes":p.attributes or {},"selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),"currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,"stock":stock,"in_stock":product_in_stock,"stock_status":"in_stock" if product_in_stock else "out_of_stock","images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],"variants":variant_payload}
 
 @router.get('/config')
 def storefront_config(db:Session=Depends(get_db)):
