@@ -48,7 +48,7 @@ app = FastAPI(title=settings.APP_NAME, version="0.2.0", lifespan=lifespan,
 
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_list,
                    allow_credentials=True, allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
-                   allow_headers=["Authorization","Content-Type","Idempotency-Key","X-Request-ID"])
+                   allow_headers=["Authorization","Content-Type","Idempotency-Key","X-Request-ID","X-Session-ID","X-Device-Type","X-Device-Mode","X-Device-Name"])
 
 @app.middleware("http")
 async def security_observability(request: Request, call_next):
