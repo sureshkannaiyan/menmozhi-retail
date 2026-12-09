@@ -372,7 +372,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
     except Exception: raise HTTPException(400,'Invalid image file')
     base=PRODUCT_UPLOADS;base.mkdir(parents=True,exist_ok=True)
     name=f'{uuid.uuid4().hex}.{allowed[file.content_type]}';(base/name).write_bytes(content)
-    return {'image_url':f"{settings.API_V1_PREFIX.rstrip('/')}/media/products/{name}",'filename':name,'size':len(content)}
+    return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(content)}
 
 @router.post('/products/{product_id}/approval')
 def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
