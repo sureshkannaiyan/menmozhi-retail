@@ -60,20 +60,24 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
-def product_uses_variant_inventory(db,product_id):
- """Return True once any stock row is assigned to a product variant."""
- return db.scalar(
-  select(Inventory.id).where(
-   Inventory.product_id==product_id,
-   Inventory.variant_id.is_not(None),
-  ).limit(1)
- ) is not None
+def product_uses_variant_inventory(db,product_id,branch_id=None):
+ """Return True when variant stock exists in the shopper's eligible stock scope."""
+ query=select(Inventory.id).where(
+  Inventory.product_id==product_id,
+  Inventory.variant_id.is_not(None),
+ )
+ if branch_id:
+  query=query.where(or_(Inventory.branch_id==branch_id,Inventory.branch_id.is_(None)))
+ else:
+  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+  query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids)))
+ return db.scalar(query.limit(1)) is not None
 
 
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
  """Reserve either a variant's own stock or the product's single shared stock pool."""
  effective_variant_id=variant_id
- if variant_id and not product_uses_variant_inventory(db,product_id):
+ if variant_id and not product_uses_variant_inventory(db,product_id,preferred_branch_id):
   # Product-level opening stock is a shared pool, not multiplied by each size/colour.
   effective_variant_id=None
  query=select(Inventory).where(

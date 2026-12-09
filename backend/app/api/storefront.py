@@ -21,7 +21,7 @@ def storefront_manage_access(user:User=Depends(current_user),db:Session=Depends(
 def product_payload(p, db, branch_id=None):
     images=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order, ProductImage.created_at)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id, ProductVariant.is_active.is_(True))).all()
-    uses_variant_stock=product_uses_variant_inventory(db,p.id)
+    uses_variant_stock=product_uses_variant_inventory(db,p.id,branch_id)
     if branch_id:
         branch_scope=or_(Inventory.branch_id==branch_id,Inventory.branch_id.is_(None))
     else:
@@ -99,7 +99,7 @@ def storefront_products(q:str|None=None,category_id:str|None=None,brand:str|None
             active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
             branch_scope=or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
         variant_stock_configured=exists(select(Inventory.id).where(
-            Inventory.product_id==Product.id,Inventory.variant_id.is_not(None)
+            Inventory.product_id==Product.id,Inventory.variant_id.is_not(None),branch_scope
         ))
         variant_available=exists(select(Inventory.id).where(
             Inventory.product_id==Product.id,Inventory.variant_id.is_not(None),
