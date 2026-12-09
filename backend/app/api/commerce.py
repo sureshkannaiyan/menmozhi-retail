@@ -872,7 +872,20 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
    order.buyer_gstin or '',order.buyer_gst_name or '',bool(order.buyer_gst_requested)
   ])
-  headers={'Content-Disposition':f'attachment; filename="retail-orders-{stamp}.xlsx"'})
+ headers=[
+  'Order number','Created at (UTC)','Customer','Email','Phone','Items','Units',
+  'Subtotal','Discount','Tax','Shipping','Total','Currency','Payment method',
+  'Payment status','Fulfilment status','Retailer ID','Branch ID','Delivery address',
+  'Customer instructions','Buyer GSTIN','GST billing name','GST invoice requested'
+ ]
+ data=make_orders_xlsx(headers,rows)
+ stamp=datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+ return StreamingResponse(
+  BytesIO(data),
+  media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  headers={'Content-Disposition':f'attachment; filename="retail-orders-{stamp}.xlsx"'}
+)
+
 
 @router.patch('/admin/orders/{order_id}')
 def update_order(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
