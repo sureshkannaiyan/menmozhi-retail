@@ -318,7 +318,7 @@ def live_ops(user:User=Depends(allow_roles('admin','super_admin')),db:Session=De
     rows=db.execute(select(UserSession,User).join(User).where(UserSession.revoked_at.is_(None),UserSession.expires_at>datetime.now(timezone.utc),UserSession.last_seen_at>cutoff).order_by(UserSession.last_seen_at.desc())).all()
     return [{"session_id":s.id,"user_id":u.id,"name":u.full_name,"email":u.email,"role":u.role.code,"device":s.device,"ip":s.ip_address,"last_seen_at":s.last_seen_at} for s,u in rows]
 def require_account_view(db:Session,user:User):
-    if user.role.code in ('admin','end_user','super_admin') or has_permission(db,user,'user.view'):
+    if user.role.code in ('admin','super_admin') or has_permission(db,user,'user.view'):
         return
     raise HTTPException(403,'Missing permission: user.view')
 
@@ -345,27 +345,107 @@ def list_roles(user:User=Depends(current_user),db:Session=Depends(get_db)):
 def account_in_retailer_scope(db:Session,retailer:User,target:User):
     if retailer.role.code=='super_admin':
         return True
+    tenant_id=retailer.retailer_id or retailer.parent_user_id or retailer.id
     if target.id==retailer.id:
         return True
     if target.role.code=='super_admin':
         return False
-    return retailer.role.code in ('admin','end_user')
+
+    # The retailer's own tenant account is visible to its staff. A retailer can
+    # also see retailer accounts it directly created, but not other tenants.
+    if target.role.code=='admin':
+        if target.id==tenant_id:
+            return True
+        return retailer.role.code=='admin' and target.parent_user_id==retailer.id
+
+    viewer_branches=set()
+    if retailer.role.code=='end_user':
+        viewer_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==retailer.id)).all())
+    if target.role.code=='end_user':
+        target_tenant=target.retailer_id or target.parent_user_id
+        if target_tenant!=tenant_id and target.parent_user_id!=tenant_id and target.retailer_id!=tenant_id:
+            return False
+        if retailer.role.code=='end_user' and viewer_branches:
+            target_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(
+                UserBranchAccess.user_id==target.id,UserBranchAccess.branch_id.in_(viewer_branches)
+            )).all())
+            return bool(target_branches)
+        return True
+
+    if target.role.code!='customer':
+        return False
+    order_query=select(RetailOrder.id).where(
+        RetailOrder.user_id==target.id,
+        or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None)),
+    )
+    if retailer.role.code=='end_user' and viewer_branches:
+        order_query=order_query.where(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(viewer_branches)))
+    if db.scalar(order_query.limit(1)):
+        return True
+    if retailer.role.code=='end_user' and viewer_branches:
+        return False
+    if target.parent_user_id in (retailer.id,tenant_id) or target.retailer_id==tenant_id:
+        return True
+    carted=db.scalar(
+        select(ShoppingCartItem.id)
+        .join(Product,Product.id==ShoppingCartItem.product_id)
+        .where(
+            ShoppingCartItem.user_id==target.id,
+            or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)),
+        )
+        .limit(1)
+    )
+    return bool(carted)
 
 
 def build_account_list_query(db:Session,user:User):
     user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
-
-    # Super Admin's directory is global and includes every account role.
-    if user.role.code=='super_admin':
+    if user.role.code not in ('admin','end_user'):
         return user_query
 
-    # Retailers and staff can view the global account directory, but Super
-    # Admin accounts are intentionally excluded from non-Super-Admin views.
-    if user.role.code in ('admin','end_user'):
-        return user_query.where(User.role.has(Role.code!='super_admin'))
+    tenant_id=user.retailer_id or user.parent_user_id or user.id
+    is_staff=user.role.code=='end_user'
+    branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all()) if is_staff else []
 
-    # Other roles do not receive the account directory.
-    return user_query.where(User.id==user.id)
+    shared_or_tenant_order=or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))
+    customer_orders=select(RetailOrder.user_id).where(shared_or_tenant_order)
+    if is_staff and branch_ids:
+        customer_orders=customer_orders.where(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+    customer_carts=(select(ShoppingCartItem.user_id)
+        .join(Product,Product.id==ShoppingCartItem.product_id)
+        .where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None))))
+
+    if is_staff:
+        scoped_retailers=and_(User.role.has(Role.code=='admin'),User.id==tenant_id)
+        if branch_ids:
+            scoped_staff=and_(
+                User.role.has(Role.code=='end_user'),User.id!=user.id,
+                or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id),
+                User.id.in_(select(UserBranchAccess.user_id).where(UserBranchAccess.branch_id.in_(branch_ids)))
+            )
+            scoped_customers=and_(User.role.has(Role.code=='customer'),User.id.in_(customer_orders))
+        else:
+            scoped_staff=and_(
+                User.role.has(Role.code=='end_user'),User.id!=user.id,
+                or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id)
+            )
+            scoped_customers=and_(User.role.has(Role.code=='customer'),
+                or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.parent_user_id==tenant_id,
+                    User.id.in_(customer_orders),User.id.in_(customer_carts)))
+    else:
+        scoped_retailers=and_(
+            User.role.has(Role.code=='admin'),
+            or_(User.id==tenant_id,User.parent_user_id==user.id)
+        )
+        scoped_staff=and_(
+            User.role.has(Role.code=='end_user'),
+            or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id)
+        )
+        scoped_customers=and_(User.role.has(Role.code=='customer'),
+            or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.parent_user_id==tenant_id,
+                User.id.in_(customer_orders),User.id.in_(customer_carts)))
+
+    return user_query.where(or_(scoped_retailers,scoped_staff,scoped_customers))
 
 
 @router.get('/users')

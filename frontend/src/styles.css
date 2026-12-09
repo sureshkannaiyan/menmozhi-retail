@@ -3314,9 +3314,3 @@ body { overflow-x: hidden; }
 .audit-log-table details pre{max-width:430px;max-height:250px;overflow:auto;margin:8px 0 0;padding:9px;border-radius:8px;background:#f4f7fc;font-size:9px;white-space:pre-wrap}
 @media(max-width:760px){.audit-logs-workspace .audit-log-filters{grid-template-columns:repeat(2,minmax(0,1fr))}.audit-log-search{grid-column:1/-1}}
 @media(max-width:420px){.audit-logs-workspace .audit-log-filters{grid-template-columns:1fr}.audit-log-search{grid-column:auto}}
-
-
-/* Analytics & Billing KPI values: contain long numbers inside their metric cards. */
-.metric-card{min-width:0;max-width:100%}
-.metric-card .metric-title{min-width:0;max-width:100%;overflow-wrap:anywhere}
-.metric-card .metric-value{display:block;width:100%;min-width:0;max-width:100%;font-size:clamp(16px,2vw,26px);line-height:1.18;letter-spacing:-.45px;white-space:normal;overflow-wrap:anywhere;word-break:normal;font-variant-numeric:tabular-nums}
