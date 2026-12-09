@@ -4,7 +4,7 @@ import {RefreshCw,FileSpreadsheet,Clock3,Info,CheckCircle2,Download} from 'lucid
 import Pagination from './Pagination';
 
 const FULFILMENT_STATUSES=[
- 'confirmed','processing','packed','ready_for_pickup','shipped','in_transit',
+ 'processing','packed','ready_for_pickup','shipped','in_transit',
  'delivered','collected','cancelled'
 ];
 const label=value=>String(value||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
@@ -153,7 +153,7 @@ export default function OrdersWorkspace(){
        {FULFILMENT_STATUSES.filter(value=>value!==order.status).map(value=><option key={value} value={value}>{label(value)}</option>)}
       </select></td>
       <td><div className="d-flex flex-wrap gap-1">
-       {order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Mark paid</button>}
+       {order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
        {order.payment_method==='razorpay'&&order.payment_status==='paid'&&order.status!=='refunded'&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
        <button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(order)} title="View order history"><Clock3 size={14}/></button>
       </div></td>
@@ -179,14 +179,14 @@ export default function OrdersWorkspace(){
   </div>}
   {dialog&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}>
    <section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="order-payment-title">
-    <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT CONFIRMATION</span><h5 id="order-payment-title">{dialog.order.payment_method==='cod'?'Confirm collection':'Confirm payment'}</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT CONFIRMATION</span><h5 id="order-payment-title">Confirm collection</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
     <form onSubmit={submitPayment}>
      <div className="mm-confirm-box">Confirm that you received <b>₹{dialog.order.total}</b> from the customer. The order will be marked paid and the action will be logged.</div>
      <label className="form-label mt-3">Payment reference (optional)</label>
      <input className="form-control mb-3" maxLength={120} placeholder="Receipt or transaction reference" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/>
      <label className="form-label">Note (optional)</label>
      <textarea className="form-control" rows="2" maxLength={500} placeholder="Add a short note" value={paymentNote} onChange={e=>setPaymentNote(e.target.value)}/>
-     <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Saving…':dialog.order.payment_method==='cod'?'Confirm Collection':'Confirm Payment'}</button></div>
+     <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Saving…':'Confirm Collection'}</button></div>
     </form>
    </section>
   </div>}

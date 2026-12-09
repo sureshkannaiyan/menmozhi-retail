@@ -835,7 +835,7 @@ def update_order(order_id:str,data:dict,user:User=Depends(notification_access),d
  require_order_management(db,user)
  o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
  if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
- new=data.get('status'); allowed={'processing','packed','shipped','in_transit','delivered','cancelled'}
+ new=data.get('status'); allowed={'processing','packed','ready_for_pickup','shipped','in_transit','delivered','collected','cancelled'}
  if new not in allowed: raise HTTPException(400,'Invalid order status')
  if new=='cancelled' and o.payment_status=='paid': raise HTTPException(409,'Paid orders require the refund workflow before cancellation')
  if new=='cancelled':
@@ -853,7 +853,7 @@ def settle_cod_payment(order_id:str,data:dict,user:User=Depends(notification_acc
  require_order_management(db,user)
  o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
  if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
- if o.payment_status!='pending': raise HTTPException(409,'Only orders with pending payment can be marked paid')
+ if o.payment_method!='cod' or o.payment_status!='pending': raise HTTPException(409,'Only unpaid Cash on Delivery orders can be marked paid here')
  if data.get('payment_status')!='paid': raise HTTPException(400,'Set payment_status to paid after confirming receipt')
  note=str(data.get('note') or '').strip()
  reference=str(data.get('reference') or '').strip()
