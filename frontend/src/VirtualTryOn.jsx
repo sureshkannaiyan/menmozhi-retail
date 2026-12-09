@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
-import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal} from 'lucide-react';
+import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,ArrowLeft,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
 const MAX=12*1024*1024;
@@ -404,7 +404,7 @@ export default function VirtualTryOn(){
  const generationBusy=!!job&&['queued','processing'].includes(job.status);
 
  return <main className={kioskMode?'tryon-page kiosk-tryon tryon-pro tryon-kiosk-mode':'tryon-page kiosk-tryon tryon-pro'}>
-  <button type="button" className="tryon-home-shortcut" title="Home" aria-label="Go to home page" onClick={()=>{window.location.href='/'}}><Home size={17}/></button>
+  <button type="button" className="tryon-home-shortcut" title="Back to collections" aria-label="Back to collections" onClick={()=>{window.location.href='/shop'}}><ArrowLeft size={17}/></button>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<section className="tryon-consent-panel"><div className="tryon-consent-symbol"><ShieldCheck size={24}/></div><div className="tryon-consent-copy"><span className="tryon-eyebrow">PHOTO PRIVACY</span><h2>Before we create your look</h2><p>Your selected images are securely sent for processing to create your virtual fitting preview. You can continue without retaining original photos on this retailer server.</p><label><input type="checkbox" checked={processingConsent} onChange={e=>setProcessingConsent(e.target.checked)}/><span><b>I agree to photo processing for Virtual Try-On <em>Required</em></b><small>I understand my photo is processed to generate the requested preview.</small></span></label><label><input type="checkbox" checked={storageConsent} onChange={e=>setStorageConsent(e.target.checked)}/><span><b>Allow retailer to retain my original photos <em>Optional</em></b><small>When unchecked, originals are removed from application storage after processing.</small></span></label><button type="button" className="tryon-consent-accept" onClick={acceptPhotoConsent} disabled={!processingConsent||guestBusy}>{guestBusy?'Saving permission…':'Accept & continue'}</button></div></section>:null}
   <div className="tryon-product-rail" aria-label="Select a catalogue product">
    <div className="tryon-product-rail-title"><b>Choose your product</b><small>{products.length} virtual try-on items</small></div>
@@ -451,7 +451,9 @@ export default function VirtualTryOn(){
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
    {error&&<div className="tryon-error d-flex align-items-center gap-2" role="alert"><AlertCircle size={18}/><span className="flex-grow-1">{String(error)}</span><button type="button" className="btn-close btn-close-white flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
-   <button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button>
+   <div className="tryon-submit-dock">
+    <button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button>
+   </div>
   </form></section>
   <aside className="tryon-pro-side">
    <div className="tryon-pro-card tryon-output-card">

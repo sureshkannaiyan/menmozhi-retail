@@ -8,7 +8,7 @@ from app.models.core import BusinessSetting, Branch
 from app.api.deps import allow_roles, current_user, has_permission
 from app.models.core import User
 from app.core.config import settings
-from app.api.commerce import money
+from app.api.commerce import money, effective_inventory_variant_id
 
 router = APIRouter(prefix="/storefront", tags=["storefront"])
 
@@ -21,16 +21,19 @@ def storefront_manage_access(user:User=Depends(current_user),db:Session=Depends(
 def product_payload(p, db, branch_id=None):
     images=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order, ProductImage.created_at)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id, ProductVariant.is_active.is_(True))).all()
-    stock_query=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)
-    if branch_id: stock_query=stock_query.where(Inventory.branch_id==branch_id)
+    active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+    inventory_scope=Inventory.branch_id==branch_id if branch_id else or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
+    stock_query=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id,inventory_scope)
     stock=int(db.scalar(stock_query) or 0)
     variant_payload=[]
     for v in variants:
-        vq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id,Inventory.variant_id==v.id)
-        if branch_id: vq=vq.where(Inventory.branch_id==branch_id)
+        inventory_variant_id=effective_inventory_variant_id(db,p.id,v.id,branch_id)
+        vq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id,Inventory.variant_id==inventory_variant_id,inventory_scope)
         vstock=int(db.scalar(vq) or 0)
-        variant_payload.append({"id":v.id,"sku":v.sku,"name":v.name,"attributes":v.attributes or {},"selling_price":str(v.selling_price) if v.selling_price is not None else None,"image_url":v.image_url,"stock":vstock,"in_stock":vstock>0})
-    return {"id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,"brand":p.brand,"description":p.description,"attributes":p.attributes or {},"selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),"currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,"stock":stock,"in_stock":stock>0,"stock_status":"in_stock" if stock>0 else "out_of_stock","images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],"variants":variant_payload}
+        stock_is_shared=inventory_variant_id is None
+        variant_payload.append({"id":v.id,"sku":v.sku,"name":v.name,"attributes":v.attributes or {},"selling_price":str(v.selling_price) if v.selling_price is not None else None,"image_url":v.image_url,"stock":vstock,"in_stock":vstock>0,"stock_is_shared":stock_is_shared})
+    product_in_stock=any(item["in_stock"] for item in variant_payload) if variant_payload else stock>0
+    return {"id":p.id,"sku":p.sku,"name":p.name,"category_id":p.category_id,"brand":p.brand,"description":p.description,"attributes":p.attributes or {},"selling_price":str(p.discount_price or p.selling_price),"mrp":str(p.selling_price),"currency":p.currency,"tax_rate":str(p.tax_rate),"vto_eligible":p.vto_eligible,"stock":stock,"in_stock":product_in_stock,"stock_status":"in_stock" if product_in_stock else "out_of_stock","images":[{"id":i.id,"image_url":i.image_url,"alt_text":i.alt_text,"is_primary":i.is_primary} for i in images],"variants":variant_payload}
 
 @router.get('/config')
 def storefront_config(db:Session=Depends(get_db)):
