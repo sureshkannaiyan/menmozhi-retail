@@ -35,16 +35,13 @@ def retailer_owner_id(user):
     )
 
 def require_product_owner(product,user,*,allow_shared_read=False):
-    if user.role.code == "super_admin":
-        return
-    if user.role.code == "customer" and product.status=="approved" and product.is_published:
-        return
-    owner=retailer_owner_id(user)
-    if product.retailer_id == owner and owner:
-        return
-    if allow_shared_read and product.retailer_id is None:
-        return
-    raise HTTPException(404,"Product not found")
+    """Allow shared catalogue access in this single-showroom deployment.
+
+    Route-level permission checks still control who may create, edit, approve,
+    archive, or manage product media. retailer_id remains attribution/commerce
+    metadata; it is not a product visibility boundary for this deployment.
+    """
+    return
 
 def validate_unique_sku(db, sku, *, product_id=None, variant_id=None):
     product_q=select(Product).where(Product.sku==sku)
@@ -144,10 +141,7 @@ def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
     if user.role.code=='customer':
         query=query.where(Product.is_published.is_(True),Product.status=='approved')
-    elif user.role.code != 'super_admin':
-        tenant_id=retailer_owner_id(user)
-        if tenant_id:
-            query=query.where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
+    # Single-showroom deployment: every authorized workspace user shares one catalogue.
     if q:
         term=q.strip()
         if term:
@@ -390,9 +384,7 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
 @router.get('/inventory')
 def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);query=select(Inventory,Product).join(Product,Inventory.product_id==Product.id)
-    if user.role.code != "super_admin":
-        tenant_id=retailer_owner_id(user)
-        if tenant_id: query=query.where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
+    # Product inventory is shared across this single-showroom deployment.
     if scope is not None: query=query.where(or_(Inventory.branch_id.in_(scope),Inventory.branch_id.is_(None)))
     if branch_id:
         if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
@@ -427,9 +419,7 @@ def adjust_stock(data:StockAdjustmentIn,request:Request,user:User=Depends(curren
 @router.get('/inventory/movements')
 def stock_movements(branch_id:str|None=None,product_id:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);q=select(StockMovement)
-    if user.role.code != "super_admin":
-        tenant_id=retailer_owner_id(user)
-        if tenant_id: q=q.join(Product,StockMovement.product_id==Product.id).where(or_(Product.retailer_id==tenant_id,Product.retailer_id.is_(None)))
+    # Stock movement history follows the shared showroom catalogue.
     if scope is not None:q=q.where(or_(StockMovement.branch_id.in_(scope),StockMovement.branch_id.is_(None)))
     if branch_id:
         if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
