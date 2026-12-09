@@ -13,7 +13,7 @@ from rq import Queue
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
-from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder
+from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
@@ -436,9 +436,17 @@ def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_ad
     ).all()
     order_count=0
     last_order=None
+    customer_addresses=[]
     if target.role.code=='customer':
-        order_count=int(db.scalar(select(func.count(RetailOrder.id)).where(RetailOrder.user_id==target.id)) or 0)
-        last_order=db.scalar(select(RetailOrder.order_number).where(RetailOrder.user_id==target.id).order_by(RetailOrder.created_at.desc()).limit(1))
+        order_filters=[RetailOrder.user_id==target.id]
+        if user.role.code=='admin':
+            order_filters.append(RetailOrder.retailer_id==(user.retailer_id or user.id))
+        order_count=int(db.scalar(select(func.count(RetailOrder.id)).where(*order_filters)) or 0)
+        last_order=db.scalar(select(RetailOrder.order_number).where(*order_filters).order_by(RetailOrder.created_at.desc()).limit(1))
+        customer_addresses=[
+            {key:getattr(address,key) for key in ('id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default')}
+            for address in db.scalars(select(CustomerAddress).where(CustomerAddress.user_id==target.id).order_by(CustomerAddress.is_default.desc(),CustomerAddress.created_at.desc())).all()
+        ]
     return {
         **user_out(target).model_dump(),
         "phone":target.phone,
@@ -459,6 +467,7 @@ def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_ad
         "permission_overrides":[{"code":row.code,"description":row.description,"granted":row.granted} for row in overrides],
         "order_count":order_count,
         "last_order_number":last_order,
+        "customer_addresses":customer_addresses,
     }
 
 
