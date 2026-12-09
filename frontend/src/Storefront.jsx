@@ -3,10 +3,11 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {Search,ShoppingBag,Heart,ArrowLeft,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Info,MonitorPlay,ClipboardList,UserRound,ShoppingCart,Zap,Sparkles} from 'lucide-react';
 import './storefront.css';
+import {productImageUrl} from './utils/productMedia';
 import HomePage from './HomePage';
 import ProductReviews, {ProductReviewSummary} from './ProductReviews';
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
-const image=(url)=>url?(url.startsWith('http')?url:`${window.location.origin}${url}`):'';
+const image=productImageUrl;
 export default function Storefront(){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user); const customerView=!currentUser||currentUser?.role==='customer';
  const [config,setConfig]=useState({}),[categories,setCategories]=useState([]),[branches,setBranches]=useState([]),[products,setProducts]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[sort,setSort]=useState('newest'),[branch,setBranch]=useState(''),[stock,setStock]=useState(''),[selected,setSelected]=useState(null),[selectedVariant,setSelectedVariant]=useState(null),[activeImage,setActiveImage]=useState(0),[qty,setQty]=useState(1),[quantityConfirm,setQuantityConfirm]=useState(null),[confirmedQuantity,setConfirmedQuantity]=useState(null),[zoom,setZoom]=useState(1),[cart,setCart]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')),[wishlist,setWishlist]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_wishlist')||'[]')),[cartOpen,setCartOpen]=useState(false),[loading,setLoading]=useState(true),[loadingMore,setLoadingMore]=useState(false),[notice,setNotice]=useState(''); const loadMoreRef=useRef(null),detailHistoryActiveRef=useRef(false),productListScrollRef=useRef(0),closeListAtTopRef=useRef(false);

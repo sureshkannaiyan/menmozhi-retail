@@ -7,6 +7,11 @@ retail.example.com {
     handle /healthz {
         reverse_proxy api:8000
     }
+    # Product uploads are stored by FastAPI, not in the frontend static root.
+    # Keep legacy /uploads/products/... image URLs on the backend.
+    handle /uploads/* {
+        reverse_proxy api:8000
+    }
     handle {
         reverse_proxy frontend:80
     }

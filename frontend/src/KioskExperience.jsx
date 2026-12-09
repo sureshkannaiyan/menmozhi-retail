@@ -7,9 +7,10 @@ import {
  Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal
 } from 'lucide-react';
 import './storefront.css';
+import {productImageUrl} from './utils/productMedia';
 
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
-const photo=url=>url?(url.startsWith('http')?url:`${window.location.origin}${url}`):'';
+const photo=productImageUrl;
 const VIEW_LABEL={front:'Front',back:'Back',left:'Left',right:'Right'};
 const VIEW_ORDER=['front','back','left','right'];
 const MAX_IMAGE_BYTES=12*1024*1024;
