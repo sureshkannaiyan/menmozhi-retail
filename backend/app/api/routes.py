@@ -471,8 +471,7 @@ def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_ad
     }
 
 
-@router.patch('/users/{user_id}')
-def update_staff@router.patch('/users/{user_id}/addresses/{address_id}')
+@router.patch('/users/{user_id}/addresses/{address_id}')
 def update_customer_delivery_address(user_id:str,address_id:str,data:dict,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     if not has_permission(db,user,'user.edit'):
         raise HTTPException(403,'Missing permission: user.edit')
@@ -502,7 +501,8 @@ def update_customer_delivery_address(user_id:str,address_id:str,data:dict,reques
     return {key:getattr(address,key) for key in ('id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default')}
 
 
-(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+@router.patch('/users/{user_id}')
+def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     if not has_permission(db,user,'user.edit'):
         raise HTTPException(403,'Missing permission: user.edit')
     target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
