@@ -1,5 +1,8 @@
+import asyncio
+import io
 import os
 import tempfile
+from unittest.mock import Mock
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -12,6 +15,7 @@ _TEST_UPLOADS_ROOT = tempfile.TemporaryDirectory(prefix="menmozhi-product-media-
 os.environ["UPLOADS_ROOT"] = _TEST_UPLOADS_ROOT.name
 
 from app.api import catalog
+from PIL import Image
 
 
 class ProductMediaRouteTests(unittest.TestCase):
@@ -27,6 +31,26 @@ class ProductMediaRouteTests(unittest.TestCase):
         self.assertEqual(response.headers.get("cache-control"), "public, max-age=31536000, immutable")
         self.assertEqual(response.headers.get("x-content-type-options"), "nosniff")
         self.assertTrue(response.headers.get("content-disposition", "").startswith("inline;"))
+
+    def test_new_upload_returns_the_established_static_image_url(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            buffer = io.BytesIO()
+            Image.new("RGB", (3, 3), color=(20, 90, 180)).save(buffer, format="JPEG")
+            payload = buffer.getvalue()
+
+            class FakeUpload:
+                content_type = "image/jpeg"
+
+                async def read(self):
+                    return payload
+
+            with patch.object(catalog, "PRODUCT_UPLOADS", root), patch.object(catalog, "require_product_media"):
+                result = asyncio.run(catalog.upload_product_image(FakeUpload(), object(), Mock()))
+
+            self.assertTrue(result["image_url"].startswith("/uploads/products/"))
+            self.assertTrue((root / result["filename"]).is_file())
+            self.assertEqual(result["image_url"], f"/uploads/products/{result['filename']}")
 
     def test_unknown_product_image_returns_not_found(self):
         with tempfile.TemporaryDirectory() as folder:
