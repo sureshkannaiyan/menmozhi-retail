@@ -207,13 +207,13 @@ def storefront_admin_update(data:dict,user=Depends(storefront_manage_access),db:
 
 @router.get('/admin/settings')
 def commerce_admin_settings(user:User=Depends(storefront_manage_access),db:Session=Depends(get_db)):
- row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=row.value if row else {}
+ row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=row.value if row and isinstance(row.value,dict) else {}
  return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)))}
 
 @router.put('/admin/settings')
 def commerce_admin_update_settings(data:dict,user:User=Depends(storefront_manage_access),db:Session=Depends(get_db)):
  if set(data)-{'cod_enabled','shipping_fee'}: raise HTTPException(400,'Unsupported commerce setting')
- row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=dict(row.value or {}) if row else {}
+ row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings')); cfg=dict(row.value or {}) if row and isinstance(row.value,dict) else {}
  if 'cod_enabled' in data:
   if not isinstance(data['cod_enabled'],bool): raise HTTPException(400,'cod_enabled must be true or false')
   cfg['cod_enabled']=data['cod_enabled']

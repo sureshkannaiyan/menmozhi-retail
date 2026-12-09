@@ -6,13 +6,14 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import select, func, or_
+from sqlalchemy import select, func, or_, and_
+from sqlalchemy.exc import IntegrityError
 from redis import Redis
 from rq import Queue
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
-from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog
+from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
@@ -326,20 +327,67 @@ def list_roles(user: User = Depends(allow_roles('admin','super_admin')), db: Ses
     rows=db.scalars(select(Role).order_by(Role.name)).all()
     return [{"code":r.code,"name":r.name} for r in rows if r.code in allowed]
 
+def account_in_retailer_scope(db:Session,retailer:User,target:User):
+    if retailer.role.code=='super_admin':
+        return True
+    tenant_id=retailer.retailer_id or retailer.id
+    if target.id==retailer.id or target.role.code=='super_admin':
+        return False
+    if target.parent_user_id==retailer.id or target.retailer_id==tenant_id:
+        return True
+    if target.role.code!='customer':
+        return False
+    ordered=db.scalar(select(RetailOrder.id).where(
+        RetailOrder.user_id==target.id,
+        RetailOrder.retailer_id==tenant_id,
+    ).limit(1))
+    if ordered:
+        return True
+    carted=db.scalar(
+        select(ShoppingCartItem.id)
+        .join(Product,Product.id==ShoppingCartItem.product_id)
+        .where(ShoppingCartItem.user_id==target.id,Product.retailer_id==tenant_id)
+        .limit(1)
+    )
+    return bool(carted)
+
+
 @router.get('/users')
 def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
     rows=[]
-    # Load roles in one predictable query and tolerate legacy accounts whose
-    # role relationship cannot be resolved; one malformed row must not hide
-    # every account from the Super Admin workspace.
     user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
-    if user.role.code == 'admin':
+    if user.role.code=='admin':
         tenant_id=user.retailer_id or user.id
-        user_query=user_query.where(User.id!=user.id,or_(User.retailer_id==tenant_id,User.parent_user_id==user.id))
-    for u in db.scalars(user_query).all():
-        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==u.id)).all())
-        overrides=db.execute(select(Permission.code,UserPermission.granted).join(UserPermission,UserPermission.permission_id==Permission.id).where(UserPermission.user_id==u.id)).all()
-        rows.append({**user_out(u).model_dump(),"phone":u.phone,"is_verified":u.is_verified,"branch_ids":branch_ids,"permission_overrides":[{"code":c,"granted":g} for c,g in overrides]})
+        customer_orders=select(RetailOrder.user_id).where(RetailOrder.retailer_id==tenant_id)
+        customer_carts=(
+            select(ShoppingCartItem.user_id)
+            .join(Product,Product.id==ShoppingCartItem.product_id)
+            .where(Product.retailer_id==tenant_id)
+        )
+        user_query=user_query.where(
+            User.id!=user.id,
+            or_(
+                User.retailer_id==tenant_id,
+                User.parent_user_id==user.id,
+                and_(User.role.has(Role.code=='customer'),User.id.in_(customer_orders)),
+                and_(User.role.has(Role.code=='customer'),User.id.in_(customer_carts)),
+            )
+        )
+    for account in db.scalars(user_query).all():
+        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==account.id)).all())
+        overrides=db.execute(select(Permission.code,UserPermission.granted).join(UserPermission,UserPermission.permission_id==Permission.id).where(UserPermission.user_id==account.id)).all()
+        rows.append({
+            **user_out(account).model_dump(),
+            "phone":account.phone,
+            "is_verified":account.is_verified,
+            "branch_ids":branch_ids,
+            "permission_overrides":[{"code":code,"granted":granted} for code,granted in overrides],
+            "created_at":account.created_at.isoformat() if account.created_at else None,
+            "deleted_at":account.deleted_at.isoformat() if account.deleted_at else None,
+            "is_deleted":account.deleted_at is not None,
+            "retailer_id":account.retailer_id,
+            "parent_user_id":account.parent_user_id,
+        })
     return rows
 
 @router.post('/users')
@@ -371,43 +419,243 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     audit(db,user,'user.create','user',new.id,after={"email":email,"role":data.role_code,"branch_ids":data.branch_ids},request=request); db.commit()
     return {**user_out(new).model_dump(),"branch_ids":data.branch_ids,"is_verified":False}
 
-@router.patch('/users/{user_id}')
-def update_staff(user_id: str, data: StaffUpdateIn, request: Request, user: User = Depends(allow_roles('admin','super_admin')), db: Session = Depends(get_db)):
-    if not has_permission(db,user,'user.edit'): raise HTTPException(403,'Missing permission: user.edit')
-    target=db.get(User,user_id)
-    if not target or target.role.code == 'super_admin': raise HTTPException(404,'Staff account not found')
-    if user.role.code == "admin" and not (target.parent_user_id==user.id or target.retailer_id==(user.retailer_id or user.id)):
+@router.get('/users/{user_id}')
+def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or not account_in_retailer_scope(db,user,target):
         raise HTTPException(404,'Account not found')
-    if user.role.code == "admin" and target.role.code == "admin" and target.parent_user_id != user.id:
-        raise HTTPException(404,'Retailer account not found')
-    before={"full_name":target.full_name,"phone":target.phone,"is_active":target.is_active}
+    branch_rows=db.execute(
+        select(UserBranchAccess.branch_id,Branch.name)
+        .join(Branch,Branch.id==UserBranchAccess.branch_id)
+        .where(UserBranchAccess.user_id==target.id)
+    ).all()
+    overrides=db.execute(
+        select(Permission.code,Permission.description,UserPermission.granted)
+        .join(UserPermission,UserPermission.permission_id==Permission.id)
+        .where(UserPermission.user_id==target.id)
+    ).all()
+    order_count=0
+    last_order=None
+    customer_addresses=[]
+    if target.role.code=='customer':
+        order_filters=[RetailOrder.user_id==target.id]
+        if user.role.code=='admin':
+            order_filters.append(RetailOrder.retailer_id==(user.retailer_id or user.id))
+        order_count=int(db.scalar(select(func.count(RetailOrder.id)).where(*order_filters)) or 0)
+        last_order=db.scalar(select(RetailOrder.order_number).where(*order_filters).order_by(RetailOrder.created_at.desc()).limit(1))
+        customer_addresses=[
+            {key:getattr(address,key) for key in ('id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default')}
+            for address in db.scalars(select(CustomerAddress).where(CustomerAddress.user_id==target.id).order_by(CustomerAddress.is_default.desc(),CustomerAddress.created_at.desc())).all()
+        ]
+    return {
+        **user_out(target).model_dump(),
+        "phone":target.phone,
+        "address_line1":target.address_line1,
+        "address_line2":target.address_line2,
+        "city":target.city,
+        "state":target.state,
+        "pincode":target.pincode,
+        "country":target.country,
+        "is_verified":target.is_verified,
+        "created_at":target.created_at.isoformat() if target.created_at else None,
+        "updated_at":target.updated_at.isoformat() if target.updated_at else None,
+        "deleted_at":target.deleted_at.isoformat() if target.deleted_at else None,
+        "deleted_by":target.deleted_by,
+        "is_deleted":target.deleted_at is not None,
+        "branch_ids":[row.branch_id for row in branch_rows],
+        "branches":[{"id":row.branch_id,"name":row.name} for row in branch_rows],
+        "permission_overrides":[{"code":row.code,"description":row.description,"granted":row.granted} for row in overrides],
+        "order_count":order_count,
+        "last_order_number":last_order,
+        "customer_addresses":customer_addresses,
+    }
+
+
+@router.patch('/users/{user_id}/addresses/{address_id}')
+def update_customer_delivery_address(user_id:str,address_id:str,data:dict,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    if not has_permission(db,user,'user.edit'):
+        raise HTTPException(403,'Missing permission: user.edit')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or target.role.code!='customer' or target.deleted_at or not account_in_retailer_scope(db,user,target):
+        raise HTTPException(404,'Customer account not found')
+    address=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==target.id))
+    if not address:
+        raise HTTPException(404,'Customer delivery address not found')
+    allowed={'label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default'}
+    if set(data)-allowed:
+        raise HTTPException(400,'Unsupported delivery address field')
+    for required in ('recipient_name','phone','line1','city','state','pincode'):
+        value=data.get(required,getattr(address,required))
+        if not str(value or '').strip():
+            raise HTTPException(400,'Complete all required customer address fields')
+    if data.get('is_default'):
+        db.query(CustomerAddress).filter(
+            CustomerAddress.user_id==target.id,
+            CustomerAddress.id!=address.id,
+        ).update({'is_default':False})
+    for key,value in data.items():
+        setattr(address,key,value.strip() if isinstance(value,str) else value)
+    audit(db,user,'customer.address.update','user',target.id,after={'address_id':address.id},request=request)
+    db.commit()
+    db.refresh(address)
+    return {key:getattr(address,key) for key in ('id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default')}
+
+
+@router.patch('/users/{user_id}')
+def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    if not has_permission(db,user,'user.edit'):
+        raise HTTPException(403,'Missing permission: user.edit')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or not account_in_retailer_scope(db,user,target) or target.role.code=='super_admin':
+        raise HTTPException(404,'Account not found')
+    if target.deleted_at:
+        raise HTTPException(409,'Restore this account before editing it')
     payload=data.model_dump(exclude_unset=True)
-    if 'full_name' in payload: target.full_name=payload['full_name']
-    if 'phone' in payload: target.phone=payload['phone']
+    before={
+        "email":target.email,"full_name":target.full_name,"phone":target.phone,
+        "role":target.role.code,"is_active":target.is_active,
+        "city":target.city,"state":target.state,"pincode":target.pincode,
+    }
+    if 'email' in payload and payload['email']:
+        next_email=str(payload['email']).strip().lower()
+        existing=db.scalar(select(User.id).where(User.email==next_email,User.id!=target.id))
+        if existing:
+            raise HTTPException(409,'This email address is already used by another account')
+        if next_email!=target.email:
+            target.email=next_email
+            target.is_verified=False
+            ended=datetime.now(timezone.utc)
+            for session in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
+                session.revoked_at=ended
+                session.ended_at=ended
+    if 'full_name' in payload and payload['full_name'] is not None:
+        target.full_name=payload['full_name'].strip()
+    if 'phone' in payload:
+        target.phone=(payload['phone'] or '').strip() or None
+    if 'role_code' in payload and payload['role_code']:
+        next_role=payload['role_code']
+        allowed=('end_user','customer') if user.role.code=='admin' else ('admin','end_user','customer')
+        if next_role not in allowed:
+            raise HTTPException(400,'You cannot assign that account type')
+        if user.role.code=='admin' and target.role.code=='admin':
+            raise HTTPException(403,'Retailer accounts cannot change another retailer account type')
+        role=db.scalar(select(Role).where(Role.code==next_role))
+        if not role:
+            raise HTTPException(400,'Invalid account type')
+        if next_role=='admin' and target.role.code!='admin':
+            if user.role.code!='super_admin':
+                raise HTTPException(403,'Only Super Admin can create retailer accounts')
+            target.retailer_id=target.id
+        target.role=role
+    for key in ('address_line1','address_line2','city','state','pincode','country'):
+        if key in payload:
+            setattr(target,key,(payload[key] or '').strip() or None)
     if 'is_active' in payload:
-        if not has_permission(db,user,'user.disable'): raise HTTPException(403,'Missing permission: user.disable')
+        if not has_permission(db,user,'user.disable'):
+            raise HTTPException(403,'Missing permission: user.disable')
         target.is_active=payload['is_active']
         if not target.is_active:
             ended=datetime.now(timezone.utc)
-            for sess in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
-                sess.revoked_at=ended
-                sess.ended_at=ended
+            for session in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
+                session.revoked_at=ended
+                session.ended_at=ended
     if 'branch_ids' in payload:
-        ids=payload['branch_ids'] or []; found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
-        if user.role.code == 'admin':
+        ids=payload['branch_ids'] or []
+        found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
+        if user.role.code=='admin':
             tenant_id=user.retailer_id or user.id
-            found=[b for b in found if b.retailer_id in (tenant_id,None)]
-            if len(found)!=len(set(ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
-        if len(found)!=len(set(ids)): raise HTTPException(400,'One or more branches are invalid')
-        for old in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all(): db.delete(old)
-        for bid in ids: db.add(UserBranchAccess(user_id=target.id,branch_id=bid))
+            found=[branch for branch in found if branch.retailer_id in (tenant_id,None)]
+            if len(found)!=len(set(ids)):
+                raise HTTPException(400,'One or more branches are outside your retailer account')
+        if len(found)!=len(set(ids)):
+            raise HTTPException(400,'One or more branches are invalid')
+        for old in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all():
+            db.delete(old)
+        for branch_id in ids:
+            db.add(UserBranchAccess(user_id=target.id,branch_id=branch_id))
     if 'permission_codes' in payload:
-        codes=set(payload['permission_codes'] or []); perms=db.scalars(select(Permission).where(Permission.code.in_(codes))).all() if codes else []
-        if len(perms)!=len(codes): raise HTTPException(400,'One or more permissions are invalid')
-        for old in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all(): db.delete(old)
-        for perm in perms: db.add(UserPermission(user_id=target.id,permission_id=perm.id,granted=True))
-    audit(db,user,'user.update','user',target.id,before,payload,request); db.commit()
-    return {**user_out(target).model_dump(),"phone":target.phone,"branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())}
+        codes=set(payload['permission_codes'] or [])
+        permissions=db.scalars(select(Permission).where(Permission.code.in_(codes))).all() if codes else []
+        if len(permissions)!=len(codes):
+            raise HTTPException(400,'One or more permissions are invalid')
+        for old in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all():
+            db.delete(old)
+        for permission in permissions:
+            db.add(UserPermission(user_id=target.id,permission_id=permission.id,granted=True))
+    audit(db,user,'user.update','user',target.id,before,payload,request)
+    db.commit()
+    db.refresh(target)
+    return {
+        **user_out(target).model_dump(),
+        "phone":target.phone,
+        "role":target.role.code,
+        "branch_ids":list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all()),
+        "is_verified":target.is_verified,
+    }
+
+
+@router.delete('/users/{user_id}')
+def soft_delete_user(user_id:str,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    if not has_permission(db,user,'user.disable'):
+        raise HTTPException(403,'Missing permission: user.disable')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or target.role.code=='super_admin' or not account_in_retailer_scope(db,user,target):
+        raise HTTPException(404,'Account not found')
+    if target.id==user.id:
+        raise HTTPException(400,'You cannot delete your own account')
+    if target.deleted_at:
+        return {"deleted":True,"already_deleted":True}
+    now=datetime.now(timezone.utc)
+    target.is_active_before_delete=target.is_active
+    target.is_active=False
+    target.deleted_at=now
+    target.deleted_by=user.id
+    for session in db.scalars(select(UserSession).where(UserSession.user_id==target.id,UserSession.revoked_at.is_(None))).all():
+        session.revoked_at=now
+        session.ended_at=now
+    audit(db,user,'user.soft_delete','user',target.id,{"is_active":target.is_active_before_delete},{"deleted_at":now.isoformat()},request)
+    db.commit()
+    return {"deleted":True,"permanent":False,"message":"Account moved to deleted accounts. You can restore it later."}
+
+
+@router.post('/users/{user_id}/restore')
+def restore_user(user_id:str,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+    if not has_permission(db,user,'user.disable'):
+        raise HTTPException(403,'Missing permission: user.disable')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or target.role.code=='super_admin' or not account_in_retailer_scope(db,user,target):
+        raise HTTPException(404,'Account not found')
+    if not target.deleted_at:
+        raise HTTPException(409,'This account is not deleted')
+    previous_active=target.is_active_before_delete
+    target.is_active=bool(previous_active) if previous_active is not None else True
+    target.deleted_at=None
+    target.deleted_by=None
+    target.is_active_before_delete=None
+    audit(db,user,'user.restore','user',target.id,{"deleted":True},{"is_active":target.is_active},request)
+    db.commit()
+    return {"restored":True,"is_active":target.is_active,"message":"Account restored."}
+
+
+@router.delete('/users/{user_id}/permanent')
+def permanently_delete_user(user_id:str,request:Request,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    if user.id==user_id:
+        raise HTTPException(400,'You cannot permanently delete your own account')
+    target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
+    if not target or target.role.code=='super_admin':
+        raise HTTPException(404,'Account not found')
+    if db.scalar(select(User.id).where(or_(User.parent_user_id==target.id,User.retailer_id==target.id)).limit(1)):
+        raise HTTPException(409,'This account owns or has linked staff/customer accounts. Remove or transfer those accounts first.')
+    if db.scalar(select(Branch.id).where(Branch.retailer_id==target.id).limit(1)):
+        raise HTTPException(409,'This retailer owns branches. Transfer or remove its branches before permanent deletion.')
+    audit(db,user,'user.permanent_delete','user',target.id,{"email":target.email,"full_name":target.full_name,"role":target.role.code},{"permanently_deleted":True},request)
+    db.delete(target)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,'This account has linked business or order history that must be retained. Soft-delete it instead.')
+    return {"deleted":True,"permanent":True,"message":"Account permanently deleted."}
 
 @router.get('/system/health')
 def system_health(user:User=Depends(current_user)):

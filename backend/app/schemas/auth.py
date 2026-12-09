@@ -17,8 +17,16 @@ class StaffCreateIn(BaseModel):
     permission_codes: list[str] = Field(default_factory=list)
 
 class StaffUpdateIn(BaseModel):
-    full_name: str | None = Field(default=None, min_length=2, max_length=160)
-    phone: str | None = None
+    full_name: str | None = Field(default=None, min_length=3, max_length=160)
+    email: EmailStr | None = None
+    phone: str | None = Field(default=None, max_length=30)
+    role_code: str | None = Field(default=None, pattern="^(admin|end_user|customer)$")
+    address_line1: str | None = None
+    address_line2: str | None = None
+    city: str | None = None
+    state: str | None = None
+    pincode: str | None = Field(default=None, max_length=12)
+    country: str | None = Field(default=None, max_length=100)
     is_active: bool | None = None
     branch_ids: list[str] | None = None
     permission_codes: list[str] | None = None
