@@ -772,12 +772,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -1555,12 +1576,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -2267,12 +2309,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -3050,12 +3113,33 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
- if not tenant_id:
+ # Use every known identifier in the retailer/staff hierarchy. Older retailer
+ # accounts can have both their own ID and a parent retailer ID populated.
+ tenant_ids=sorted({
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ })
+ if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
- # Keep those orders visible to retailer accounts while never including another tenant's orders.
- filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
+ # The order's retailer_id is the checkout snapshot. For legacy orders that
+ # have an outdated snapshot, also recognise ownership from the purchased
+ # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ owned_by_tenant=or_(
+  RetailOrder.retailer_id.in_(tenant_ids),
+  RetailOrder.retailer_id.is_(None),
+  exists(
+   select(RetailOrderItem.id)
+   .join(Product,Product.id==RetailOrderItem.product_id)
+   .where(
+    RetailOrderItem.order_id==RetailOrder.id,
+    Product.retailer_id.in_(tenant_ids),
+   )
+  ),
+ )
+ filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
