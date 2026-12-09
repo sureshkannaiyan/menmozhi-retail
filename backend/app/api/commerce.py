@@ -60,11 +60,12 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
-def has_active_variant_inventory(db,product_id):
+def has_variant_inventory(db,product_id,variant_id):
  tracked=exists(
-  select(Inventory.id)
-  .join(ProductVariant,ProductVariant.id==Inventory.variant_id)
-  .where(Inventory.product_id==product_id,ProductVariant.is_active.is_(True))
+  select(Inventory.id).where(
+   Inventory.product_id==product_id,
+   Inventory.variant_id==variant_id,
+  )
  )
  return bool(db.scalar(select(tracked)))
 
@@ -72,7 +73,7 @@ def has_active_variant_inventory(db,product_id):
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
  """Allocate variant stock when variant tracking exists; otherwise use shared base stock."""
  effective_variant_id=variant_id
- if variant_id and not has_active_variant_inventory(db,product_id):
+ if variant_id and not has_variant_inventory(db,product_id,variant_id):
   effective_variant_id=None
  query=select(Inventory).where(
   Inventory.product_id==product_id,
@@ -172,7 +173,7 @@ def get_cart(db,user_id):
   if row.variant_id and (not v or not v.is_active):
    continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
-  variant_stock_managed=bool(row.variant_id) and has_active_variant_inventory(db,p.id)
+  variant_stock_managed=bool(row.variant_id) and has_variant_inventory(db,p.id,row.variant_id)
   stock_variant_id=row.variant_id if variant_stock_managed else None
   active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
