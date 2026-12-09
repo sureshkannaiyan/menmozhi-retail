@@ -8,21 +8,26 @@ const volatileStorage = new Map();
 function safeStorageGet(key){
  try{
   const value=window.localStorage.getItem(key);
-  if(value===null){volatileStorage.delete(key);return null;}
-  volatileStorage.set(key,value);
-  return value;
- }catch{
-  return volatileStorage.has(key)?volatileStorage.get(key):null;
- }
+  if(value!==null){volatileStorage.set(key,value);return value;}
+ }catch{}
+ // Some browsers allow localStorage reads but reject writes (for example,
+ // private mode or a full storage quota). Try tab-scoped storage next.
+ try{
+  const value=window.sessionStorage.getItem(key);
+  if(value!==null){volatileStorage.set(key,value);return value;}
+ }catch{}
+ return volatileStorage.has(key)?volatileStorage.get(key):null;
 }
 function safeStorageSet(key,value){
  const text=String(value);
  volatileStorage.set(key,text);
- try{window.localStorage.setItem(key,text)}catch{}
+ try{window.localStorage.setItem(key,text);return;}catch{}
+ try{window.sessionStorage.setItem(key,text)}catch{}
 }
 function safeStorageRemove(key){
  volatileStorage.delete(key);
  try{window.localStorage.removeItem(key)}catch{}
+ try{window.sessionStorage.removeItem(key)}catch{}
 }
 function detectLoginDevice(){
  const params=new URLSearchParams(window.location.search);
