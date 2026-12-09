@@ -96,7 +96,7 @@ class CommerceHistoryModelTests(unittest.TestCase):
         query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
         sql = str(query.compile(compile_kwargs={"literal_binds": True}))
 
-        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IN ('retailer-a')", sql)
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
         self.assertNotIn("retailer-b", sql)
 
@@ -113,7 +113,7 @@ class CommerceHistoryModelTests(unittest.TestCase):
         query = select(RetailOrder.id).where(*order_scope_filters(db, staff))
         sql = str(query.compile(compile_kwargs={"literal_binds": True}))
 
-        self.assertIn("retail_orders.retailer_id = 'retailer-a'", sql)
+        self.assertIn("retail_orders.retailer_id IN ('retailer-a')", sql)
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
         self.assertIn("retail_orders.branch_id IS NULL", sql)
         self.assertIn("retail_orders.branch_id IN ('branch-a')", sql)
