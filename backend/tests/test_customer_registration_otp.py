@@ -6,6 +6,7 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 
 from app.api import routes, commerce
+from app.core.security import digest_value
 
 
 class CustomerRegistrationOtpTests(unittest.TestCase):
@@ -44,6 +45,18 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         self.assertEqual(result["verification"]["resend_after_seconds"], 0)
         self.db.commit.assert_called_once()
         self.db.rollback.assert_called_once()
+
+    def test_captcha_accepts_localized_decimal_digits(self):
+        challenge = SimpleNamespace(
+            consumed_at=None,
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=2),
+            answer_hash=digest_value("7"),
+        )
+        self.db.get.return_value = challenge
+
+        routes.check_captcha(self.db, "challenge-id", "٧")
+
+        self.assertIsNotNone(challenge.consumed_at)
 
     @patch("app.api.routes.send_email", return_value=True)
     @patch("app.api.routes.secrets.randbelow", return_value=123456)

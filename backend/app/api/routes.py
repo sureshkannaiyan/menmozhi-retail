@@ -1,5 +1,5 @@
 from datetime import datetime, timedelta, timezone
-import secrets, random, smtplib, logging, math
+import secrets, random, smtplib, logging, math, unicodedata
 from email.message import EmailMessage
 from hashlib import sha256
 from uuid import uuid4
@@ -57,7 +57,8 @@ def check_captcha(db: Session, challenge_id: str | None, answer: str | None):
     if not challenge_id or not answer: raise HTTPException(status_code=400, detail="Complete the CAPTCHA")
     challenge = db.get(CaptchaChallenge, challenge_id)
     now = datetime.now(timezone.utc)
-    if not challenge or challenge.consumed_at or challenge.expires_at <= now or challenge.answer_hash != digest_value(answer.strip().lower()):
+    normalized_answer=''.join(str(unicodedata.digit(char)) if char.isdigit() else char.lower() for char in answer.strip())
+    if not challenge or challenge.consumed_at or challenge.expires_at <= now or challenge.answer_hash != digest_value(normalized_answer):
         raise HTTPException(status_code=400, detail="CAPTCHA is incorrect or expired. Refresh and try again.")
     challenge.consumed_at = now
 
