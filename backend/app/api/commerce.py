@@ -775,7 +775,9 @@ def order_scope_filters(db,user):
  tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
  if not tenant_id:
   return [RetailOrder.id=='__no_matching_order__']
- filters=[RetailOrder.retailer_id==tenant_id]
+ # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
+ # Keep those orders visible to retailer accounts while never including another tenant's orders.
+ filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -1556,7 +1558,9 @@ def order_scope_filters(db,user):
  tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
  if not tenant_id:
   return [RetailOrder.id=='__no_matching_order__']
- filters=[RetailOrder.retailer_id==tenant_id]
+ # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
+ # Keep those orders visible to retailer accounts while never including another tenant's orders.
+ filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -2266,7 +2270,9 @@ def order_scope_filters(db,user):
  tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
  if not tenant_id:
   return [RetailOrder.id=='__no_matching_order__']
- filters=[RetailOrder.retailer_id==tenant_id]
+ # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
+ # Keep those orders visible to retailer accounts while never including another tenant's orders.
+ filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -3047,7 +3053,9 @@ def order_scope_filters(db,user):
  tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
  if not tenant_id:
   return [RetailOrder.id=='__no_matching_order__']
- filters=[RetailOrder.retailer_id==tenant_id]
+ # Super Admin-created catalogue items have no retailer owner in this shared-showroom setup.
+ # Keep those orders visible to retailer accounts while never including another tenant's orders.
+ filters=[or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None))]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
