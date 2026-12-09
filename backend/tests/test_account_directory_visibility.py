@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from app.api.routes import account_in_retailer_scope, build_account_list_query
+from app.api.routes import account_in_retailer_scope, build_account_list_query, user_out
 
 
 def account(user_id, role, retailer_id=None, parent_user_id=None):
@@ -71,6 +71,20 @@ class AccountDirectoryVisibilityTests(unittest.TestCase):
         self.assertNotIn("retailer-a", sql)
         self.assertNotIn("branch-a", sql)
         self.assertNotIn("branch-b", sql)
+
+    def test_user_out_accepts_generated_kiosk_guest_email(self):
+        guest = SimpleNamespace(
+            id="guest-user",
+            email="kiosk-93d2cfd9cbc142a8a0@guest.menmozhi.invalid",
+            full_name="Kiosk Guest",
+            role=SimpleNamespace(code="customer"),
+            is_active=True,
+        )
+
+        result = user_out(guest)
+
+        self.assertEqual(result.email, guest.email)
+        self.assertEqual(result.role, "customer")
 
 
 if __name__ == "__main__":
