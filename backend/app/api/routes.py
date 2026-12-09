@@ -317,22 +317,45 @@ def live_ops(user:User=Depends(allow_roles('admin','super_admin')),db:Session=De
     cutoff=datetime.now(timezone.utc)-timedelta(minutes=5)
     rows=db.execute(select(UserSession,User).join(User).where(UserSession.revoked_at.is_(None),UserSession.expires_at>datetime.now(timezone.utc),UserSession.last_seen_at>cutoff).order_by(UserSession.last_seen_at.desc())).all()
     return [{"session_id":s.id,"user_id":u.id,"name":u.full_name,"email":u.email,"role":u.role.code,"device":s.device,"ip":s.ip_address,"last_seen_at":s.last_seen_at} for s,u in rows]
+def require_account_view(db:Session,user:User):
+    if user.role.code in ('admin','super_admin') or has_permission(db,user,'user.view'):
+        return
+    raise HTTPException(403,'Missing permission: user.view')
+
+
 @router.get('/permissions')
-def list_permissions(user: User = Depends(allow_roles('admin','super_admin')), db: Session = Depends(get_db)):
+def list_permissions(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_account_view(db,user)
     return [{"code":p.code,"description":p.description} for p in db.scalars(select(Permission).order_by(Permission.code)).all()]
 
+
 @router.get('/roles')
-def list_roles(user: User = Depends(allow_roles('admin','super_admin')), db: Session = Depends(get_db)):
-    allowed = ('admin','end_user','customer') if user.role.code in ('super_admin','admin') else ('end_user','customer')
+def list_roles(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_account_view(db,user)
+    if user.role.code=='super_admin':
+        allowed=('super_admin','admin','end_user','customer')
+    elif user.role.code=='admin':
+        allowed=('admin','end_user','customer')
+    else:
+        allowed=('end_user','customer')
     rows=db.scalars(select(Role).order_by(Role.name)).all()
-    return [{"code":r.code,"name":r.name} for r in rows if r.code in allowed]
+    return [{"code":role.code,"name":role.name} for role in rows if role.code in allowed]
+
 
 def account_in_retailer_scope(db:Session,retailer:User,target:User):
     if retailer.role.code=='super_admin':
         return True
-    tenant_id=retailer.retailer_id or retailer.id
+    tenant_id=retailer.retailer_id or retailer.parent_user_id or retailer.id
     if target.id==retailer.id or target.role.code=='super_admin':
         return False
+    if target.role.code=='admin':
+        return False
+    if target.role.code=='end_user':
+        if target.retailer_id==tenant_id or target.parent_user_id==tenant_id or target.parent_user_id==retailer.id:
+            return True
+        viewer_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==retailer.id)).all())
+        target_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())
+        return bool(viewer_branches.intersection(target_branches))
     if target.parent_user_id==retailer.id or target.retailer_id==tenant_id:
         return True
     if target.role.code!='customer':
@@ -353,29 +376,33 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
 
 
 @router.get('/users')
-def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
-    rows=[]
+def list_users(user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_account_view(db,user)
     user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
-    if user.role.code=='admin':
-        tenant_id=user.retailer_id or user.id
+    if user.role.code in ('admin','end_user'):
+        tenant_id=user.retailer_id or user.parent_user_id or user.id
         customer_orders=select(RetailOrder.user_id).where(RetailOrder.retailer_id==tenant_id)
-        customer_carts=(
-            select(ShoppingCartItem.user_id)
+        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+        if user.role.code=='end_user' and branch_ids:
+            customer_orders=customer_orders.where(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+        customer_carts=(select(ShoppingCartItem.user_id)
             .join(Product,Product.id==ShoppingCartItem.product_id)
-            .where(Product.retailer_id==tenant_id)
-        )
-        user_query=user_query.where(
-            User.id!=user.id,
-            or_(
-                User.retailer_id==tenant_id,
-                User.parent_user_id==user.id,
-                and_(User.role.has(Role.code=='customer'),User.id.in_(customer_orders)),
-                and_(User.role.has(Role.code=='customer'),User.id.in_(customer_carts)),
-            )
-        )
+            .where(Product.retailer_id==tenant_id))
+        scoped_staff=and_(User.role.has(Role.code=='end_user'),
+            or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id))
+        scoped_customers=and_(User.role.has(Role.code=='customer'),
+            or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.id.in_(customer_orders),User.id.in_(customer_carts)))
+        query_filter=or_(scoped_staff,scoped_customers)
+        if user.role.code=='admin':
+            user_query=user_query.where(User.id!=user.id,query_filter)
+        else:
+            user_query=user_query.where(User.id!=user.id,query_filter)
+    rows=[]
     for account in db.scalars(user_query).all():
         branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==account.id)).all())
-        overrides=db.execute(select(Permission.code,UserPermission.granted).join(UserPermission,UserPermission.permission_id==Permission.id).where(UserPermission.user_id==account.id)).all()
+        overrides=db.execute(select(Permission.code,UserPermission.granted)
+            .join(UserPermission,UserPermission.permission_id==Permission.id)
+            .where(UserPermission.user_id==account.id)).all()
         rows.append({
             **user_out(account).model_dump(),
             "phone":account.phone,
@@ -389,6 +416,43 @@ def list_users(user:User=Depends(allow_roles('admin','super_admin')),db:Session=
             "parent_user_id":account.parent_user_id,
         })
     return rows
+
+
+@router.get('/audit-logs')
+def list_audit_logs(page:int=1,page_size:int=50,action:str|None=None,resource_type:str|None=None,
+                    search:str|None=None,start_date:str|None=None,end_date:str|None=None,
+                    user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    page=max(1,page)
+    page_size=min(100,max(1,page_size))
+    query=select(AuditLog,User).outerjoin(User,User.id==AuditLog.actor_user_id)
+    filters=[]
+    if action:
+        filters.append(AuditLog.action==action)
+    if resource_type:
+        filters.append(AuditLog.resource_type==resource_type)
+    if start_date:
+        try: filters.append(AuditLog.created_at>=datetime.strptime(start_date,'%Y-%m-%d').replace(tzinfo=timezone.utc))
+        except ValueError: raise HTTPException(400,'Start date must use YYYY-MM-DD')
+    if end_date:
+        try: filters.append(AuditLog.created_at<datetime.strptime(end_date,'%Y-%m-%d').replace(tzinfo=timezone.utc)+timedelta(days=1))
+        except ValueError: raise HTTPException(400,'End date must use YYYY-MM-DD')
+    if search and search.strip():
+        needle='%'+search.strip()+'%'
+        filters.append(or_(AuditLog.action.ilike(needle),AuditLog.resource_type.ilike(needle),
+            AuditLog.resource_id.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+    query=query.where(*filters)
+    total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    records=db.execute(query.order_by(AuditLog.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+    return {
+        'items':[{
+            'id':log.id,'action':log.action,'resource_type':log.resource_type,'resource_id':log.resource_id,
+            'actor_name':actor.full_name if actor else 'System','actor_email':actor.email if actor else None,
+            'before_data':log.before_data,'after_data':log.after_data,'reason':log.reason,
+            'ip_address':log.ip_address,'created_at':log.created_at
+        } for log,actor in records],
+        'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size
+    }
+
 
 @router.post('/users')
 def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(allow_roles('admin','super_admin')), db: Session = Depends(get_db)):
@@ -420,7 +484,8 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     return {**user_out(new).model_dump(),"branch_ids":data.branch_ids,"is_verified":False}
 
 @router.get('/users/{user_id}')
-def get_user_profile(user_id:str,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def get_user_profile(user_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_account_view(db,user)
     target=db.scalar(select(User).options(selectinload(User.role)).where(User.id==user_id))
     if not target or not account_in_retailer_scope(db,user,target):
         raise HTTPException(404,'Account not found')
