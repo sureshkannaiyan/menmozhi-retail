@@ -3,7 +3,7 @@ import {api} from './store/auth';
 import {RefreshCw,Search,ClipboardList} from 'lucide-react';
 import Pagination from './Pagination';
 
-const pretty=value=>String(value||'').replaceAll('_',' ').replace(/\\b\\w/g,char=>char.toUpperCase());
+const pretty=value=>String(value||'').split('_').map(part=>part?part[0].toUpperCase()+part.slice(1):'').join(' ');
 
 export default function AuditLogsWorkspace(){
  const [items,setItems]=useState([]);

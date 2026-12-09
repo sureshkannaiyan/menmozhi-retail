@@ -350,21 +350,31 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
         return False
     if target.role.code=='admin':
         return False
-    if target.role.code=='end_user':
-        if target.retailer_id==tenant_id or target.parent_user_id==tenant_id or target.parent_user_id==retailer.id:
-            return True
+    viewer_branches=set()
+    if retailer.role.code=='end_user':
         viewer_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==retailer.id)).all())
-        target_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==target.id)).all())
-        return bool(viewer_branches.intersection(target_branches))
-    if target.parent_user_id==retailer.id or target.retailer_id==tenant_id:
-        return True
+    if target.role.code=='end_user':
+        if retailer.role.code=='end_user' and viewer_branches:
+            target_branches=set(db.scalars(select(UserBranchAccess.branch_id).where(
+                UserBranchAccess.user_id==target.id,UserBranchAccess.branch_id.in_(viewer_branches)
+            )).all())
+            return bool(target_branches)
+        if retailer.role.code=='end_user':
+            return target.retailer_id==tenant_id or target.parent_user_id==tenant_id
+        return target.retailer_id==tenant_id or target.parent_user_id==retailer.id
     if target.role.code!='customer':
         return False
-    ordered=db.scalar(select(RetailOrder.id).where(
+    order_query=select(RetailOrder.id).where(
         RetailOrder.user_id==target.id,
         RetailOrder.retailer_id==tenant_id,
-    ).limit(1))
-    if ordered:
+    )
+    if retailer.role.code=='end_user' and viewer_branches:
+        order_query=order_query.where(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(viewer_branches)))
+    if db.scalar(order_query.limit(1)):
+        return True
+    if retailer.role.code=='end_user' and viewer_branches:
+        return False
+    if target.parent_user_id==retailer.id or target.retailer_id==tenant_id:
         return True
     carted=db.scalar(
         select(ShoppingCartItem.id)
@@ -381,22 +391,29 @@ def list_users(user:User=Depends(current_user),db:Session=Depends(get_db)):
     user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
     if user.role.code in ('admin','end_user'):
         tenant_id=user.retailer_id or user.parent_user_id or user.id
+        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all()) if user.role.code=='end_user' else []
         customer_orders=select(RetailOrder.user_id).where(RetailOrder.retailer_id==tenant_id)
-        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
         if user.role.code=='end_user' and branch_ids:
             customer_orders=customer_orders.where(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
         customer_carts=(select(ShoppingCartItem.user_id)
             .join(Product,Product.id==ShoppingCartItem.product_id)
             .where(Product.retailer_id==tenant_id))
-        scoped_staff=and_(User.role.has(Role.code=='end_user'),
-            or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id))
-        scoped_customers=and_(User.role.has(Role.code=='customer'),
-            or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.id.in_(customer_orders),User.id.in_(customer_carts)))
-        query_filter=or_(scoped_staff,scoped_customers)
-        if user.role.code=='admin':
-            user_query=user_query.where(User.id!=user.id,query_filter)
+        if user.role.code=='end_user' and branch_ids:
+            scoped_staff=and_(User.role.has(Role.code=='end_user'),User.id.in_(
+                select(UserBranchAccess.user_id).where(UserBranchAccess.branch_id.in_(branch_ids))
+            ))
+            scoped_customers=and_(User.role.has(Role.code=='customer'),User.id.in_(customer_orders))
+        elif user.role.code=='end_user':
+            scoped_staff=and_(User.role.has(Role.code=='end_user'),
+                or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id))
+            scoped_customers=and_(User.role.has(Role.code=='customer'),
+                or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.id.in_(customer_orders),User.id.in_(customer_carts)))
         else:
-            user_query=user_query.where(User.id!=user.id,query_filter)
+            scoped_staff=and_(User.role.has(Role.code=='end_user'),
+                or_(User.retailer_id==tenant_id,User.parent_user_id==tenant_id))
+            scoped_customers=and_(User.role.has(Role.code=='customer'),
+                or_(User.retailer_id==tenant_id,User.parent_user_id==user.id,User.id.in_(customer_orders),User.id.in_(customer_carts)))
+        user_query=user_query.where(User.id!=user.id,or_(scoped_staff,scoped_customers))
     rows=[]
     for account in db.scalars(user_query).all():
         branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==account.id)).all())

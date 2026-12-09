@@ -165,12 +165,13 @@ def storefront_products(q:str|None=None,category_id:str|None=None,brand:str|None
             variant_rows=exists(
                 select(Inventory.id)
                 .join(ProductVariant, ProductVariant.id==Inventory.variant_id)
-                .where(Inventory.product_id==Product.id,ProductVariant.is_active.is_(True),inventory_branch_scope(branch_id))
+                .where(Inventory.product_id==Product.id,ProductVariant.is_active.is_(True),Inventory.quantity>Inventory.reserved_quantity,inventory_branch_scope(branch_id))
             )
             base_rows=exists(
                 select(Inventory.id).where(
                     Inventory.product_id==Product.id,
                     Inventory.variant_id.is_(None),
+                    Inventory.quantity>Inventory.reserved_quantity,
                     inventory_branch_scope(branch_id),
                 )
             )
