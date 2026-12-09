@@ -1,16 +1,226 @@
 import {useEffect,useState} from 'react';
-import {api} from './store/auth';
-import {RefreshCw,PackageCheck,Truck,Receipt,Clock3} from 'lucide-react';
+import {api,useAuth} from './store/auth';
+import {RefreshCw,FileSpreadsheet,Clock3,Info,CheckCircle2,Download} from 'lucide-react';
 import Pagination from './Pagination';
+
+const FULFILMENT_STATUSES=[
+ 'processing','packed','ready_for_pickup','shipped','in_transit',
+ 'delivered','collected','cancelled'
+];
+const label=value=>String(value||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
+
 export default function OrdersWorkspace(){
- const [orders,setOrders]=useState([]),[status,setStatus]=useState(''),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[dialog,setDialog]=useState(null),[reason,setReason]=useState(''),[amount,setAmount]=useState(''),[actionBusy,setActionBusy]=useState(false),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(20),[total,setTotal]=useState(0),[historyOrder,setHistoryOrder]=useState(null),[historyEvents,setHistoryEvents]=useState([]);
- async function load(){setBusy(true);try{const {data}=await api.get('/commerce/admin/orders',{params:{status:status||undefined,page,page_size:pageSize}});setOrders(data.items||[]);setTotal(data.total||0)}catch(e){setNotice(e.response?.data?.detail||'Unable to load orders')}finally{setBusy(false)}}
- useEffect(()=>{setPage(1)},[status,pageSize]);
- useEffect(()=>{load()},[status,page,pageSize]);
- async function update(id,next){try{await api.patch(`/commerce/admin/orders/${id}`,{status:next});setNotice('Order status updated');await load()}catch(e){setNotice(e.response?.data?.detail||'Unable to update order')}}
- async function markCodPaid(o){setDialog({type:'cod',order:o})}
- async function showHistory(o){try{const {data}=await api.get('/commerce/admin/orders/'+o.id+'/history');setHistoryOrder(o);setHistoryEvents(data.events||[])}catch(e){setNotice(e.response?.data?.detail||'Unable to load order history')}}
- async function refund(o){setAmount(String(o.total??''));setReason('');setDialog({type:'refund',order:o})}
- async function submitDialog(e){e.preventDefault();if(!dialog)return;setActionBusy(true);try{if(dialog.type==='cod'){await api.patch(`/commerce/admin/orders/${dialog.order.id}/payment`,{payment_status:'paid'});setNotice('COD payment marked as collected.')}else{const value=Number(amount);if(!Number.isFinite(value)||value<=0||value>Number(dialog.order.total)){setNotice('Enter a valid refund amount within the order total.');return}if(!reason.trim()){setNotice('Please enter a refund reason.');return}await api.post(`/commerce/admin/orders/${dialog.order.id}/refund`,{amount:value,reason:reason.trim()});setNotice('Refund request submitted to Razorpay.')}setDialog(null);await load()}catch(e){setNotice(e.response?.data?.detail||'Unable to complete this action.')}finally{setActionBusy(false)}}
- return <div className="panel-card"><div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h5>Customer orders</h5><p>Review payments, fulfilment and refunds.</p></div><div className="d-flex gap-2"><select className="form-select" value={status} onChange={e=>setStatus(e.target.value)}><option value="">All statuses</option>{['pending_payment','payment_failed','confirmed','processing','packed','shipped','delivered','cancelled','refunded'].map(x=><option key={x}>{x}</option>)}</select><button className="btn btn-outline-primary" onClick={load}><RefreshCw size={16}/></button></div></div>{notice&&<div className="alert alert-info">{notice}</div>}<div className="table-responsive"><table className="table align-middle"><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfilment</th><th>Actions</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}><td><b>{o.order_number}</b><small className="d-block text-muted">{new Date(o.created_at).toLocaleString('en-IN')}</small>{o.notes&&<small className="d-block mt-1 text-primary">Customer instructions: {o.notes}</small>}</td><td>{o.address?.recipient_name}<small className="d-block text-muted">{o.address?.phone}</small></td><td>₹{o.total}</td><td><span className="badge text-bg-light">{o.payment_status}</span><small className="d-block">{o.payment_method}</small></td><td><select className="form-select form-select-sm" value={o.status} onChange={e=>update(o.id,e.target.value)}><option value={o.status}>{o.status}</option>{['processing','packed','shipped','in_transit','delivered','cancelled'].filter(x=>x!==o.status).map(x=><option key={x}>{x}</option>)}</select></td><td>{o.payment_method==='cod'&&o.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success me-1" onClick={()=>markCodPaid(o)}>Mark paid</button>}{o.payment_method==='razorpay'&&o.payment_status==='paid'&&o.status!=='refunded'&&<button className="btn btn-sm btn-outline-danger me-1" onClick={()=>refund(o)}>Refund</button>}<button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(o)} title="View order history"><Clock3 size={14}/></button></td></tr>)}{!orders.length&&<tr><td colSpan="6" className="text-center text-muted py-4">{busy?'Loading orders…':'No orders found.'}</td></tr>}</tbody></table></div><Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={v=>{setPageSize(v);setPage(1)}} label="orders"/>{historyOrder&&<div className="mm-modal-backdrop"><section className="mm-modal" role="dialog" aria-modal="true"><div className="mm-modal-head"><div><span className="mm-modal-kicker">ORDER LIFECYCLE</span><h5>Order history</h5><p>{historyOrder.order_number} · {historyOrder.address?.recipient_name}</p></div><button type="button" className="mm-modal-close" onClick={()=>setHistoryOrder(null)}>×</button></div><div className="d-grid gap-2">{historyEvents.map(event=><div key={event.id} className="border rounded-3 p-2"><div className="d-flex justify-content-between"><b>{event.status.replaceAll('_',' ')}</b><small className="text-muted">{new Date(event.created_at).toLocaleString('en-IN')}</small></div><small>{event.note}</small>{event.actor_name&&<small className="d-block text-muted">By {event.actor_name}</small>}</div>)}</div></section></div>}{dialog&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}><section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="order-action-title"><div className="mm-modal-head"><div><span className="mm-modal-kicker">ORDER ACTION</span><h5 id="order-action-title">{dialog.type==='cod'?'Confirm cash collection':'Issue customer refund'}</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" aria-label="Close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div><form onSubmit={submitDialog}>{dialog.type==='cod'?<div className="mm-confirm-box">Please confirm that <b>₹{dialog.order.total}</b> has been collected from the customer. This will mark the COD payment as paid.</div>:<><label className="form-label">Refund amount (₹)</label><input className="form-control mb-3" type="number" min="0.01" max={dialog.order.total} step="0.01" value={amount} onChange={e=>setAmount(e.target.value)} required/><label className="form-label">Reason for refund</label><textarea className="form-control" rows="3" maxLength="500" value={reason} onChange={e=>setReason(e.target.value)} placeholder="Explain why this refund is being issued" required/></>}<div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Processing…':dialog.type==='cod'?'Confirm collection':'Submit refund'}</button></div></form></section></div>}</div>
+ const {user}=useAuth();
+ const [orders,setOrders]=useState([]);
+ const [status,setStatus]=useState('');
+ const [paymentStatus,setPaymentStatus]=useState('');
+ const [paymentMethod,setPaymentMethod]=useState('');
+ const [dateFrom,setDateFrom]=useState('');
+ const [dateTo,setDateTo]=useState('');
+ const [search,setSearch]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [notice,setNotice]=useState('');
+ const [noticeType,setNoticeType]=useState('success');
+ const [dialog,setDialog]=useState(null);
+ const [paymentNote,setPaymentNote]=useState('');
+ const [paymentReference,setPaymentReference]=useState('');
+ const [refundAmount,setRefundAmount]=useState('');
+ const [refundReason,setRefundReason]=useState('');
+ const [actionBusy,setActionBusy]=useState(false);
+ const [page,setPage]=useState(1);
+ const [pageSize,setPageSize]=useState(20);
+ const [total,setTotal]=useState(0);
+ const [historyOrder,setHistoryOrder]=useState(null);
+ const [historyEvents,setHistoryEvents]=useState([]);
+ const [exportBusy,setExportBusy]=useState(false);
+
+ const filterParams=()=>({
+  status:status||undefined,
+  payment_status:paymentStatus||undefined,
+  payment_method:paymentMethod||undefined,
+  date_from:dateFrom||undefined,
+  date_to:dateTo||undefined,
+  search:search.trim()||undefined
+ });
+ function notify(message,type='success'){
+  setNotice(message);setNoticeType(type);
+ }
+ async function load(){
+  setBusy(true);
+  try{
+   const {data}=await api.get('/commerce/admin/orders',{params:{...filterParams(),page,page_size:pageSize}});
+   setOrders(data.items||[]);setTotal(data.total||0);
+  }catch(error){
+   notify(error.response?.data?.detail||'Unable to load orders.','danger');
+  }finally{setBusy(false)}
+ }
+ useEffect(()=>{setPage(1)},[status,paymentStatus,paymentMethod,dateFrom,dateTo,search,pageSize]);
+ useEffect(()=>{load()},[status,paymentStatus,paymentMethod,dateFrom,dateTo,search,page,pageSize]);
+ useEffect(()=>{
+  if(!notice)return;
+  const timer=window.setTimeout(()=>setNotice(''),5000);
+  return()=>window.clearTimeout(timer);
+ },[notice]);
+
+ async function exportOrders(){
+  setExportBusy(true);
+  try{
+   const response=await api.get('/commerce/admin/orders/export',{params:filterParams(),responseType:'blob'});
+   const url=URL.createObjectURL(response.data);
+   const anchor=document.createElement('a');
+   anchor.href=url;
+   anchor.download='retail-orders-'+new Date().toISOString().slice(0,10)+'.xlsx';
+   document.body.appendChild(anchor);anchor.click();anchor.remove();
+   URL.revokeObjectURL(url);
+   notify('Excel order report downloaded.');
+  }catch(error){notify(error.response?.data?.detail||'Unable to export the filtered orders.','danger')}
+  finally{setExportBusy(false)}
+ }
+ async function update(id,next){
+  setActionBusy(true);
+  try{
+   const {data}=await api.patch('/commerce/admin/orders/'+id,{status:next});
+   setOrders(rows=>rows.map(row=>row.id===id?{...row,...data}:row));
+   notify('Fulfilment status updated.');
+   await load();
+  }catch(error){notify(error.response?.data?.detail||'Unable to update fulfilment status.','danger')}
+  finally{setActionBusy(false)}
+ }
+ function markPaid(order){
+  setPaymentNote('');setPaymentReference('');
+  setDialog({type:'payment',order});
+ }
+ async function showHistory(order){
+  try{
+   const {data}=await api.get('/commerce/admin/orders/'+order.id+'/history');
+   setHistoryOrder(order);setHistoryEvents(data.events||[]);
+  }catch(error){notify(error.response?.data?.detail||'Unable to load order history.','danger')}
+ }
+ async function refund(order){
+  setRefundAmount(String(order.total??''));
+  setRefundReason('');
+  setDialog({type:'refund',order});
+ }
+ async function submitRefund(e){
+  e.preventDefault();if(!dialog)return;
+  const amount=Number(refundAmount);
+  if(!Number.isFinite(amount)||amount<=0||amount>Number(dialog.order.total)){
+   notify('Enter a valid refund amount within the order total.','danger');return;
+  }
+  if(!refundReason.trim()){notify('Please enter a refund reason.','danger');return}
+  setActionBusy(true);
+  try{
+   await api.post('/commerce/admin/orders/'+dialog.order.id+'/refund',{amount,reason:refundReason.trim()});
+   setDialog(null);notify('Refund request submitted.');
+   await load();
+  }catch(error){notify(error.response?.data?.detail||'Unable to submit the refund.','danger')}
+  finally{setActionBusy(false)}
+ }
+ async function submitPayment(e){
+  e.preventDefault();if(!dialog)return;
+  setActionBusy(true);
+  try{
+   const {data}=await api.patch('/commerce/admin/orders/'+dialog.order.id+'/payment',{
+    payment_status:'paid',note:paymentNote.trim()||undefined,reference:paymentReference.trim()||undefined
+   });
+   setOrders(rows=>rows.map(row=>row.id===dialog.order.id?{...row,...data}:row));
+   setDialog(null);
+   notify(dialog.order.payment_method==='cod'?'Collection confirmed. Payment marked paid.':'Payment confirmed and marked paid.');
+   await load();
+  }catch(error){
+   notify(error.response?.data?.detail||'Unable to confirm payment collection.','danger');
+  }finally{setActionBusy(false)}
+ }
+
+ return <div className="panel-card orders-management">
+  <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+   <div><h5>Customer orders</h5><p>Track payment, fulfilment and staff activity.</p></div>
+   <div className="d-flex flex-wrap gap-2">
+    <button className="btn btn-outline-success" type="button" onClick={exportOrders} disabled={exportBusy}>
+     {exportBusy?<RefreshCw size={15} className="spin"/>:<FileSpreadsheet size={15}/>} {exportBusy?'Preparing…':'Export Excel'}
+    </button>
+    <button className="btn btn-outline-primary" type="button" onClick={load} disabled={busy}><RefreshCw size={15}/></button>
+   </div>
+  </div>
+  {notice&&<div className={'alert alert-'+noticeType+' d-flex align-items-center gap-2'} role="status"><CheckCircle2 size={16}/><span>{notice}</span></div>}
+  <div className="orders-filter-grid">
+   <input className="form-control" placeholder="Search order, customer or email" value={search} onChange={e=>setSearch(e.target.value)}/>
+   <select className="form-select" value={status} onChange={e=>setStatus(e.target.value)}>
+    <option value="">All fulfilment statuses</option>
+    {['pending_payment','payment_failed',...FULFILMENT_STATUSES,'refunded'].map(value=><option key={value} value={value}>{label(value)}</option>)}
+   </select>
+   <select className="form-select" value={paymentStatus} onChange={e=>setPaymentStatus(e.target.value)}>
+    <option value="">All payment statuses</option>
+    {['pending','paid','failed','partially_refunded','refunded'].map(value=><option key={value} value={value}>{label(value)}</option>)}
+   </select>
+   <select className="form-select" value={paymentMethod} onChange={e=>setPaymentMethod(e.target.value)}>
+    <option value="">All payment methods</option><option value="cod">Cash on Delivery</option><option value="razorpay">Razorpay</option>
+   </select>
+   <label><span>From</span><input className="form-control" type="date" value={dateFrom} max={dateTo||undefined} onChange={e=>setDateFrom(e.target.value)}/></label>
+   <label><span>To</span><input className="form-control" type="date" value={dateTo} min={dateFrom||undefined} onChange={e=>setDateTo(e.target.value)}/></label>
+  </div>
+  <div className="table-responsive">
+   <table className="table align-middle orders-data-table">
+    <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfilment</th><th>Actions</th></tr></thead>
+    <tbody>
+     {orders.map(order=><tr key={order.id}>
+      <td><b>{order.order_number}</b><small className="d-block text-muted">{new Date(order.created_at).toLocaleString('en-IN')}</small>{order.notes&&<small className="d-block mt-1 text-primary">Instructions: {order.notes}</small>}</td>
+      <td>{order.address?.recipient_name||'—'}<small className="d-block text-muted">{order.address?.phone||''}</small></td>
+      <td>₹{order.total}</td>
+      <td><span className="badge text-bg-light">{label(order.payment_status)}</span><small className="d-block">{label(order.payment_method)}</small></td>
+      <td><select className="form-select form-select-sm orders-status-select" value={order.status} onChange={e=>update(order.id,e.target.value)} disabled={actionBusy||!FULFILMENT_STATUSES.includes(order.status)&&order.status!=='pending_payment'}>
+       <option value={order.status}>{label(order.status)}</option>
+       {FULFILMENT_STATUSES.filter(value=>value!==order.status).map(value=><option key={value} value={value}>{label(value)}</option>)}
+      </select></td>
+      <td><div className="d-flex flex-wrap gap-1">
+       {order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
+       {['admin','super_admin'].includes(user?.role)&&order.payment_method==='razorpay'&&order.payment_status==='paid'&&order.status!=='refunded'&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
+       <button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(order)} title="View order history"><Clock3 size={14}/></button>
+      </div></td>
+     </tr>)}
+     {!orders.length&&<tr><td colSpan="6" className="text-center text-muted py-4">{busy?'Loading orders…':'No orders match these filters.'}</td></tr>}
+    </tbody>
+   </table>
+  </div>
+  <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setPage} onPageSizeChange={value=>{setPageSize(value);setPage(1)}} label="orders"/>
+  {historyOrder&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget)setHistoryOrder(null)}}>
+   <section className="mm-modal orders-history-modal" role="dialog" aria-modal="true">
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">ORDER AUDIT TRAIL</span><h5>Order activity</h5><p>{historyOrder.order_number} · {historyOrder.address?.recipient_name}</p></div><button type="button" className="mm-modal-close" onClick={()=>setHistoryOrder(null)}>×</button></div>
+    <div className="orders-audit-list">
+     {historyEvents.map(event=><article className="orders-audit-event" key={event.id}>
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-2"><b>{label(event.status)}</b><time>{new Date(event.created_at).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'medium'})}</time></div>
+      <p>{event.note}</p>
+      <small>Updated by <b>{event.actor_name||'System'}</b>{event.actor_email?' · '+event.actor_email:''}</small>
+     </article>)}
+     {!historyEvents.length&&<p className="text-muted">No order activity has been recorded.</p>}
+    </div>
+    <div className="mm-modal-actions"><button className="btn btn-light" onClick={()=>setHistoryOrder(null)}>Close</button></div>
+   </section>
+  </div>}
+  {dialog?.type==='refund'&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}>
+   <section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="order-refund-title">
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT REFUND</span><h5 id="order-refund-title">Issue customer refund</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
+    <form onSubmit={submitRefund}>
+     <label className="form-label">Refund amount (₹)</label>
+     <input className="form-control mb-3" type="number" min="0.01" max={dialog.order.total} step="0.01" value={refundAmount} onChange={e=>setRefundAmount(e.target.value)} required/>
+     <label className="form-label">Reason for refund</label>
+     <textarea className="form-control" rows="3" maxLength="500" value={refundReason} onChange={e=>setRefundReason(e.target.value)} placeholder="Explain why this refund is being issued" required/>
+     <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Submitting…':'Submit refund'}</button></div>
+    </form>
+   </section>
+  </div>}
+  {dialog?.type==='payment'&&<div className="mm-modal-backdrop" role="presentation" onMouseDown={e=>{if(e.target===e.currentTarget&&!actionBusy)setDialog(null)}}>
+   <section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="order-payment-title">
+    <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT CONFIRMATION</span><h5 id="order-payment-title">Confirm collection</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
+    <form onSubmit={submitPayment}>
+     <div className="mm-confirm-box">Confirm that you received <b>₹{dialog.order.total}</b> from the customer. The order will be marked paid and the action will be logged.</div>
+     <label className="form-label mt-3">Payment reference (optional)</label>
+     <input className="form-control mb-3" maxLength={120} placeholder="Receipt or transaction reference" value={paymentReference} onChange={e=>setPaymentReference(e.target.value)}/>
+     <label className="form-label">Note (optional)</label>
+     <textarea className="form-control" rows="2" maxLength={500} placeholder="Add a short note" value={paymentNote} onChange={e=>setPaymentNote(e.target.value)}/>
+     <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Saving…':'Confirm Collection'}</button></div>
+    </form>
+   </section>
+  </div>}
+ </div>;
 }

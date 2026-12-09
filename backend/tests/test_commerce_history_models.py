@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from app.api.commerce import record_order_activity, allocate_inventory_across_branches
+from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx
 
 from app.models import (
     CommerceActivityEvent,
@@ -80,6 +80,18 @@ class CommerceHistoryModelTests(unittest.TestCase):
         for event_name in ("tryon_clicked", "checkout_started", "cod_opted",
                            "payment_failed", "payment_abandoned", "purchase_succeeded"):
             self.assertLessEqual(len(event_name), CommerceActivityEvent.__table__.c.event_type.type.length)
+
+    def test_orders_export_builds_valid_xlsx_container(self):
+        from zipfile import ZipFile
+        from io import BytesIO
+
+        content = make_orders_xlsx(["Order", "Total"], [["MMZ-001", Decimal("125.50")]])
+        self.assertTrue(content.startswith(b"PK"))
+        with ZipFile(BytesIO(content)) as workbook:
+            self.assertIn("xl/worksheets/sheet1.xml", workbook.namelist())
+            sheet = workbook.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertIn("MMZ-001", sheet)
+            self.assertIn("125.50", sheet)
 
     def test_order_status_events_have_transition_and_actor(self):
         self.assertEqual(RetailOrderStatusEvent.__tablename__, "retail_order_status_events")

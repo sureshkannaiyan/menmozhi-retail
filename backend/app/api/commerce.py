@@ -1,7 +1,10 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+from xml.sax.saxutils import escape
 import hashlib, hmac, json, re, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -18,7 +21,7 @@ from app.services.tryon_billing import verify_captured_payment, apply_captured_i
 from app.services.realtime import redis_event_stream
 from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
 from app.models import (User, Role, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
- RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage)
+ RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage, UserBranchAccess)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
 
@@ -703,19 +706,136 @@ def download_invoice(order_id:str,user:User=Depends(shopper_user),db:Session=Dep
  if not path.exists(): raise HTTPException(404,'Invoice file is missing')
  return FileResponse(path,media_type='application/pdf',filename=f'{invoice.invoice_number}.pdf')
 
-@router.get('/admin/orders')
-def admin_orders(status:str|None=None,page:int=1,page_size:int=20,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- page=max(1,page);page_size=min(100,max(1,page_size))
- q=select(RetailOrder)
+def require_order_management(db,user):
+ if user.role.code in ('admin','super_admin'):
+  return
+ if not has_permission(db,user,'orders.manage'):
+  raise HTTPException(403,'Missing permission: orders.manage')
+
+
+def order_scope_filters(db,user):
+ if user.role.code=='super_admin':
+  return []
+ tenant_id=(user.retailer_id or user.id) if user.role.code=='admin' else (user.retailer_id or user.parent_user_id)
+ if not tenant_id:
+  return [RetailOrder.id=='__no_matching_order__']
+ filters=[RetailOrder.retailer_id==tenant_id]
+ if user.role.code not in ('admin','super_admin'):
+  branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+  if branch_ids:
+   filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+ return filters
+
+
+def order_is_in_scope(db,user,order_id):
+ return bool(db.scalar(select(RetailOrder.id).where(
+  RetailOrder.id==order_id,*order_scope_filters(db,user)
+ ).limit(1)))
+
+
+def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
+ q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
+ if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
+ if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
+ if date_from:
+  start=datetime.combine(date_from,datetime.min.time(),tzinfo=timezone.utc)
+  q=q.where(RetailOrder.created_at>=start)
+ if date_to:
+  end=datetime.combine(date_to+timedelta(days=1),datetime.min.time(),tzinfo=timezone.utc)
+  q=q.where(RetailOrder.created_at<end)
+ if search and search.strip():
+  needle='%'+search.strip()+'%'
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+ return q
+
+
+@router.get('/admin/orders')
+def admin_orders(status:str|None=None,payment_status:str|None=None,payment_method:str|None=None,
+ date_from:date|None=None,date_to:date|None=None,search:str|None=None,
+ page:int=1,page_size:int=20,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ page=max(1,page);page_size=min(100,max(1,page_size))
+ q=build_admin_order_query(db,user,status,payment_status,payment_method,date_from,date_to,search)
  total=db.scalar(select(func.count()).select_from(q.subquery())) or 0
- rows=db.scalars(q.order_by(RetailOrder.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
- return {'items':[order_dict(x,db) for x in rows],'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size}
+ rows=db.execute(q.order_by(RetailOrder.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
+ return {'items':[order_dict(order,db) for order,customer in rows],'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size}
+
+
+def make_orders_xlsx(headers,rows):
+ def column_name(number):
+  result=''
+  while number:
+   number,remainder=divmod(number-1,26)
+   result=chr(65+remainder)+result
+  return result
+ def cell_xml(reference,value):
+  if value is None: return f'<c r="{reference}"/>'
+  if isinstance(value,(int,float,Decimal)) and not isinstance(value,bool):
+   return f'<c r="{reference}"><v>{value}</v></c>'
+  return f'<c r="{reference}" t="inlineStr"><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
+ all_rows=[headers]+rows
+ xml_rows=[]
+ for row_number,row in enumerate(all_rows,1):
+  cells=''.join(cell_xml(f'{column_name(index)}{row_number}',value) for index,value in enumerate(row,1))
+  xml_rows.append(f'<row r="{row_number}">{cells}</row>')
+ last_cell=f'{column_name(len(headers))}{max(1,len(all_rows))}'
+ worksheet=('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+  '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+  '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>'
+  f'<dimension ref="A1:{last_cell}"/><sheetData>{"".join(xml_rows)}</sheetData></worksheet>')
+ output=BytesIO()
+ with ZipFile(output,'w',ZIP_DEFLATED) as workbook:
+  workbook.writestr('[Content_Types].xml','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>''')
+  workbook.writestr('_rels/.rels','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>''')
+  workbook.writestr('xl/workbook.xml','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+<sheets><sheet name="Orders" sheetId="1" r:id="rId1"/></sheets></workbook>''')
+  workbook.writestr('xl/_rels/workbook.xml.rels','''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+</Relationships>''')
+  workbook.writestr('xl/worksheets/sheet1.xml',worksheet)
+ return output.getvalue()
+
+
+@router.get('/admin/orders/export')
+def export_admin_orders(status:str|None=None,payment_status:str|None=None,payment_method:str|None=None,
+ date_from:date|None=None,date_to:date|None=None,search:str|None=None,
+ user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ q=build_admin_order_query(db,user,status,payment_status,payment_method,date_from,date_to,search)
+ records=db.execute(q.order_by(RetailOrder.created_at.desc())).all()
+ rows=[]
+ for order,customer in records:
+  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
+  item_summary='; '.join(f'{item.product_name} ({item.sku}) × {item.quantity}' for item in items)
+  address=order.address_snapshot or {}
+  delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
+  created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
+  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
+   order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
+   order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
+ headers=['Order number','Created at (UTC)','Customer','Email','Phone','Items','Units','Subtotal','Discount','Tax','Shipping','Total','Currency','Payment method','Payment status','Fulfilment status','Retailer ID','Branch ID','Delivery address','Customer instructions']
+ data=make_orders_xlsx(headers,rows)
+ stamp=datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
+ return StreamingResponse(BytesIO(data),media_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  headers={'Content-Disposition':f'attachment; filename="retail-orders-{stamp}.xlsx"'})
+
 @router.patch('/admin/orders/{order_id}')
-def update_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def update_order(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ require_order_management(db,user)
  o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
- if not o: raise HTTPException(404,'Order not found')
- new=data.get('status'); allowed={'processing','packed','shipped','in_transit','delivered','cancelled'}
+ if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
+ new=data.get('status'); allowed={'processing','packed','ready_for_pickup','shipped','in_transit','delivered','collected','cancelled'}
  if new not in allowed: raise HTTPException(400,'Invalid order status')
  if new=='cancelled' and o.payment_status=='paid': raise HTTPException(409,'Paid orders require the refund workflow before cancellation')
  if new=='cancelled':
@@ -725,24 +845,38 @@ def update_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
    r.status='released'
  previous=o.status
  o.status=new
- append_order_status(db,o,user,new,f'Order status changed from {previous} to {new}',previous_status=previous)
+ append_order_status(db,o,user,new,f'Fulfilment status changed from {previous} to {new}. {str(data.get("note") or "").strip()}',previous_status=previous)
  db.commit(); return order_dict(o,db)
 
 @router.patch('/admin/orders/{order_id}/payment')
-def settle_cod_payment(order_id:str,data:dict,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def settle_cod_payment(order_id:str,data:dict,user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ require_order_management(db,user)
  o=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id).with_for_update())
- if not o: raise HTTPException(404,'Order not found')
- if o.payment_method!='cod' or o.payment_status!='pending': raise HTTPException(409,'Only unpaid COD orders can be settled here')
- if data.get('payment_status')!='paid': raise HTTPException(400,'Set payment_status to paid after collecting the COD amount')
+ if not o or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
+ if o.payment_method!='cod' or o.payment_status!='pending': raise HTTPException(409,'Only unpaid Cash on Delivery orders can be marked paid here')
+ if data.get('payment_status')!='paid': raise HTTPException(400,'Set payment_status to paid after confirming receipt')
+ note=str(data.get('note') or '').strip()
+ reference=str(data.get('reference') or '').strip()
+ if len(note)>500 or len(reference)>120: raise HTTPException(400,'Payment note or reference is too long')
  o.payment_status='paid'
- for r in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==o.id,OrderInventoryReservation.status=='reserved')).all():
-  inv=db.get(Inventory,r.inventory_id)
-  if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
-  r.status='consumed'
+ previous_order_status=o.status
+ if o.status=='pending_payment': o.status='confirmed'
+ for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==o.id,OrderInventoryReservation.status=='reserved')).all():
+  inventory=db.get(Inventory,reservation.inventory_id)
+  if inventory:
+   inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity)
+   inventory.quantity=max(0,inventory.quantity-reservation.quantity)
+  reservation.status='consumed'
  ensure_invoice(db,o)
- db.add(RetailOrderStatusEvent(order_id=o.id,actor_user_id=user.id,previous_status=o.status,new_status=o.status,note='Cash on delivery payment collected'))
- record_order_activity(db,o,'purchase_succeeded',{'payment_mode':'cash_on_delivery_settlement'})
- db.commit(); return order_dict(o,db)
+ payment_note=f"Payment marked paid by {user.full_name} ({user.email}) via {o.payment_method.upper()}."
+ if reference: payment_note+=f" Reference: {reference}."
+ if note: payment_note+=f" Note: {note}"
+ db.add(RetailOrderStatusEvent(order_id=o.id,actor_user_id=user.id,previous_status='payment_pending',new_status='payment_paid',note=payment_note))
+ if o.status!=previous_order_status:
+  append_order_status(db,o,user,o.status,'Order confirmed after payment was marked paid.',previous_status=previous_order_status)
+ record_order_activity(db,o,'purchase_succeeded',{'payment_mode':o.payment_method,'manually_marked_paid':True,'payment_reference':reference or None})
+ db.commit()
+ return order_dict(o,db)
 
 @router.post('/admin/orders/{order_id}/refund')
 def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
@@ -779,7 +913,7 @@ def customer_order_history(order_id:str,user:User=Depends(shopper_user),db:Sessi
 @router.get('/admin/orders/{order_id}/history')
 def admin_order_history(order_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
  order=db.get(RetailOrder,order_id)
- if not order: raise HTTPException(404,'Order not found')
+ if not order or not order_is_in_scope(db,user,order_id): raise HTTPException(404,'Order not found')
  rows=db.execute(select(RetailOrderStatusEvent,User).outerjoin(User,User.id==RetailOrderStatusEvent.actor_user_id).where(RetailOrderStatusEvent.order_id==order.id).order_by(RetailOrderStatusEvent.created_at)).all()
  return {'order_id':order.id,'order_number':order.order_number,'current_status':order.status,'events':[{'id':e.id,'previous_status':e.previous_status,'status':e.new_status,'note':e.note,'actor_name':actor.full_name if actor else 'System','actor_email':actor.email if actor else None,'created_at':e.created_at} for e,actor in rows]}
 
