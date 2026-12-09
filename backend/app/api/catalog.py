@@ -348,6 +348,7 @@ def serve_product_image(filename:str):
         raise HTTPException(404,'Product image not found')
     return FileResponse(
         path=image_path,
+        filename=filename,
         content_disposition_type='inline',
         headers={
             'Cache-Control':'public, max-age=31536000, immutable',
