@@ -43,14 +43,14 @@ def effective_inventory_variant_id(db, product_id, variant_id, preferred_branch_
  """Resolve the stock bucket used by catalogue, cart and checkout.
 
  Older product creation saved opening stock against the base product before
- colour/size variants existed. Treat that quantity as shared only when there
- are no variant-specific inventory rows in the eligible branch scope.
+ colour/size variants existed. Keep this base quantity shared for variants
+ without their own inventory row; a variant with its own row uses that stock.
  """
  if not variant_id:
   return None
  conditions = [
   Inventory.product_id == product_id,
-  Inventory.variant_id.is_not(None),
+  Inventory.variant_id == variant_id,
  ]
  if preferred_branch_id:
   conditions.append(Inventory.branch_id == preferred_branch_id)
