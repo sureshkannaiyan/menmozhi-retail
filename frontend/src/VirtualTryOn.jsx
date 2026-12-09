@@ -379,9 +379,12 @@ export default function VirtualTryOn(){
  }
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('')}
- async function submit(e){e.preventDefault();if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}setError('');setBusy(true);try{
+ async function submit(e){e.preventDefault();setError('');
+  const missing=views.filter(v=>!photos[v]);
+  if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
+  if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
+  setBusy(true);try{
   if(!consent?.ai_photo_processing)throw new Error('Please accept the photo-processing permission before starting Virtual Try-On.');
-  const missing=views.filter(v=>!photos[v]);if(!views.length||missing.length)throw new Error(`Please capture the selected customer view${missing.length>1?'s':''}: ${missing.map(v=>LABEL[v]).join(', ')}.`);
   const body=new FormData();
   if(source==='catalogue')body.append('product_id',product);
   // In-store mode sends only the customer photo, which also contains the held garment.
@@ -451,7 +454,7 @@ export default function VirtualTryOn(){
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
    {error&&<div className="tryon-error d-flex align-items-center gap-2" role="alert"><AlertCircle size={18}/><span className="flex-grow-1">{String(error)}</span><button type="button" className="btn-close btn-close-white flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
-   <div className="tryon-submit-dock"><button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!captured||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button></div>
+   <div className="tryon-submit-dock"><button className="tryon-generate-btn tryon-submit-btn" type="submit" disabled={busy||!allowed||!consentLoaded||!usage||!!(job&&['queued','processing'].includes(job.status))}>{busy?<><RefreshCw className="spin"/> Preparing your look…</>:<><Sparkles size={19}/> TryOn Now</>}</button></div>
   </form></section>
   <aside className="tryon-pro-side">
    <div className="tryon-pro-card tryon-output-card">

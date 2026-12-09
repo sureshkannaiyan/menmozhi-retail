@@ -3113,3 +3113,51 @@ body { overflow-x: hidden; }
 .checkout-summary-photo>img{background:#f6faff!important;padding:4px;box-sizing:border-box}
 .shop-product .product-photo>img{padding:8px!important;box-sizing:border-box}
 .tryon-pro .tryon-inline-camera-stage>img{background:#071b32!important}
+
+
+/* Customer registration form: professional placeholders, responsive spacing and password feedback. */
+.register-wrap{padding:24px 12px!important}
+.register-card{width:min(620px,calc(100vw - 28px))!important;max-height:calc(100svh - 28px)!important;overflow-y:auto!important;padding:clamp(22px,4vw,38px)!important}
+.register-card .brand-mark{margin-bottom:12px!important}
+.register-kicker{display:block;margin:0 0 6px;color:#2674c8;font-size:9px;font-weight:900;letter-spacing:1.8px}
+.register-card h2{margin:0 0 8px!important}
+.register-card>p{margin-bottom:20px!important;line-height:1.55}
+.register-form{display:grid;gap:14px}
+.register-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.register-field-wrap{min-width:0}
+.register-field{width:100%!important;min-height:48px!important;padding:12px 14px!important;border:1px solid #dce7f5!important;border-radius:12px!important;background:linear-gradient(145deg,#fff,#f8fbff)!important;color:#1a3a67!important;font-size:13px!important;box-shadow:0 3px 10px rgba(22,67,120,.035)}
+.register-field::placeholder{color:#8295b0;opacity:1}
+.register-field:focus{background:#fff!important;border-color:#65a1ea!important;box-shadow:0 0 0 4px rgba(44,123,229,.12)!important}
+.register-field-wide{grid-column:1/-1}
+.register-field-hint{display:block;margin:6px 2px 0;color:#7f91aa;font-size:10px;line-height:1.45}
+.register-password-rules{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 9px;margin:8px 2px 0}
+.register-password-rules>span{display:flex;align-items:center;gap:5px;color:#8796ab;font-size:9px}
+.register-password-rules>span.valid{color:#16845b;font-weight:750}
+.register-rule-dot{width:10px;height:10px;border:1px solid #a9b8ca;border-radius:50%}
+.register-captcha-box,.register-privacy-box{padding:13px;border:1px solid #dce8f6;border-radius:14px;background:linear-gradient(145deg,#f8fbff,#eff6ff)}
+.register-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;color:#2a5485}
+.register-section-head>div{display:grid;gap:3px}
+.register-section-head b{font-size:12px;font-weight:850}
+.register-section-head small{color:#8194ad;font-size:10px}
+.register-section-head>svg{color:#2871c8;flex-shrink:0}
+.register-captcha-row{display:grid;grid-template-columns:minmax(135px,.8fr) minmax(0,1fr);gap:9px}
+.register-captcha-question{display:grid;place-items:center;min-height:44px;padding:8px 12px;border:1px dashed #94b6df;border-radius:10px;background:#fff;color:#225489;font-size:15px;letter-spacing:.4px;text-align:center}
+.register-captcha-row .form-control{min-width:0;min-height:44px}
+.register-consent{display:flex;align-items:flex-start;gap:9px;padding:10px 0;border-top:1px solid #e0eaf5}
+.register-consent:first-of-type{border-top:0}
+.register-consent input{width:16px;height:16px;flex-shrink:0;margin:2px 0 0;accent-color:#2168c5}
+.register-consent span{display:grid;gap:3px}
+.register-consent b{color:#34577f;font-size:11px}
+.register-consent small{color:#7b8fa9;font-size:9px;line-height:1.5}
+.register-submit{min-height:48px!important;display:flex!important;align-items:center;justify-content:center;gap:8px;border-radius:12px!important;font-size:13px!important}
+.register-back{display:flex;align-items:center;justify-content:center;gap:6px;margin-top:7px!important;color:#55789f!important;font-size:11px}
+.register-resend-row{display:grid;justify-items:center;gap:3px;margin-top:2px}
+.register-resend-row small{color:#8294ad;font-size:10px;text-align:center;line-height:1.45}
+@media(max-width:540px){
+ .register-wrap{place-items:start center!important;padding:12px 8px!important}
+ .register-card{width:100%!important;max-height:none!important;padding:20px 16px!important}
+ .register-fields{grid-template-columns:minmax(0,1fr)!important}
+ .register-field-wide{grid-column:auto}
+ .register-captcha-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+ .register-password-rules{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+}
