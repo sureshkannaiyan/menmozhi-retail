@@ -772,3 +772,47 @@
  .product-photo-actions{top:8px!important;right:8px!important;padding:0!important}
  .product-photo-actions .wish-btn{width:35px!important;height:35px!important;min-width:35px!important;min-height:35px!important}
 }
+
+/* Category labels remain readable in every selected/pressed/focused state. */
+.shop-categories button,
+.shop-categories button span{
+ color:#526882!important;
+ -webkit-text-fill-color:#526882!important;
+ opacity:1!important;
+ visibility:visible!important;
+ text-indent:0!important;
+}
+.shop-categories button.active,
+.shop-categories button.active span,
+.shop-categories button[aria-pressed="true"],
+.shop-categories button[aria-pressed="true"] span,
+.shop-categories button:active,
+.shop-categories button:active span{
+ color:#fff!important;
+ -webkit-text-fill-color:#fff!important;
+ opacity:1!important;
+ visibility:visible!important;
+}
+.shop-categories button{
+ display:inline-flex!important;align-items:center!important;justify-content:center!important;
+ min-height:39px!important;white-space:nowrap!important;
+}
+.shop-categories button span{
+ display:inline!important;position:relative!important;
+ font:inherit!important;line-height:1.25!important;letter-spacing:normal!important;
+}
+.shop-categories button.active,
+.shop-categories button[aria-pressed="true"]{
+ background:linear-gradient(110deg,#08a66a,#079b57)!important;
+ border-color:#079b57!important;
+ box-shadow:0 6px 16px rgba(7,155,87,.18)!important;
+}
+.shop-categories button:focus-visible{
+ outline:3px solid rgba(35,128,220,.32)!important;
+ outline-offset:2px!important;
+}
+@media(max-width:650px){
+ .shop-categories{align-items:center!important}
+ .shop-categories button{min-height:40px!important;padding:9px 15px!important;font-size:12px!important}
+ .shop-categories button span{display:inline!important}
+}
