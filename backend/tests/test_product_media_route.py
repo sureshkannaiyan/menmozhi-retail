@@ -3,6 +3,7 @@ import io
 import os
 import tempfile
 from unittest.mock import Mock
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -19,6 +20,18 @@ from PIL import Image
 
 
 class ProductMediaRouteTests(unittest.TestCase):
+    def test_product_media_access_is_shared_across_retailer_accounts(self):
+        product = SimpleNamespace(retailer_id="retailer-a", status="approved", is_published=True)
+        user = SimpleNamespace(
+            role=SimpleNamespace(code="end_user"),
+            retailer_id="retailer-b",
+            parent_user_id="retailer-b",
+        )
+
+        # In this dedicated single-showroom deployment, route permissions—not
+        # product ownership metadata—govern product/media management access.
+        catalog.require_product_owner(product, user)
+
     def test_uploaded_product_image_is_served_inline_with_cache_headers(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
