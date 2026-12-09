@@ -129,38 +129,38 @@ export default function Register(){
   <section className="login-card register-card">
    <div className="brand-mark">M</div>
    <span className="register-kicker">MENMOZHI RETAIL</span>
-   <h2>{created?'Verify your email':'Create your customer account'}</h2>
-   <p>{created?'Enter the six-digit code sent to your email address.':'Create an account to save your cart, manage delivery addresses and track orders.'}</p>
+   <h2>{created?'Verify your email':'Create your account'}</h2>
+   {created&&<p className="register-verify-copy">Enter the six-digit code sent to your email.</p>}
    {error&&<div className="alert alert-danger d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
    {message&&<div className="alert alert-info" role="status">{message}</div>}
    {!created?<form className="register-form" onSubmit={create} noValidate>
     <div className="register-fields">
-     <input className="form-control register-field register-field-wide" type="text" name="full_name" autoComplete="name" placeholder="Full name (at least 3 characters)" aria-label="Full name" minLength={3} maxLength={160} value={form.full_name} onChange={event=>update('full_name',event.target.value)} required/>
+     <input className="form-control register-field register-field-wide" type="text" name="full_name" autoComplete="name" placeholder="Full name (3+ characters)" aria-label="Full name" minLength={3} maxLength={160} value={form.full_name} onChange={event=>update('full_name',event.target.value)} required/>
      <input className="form-control register-field" type="email" name="email" autoComplete="email" placeholder="Email address" aria-label="Email address" maxLength={254} value={form.email} onChange={event=>update('email',event.target.value)} required/>
      <input className="form-control register-field" type="tel" name="phone" autoComplete="tel" inputMode="tel" placeholder="Phone number" aria-label="Phone number" maxLength={20} value={form.phone} onChange={event=>update('phone',event.target.value)} required/>
      <div className="register-field-wrap">
       <input className="form-control register-field" type="password" name="new-password" autoComplete="new-password" placeholder="Create password" aria-label="Create password" minLength={8} maxLength={15} value={form.password} onFocus={()=>setPasswordTouched(true)} onChange={event=>update('password',event.target.value)} required/>
-      <small className="register-field-hint">Use 8–15 characters with uppercase, lowercase, number and special character.</small>
+      <small className="register-field-hint">8–15 characters · A–Z · a–z · 0–9 · symbol</small>
       {passwordTouched&&form.password.length>0&&<div className="register-password-rules">{passwordRules.map(rule=><span className={rule.test(form.password)?'valid':''} key={rule.label}>{rule.test(form.password)?<CheckCircle2 size={12}/>:<span className="register-rule-dot"/>}{rule.label}</span>)}</div>}
      </div>
-     <input className="form-control register-field" type="password" name="confirm-password" autoComplete="new-password" placeholder="Confirm password" aria-label="Confirm password" minLength={8} maxLength={15} value={confirmPassword} onChange={event=>setConfirmPassword(event.target.value)} required/>
+     <input className="form-control register-field" type="password" name="confirm-password" autoComplete="new-password" placeholder="Re-enter password" aria-label="Re-enter password" minLength={8} maxLength={15} value={confirmPassword} onChange={event=>setConfirmPassword(event.target.value)} required/>
     </div>
     <section className="register-captcha-box">
-     <div className="register-section-head"><div><b>Security check</b><small>Answer this quick question to continue.</small></div><button type="button" className="btn btn-sm btn-outline-secondary" onClick={refreshCaptcha} disabled={captchaLoading}><RefreshCw size={13}/> Refresh</button></div>
+     <div className="register-section-head"><div><b>Security check</b><small>Quick security check.</small></div><button type="button" className="btn btn-sm btn-outline-secondary" onClick={refreshCaptcha} disabled={captchaLoading}><RefreshCw size={13}/> Refresh</button></div>
      <div className="register-captcha-row">
       <strong className="register-captcha-question">{captchaLoading?'Loading…':captcha?.question||'Security check unavailable'}</strong>
       <input className="form-control" type="text" inputMode="numeric" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label="Security check answer" placeholder="Answer" maxLength={8} value={captchaAnswer} onChange={event=>setCaptchaAnswer(event.target.value)} required/>
      </div>
     </section>
     <section className="register-privacy-box">
-     <div className="register-section-head"><div><b>Photo privacy permissions</b><small>Required to use the Virtual Try-On service.</small></div><ShieldCheck size={21}/></div>
+     <div className="register-section-head"><div><b>Photo privacy permissions</b><small>Required for Virtual Try-On.</small></div><ShieldCheck size={21}/></div>
      <label className="register-consent">
       <input type="checkbox" checked={form.ai_photo_processing_consent} onChange={event=>update('ai_photo_processing_consent',event.target.checked)} required/>
-      <span><b>Allow photo processing</b><small>I agree that my selected photo may be securely processed to create my Virtual Try-On preview.</small></span>
+      <span><b>Allow photo processing</b><small>Process my photo for Virtual Try-On.</small></span>
      </label>
      <label className="register-consent">
       <input type="checkbox" checked={form.photo_server_storage_consent} onChange={event=>update('photo_server_storage_consent',event.target.checked)} required/>
-      <span><b>Allow photo storage</b><small>I agree that my original photo may be retained on the retailer’s server. I can withdraw this permission later in privacy settings.</small></span>
+      <span><b>Allow photo storage</b><small>Store my original photo for this service.</small></span>
      </label>
     </section>
     <button className="btn btn-primary w-100 register-submit" type="submit" disabled={submitting||captchaLoading||!captcha?.challenge_id}>{submitting?<><RefreshCw size={16} className="spin"/> Creating account…</>:<><UserPlus size={17}/> Create account</>}</button>
