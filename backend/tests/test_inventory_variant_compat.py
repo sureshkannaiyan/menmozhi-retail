@@ -10,6 +10,9 @@ class InventoryVariantCompatibilityTests(unittest.TestCase):
     def test_variant_stock_is_used_when_variant_inventory_exists(self):
         self.assertEqual(inventory_variant_bucket_id("variant-1", True), "variant-1")
 
+    def test_variant_without_its_own_row_can_still_use_shared_base_stock(self):
+        self.assertIsNone(inventory_variant_bucket_id("variant-2", False))
+
     def test_non_variant_product_always_uses_base_stock(self):
         self.assertIsNone(inventory_variant_bucket_id(None, True))
 
