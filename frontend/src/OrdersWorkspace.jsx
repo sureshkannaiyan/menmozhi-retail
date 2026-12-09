@@ -5,7 +5,7 @@ import Pagination from './Pagination';
 
 const FULFILMENT_STATUSES=[
  'processing','packed','ready_for_pickup','shipped','in_transit',
- 'delivered','collected','cancelled'
+ 'delivered','collected','cancelled','returned'
 ];
 const label=value=>String(value||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 
@@ -26,6 +26,8 @@ export default function OrdersWorkspace(){
  const [paymentReference,setPaymentReference]=useState('');
  const [refundAmount,setRefundAmount]=useState('');
  const [refundReason,setRefundReason]=useState('');
+ const [refundMethod,setRefundMethod]=useState('manual');
+ const [refundReference,setRefundReference]=useState('');
  const [actionBusy,setActionBusy]=useState(false);
  const [page,setPage]=useState(1);
  const [pageSize,setPageSize]=useState(20);
@@ -97,8 +99,10 @@ export default function OrdersWorkspace(){
   }catch(error){notify(error.response?.data?.detail||'Unable to load order history.','danger')}
  }
  async function refund(order){
-  setRefundAmount(String(order.total??''));
+  setRefundAmount(String(Math.max(0,Number(order.total||0)-Number(order.refund_total||0)).toFixed(2)));
   setRefundReason('');
+  setRefundMethod(order.payment_method==='razorpay'?'gateway':'manual');
+  setRefundReference('');
   setDialog({type:'refund',order});
  }
  async function submitRefund(e){
@@ -108,9 +112,13 @@ export default function OrdersWorkspace(){
    notify('Enter a valid refund amount within the order total.','danger');return;
   }
   if(!refundReason.trim()){notify('Please enter a refund reason.','danger');return}
+  if(refundMethod==='manual'&&!refundReference.trim()){notify('Enter the bank/UPI transfer reference after completing the refund.','danger');return}
   setActionBusy(true);
   try{
-   await api.post('/commerce/admin/orders/'+dialog.order.id+'/refund',{amount,reason:refundReason.trim()});
+   await api.post('/commerce/admin/orders/'+dialog.order.id+'/refund',{
+    amount,reason:refundReason.trim(),refund_method:refundMethod,
+    reference:refundReference.trim()||undefined
+   });
    setDialog(null);notify('Refund request submitted.');
    await load();
   }catch(error){notify(error.response?.data?.detail||'Unable to submit the refund.','danger')}
@@ -164,17 +172,17 @@ export default function OrdersWorkspace(){
     <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Fulfilment</th><th>Actions</th></tr></thead>
     <tbody>
      {orders.map(order=><tr key={order.id}>
-      <td><b>{order.order_number}</b><small className="d-block text-muted">{new Date(order.created_at).toLocaleString('en-IN')}</small>{order.notes&&<small className="d-block mt-1 text-primary">Instructions: {order.notes}</small>}</td>
+      <td><b>{order.order_number}</b><small className="d-block text-muted">{new Date(order.created_at).toLocaleString('en-IN')}</small>{order.notes&&<small className="d-block mt-1 text-primary">Instructions: {order.notes}</small>}{order.buyer_gst_requested&&<small className="d-block text-muted">Buyer GSTIN: {order.buyer_gstin}</small>}{Number(order.refund_total||0)>0&&<small className="d-block text-danger">Refunded: ₹{order.refund_total}</small>}</td>
       <td>{order.address?.recipient_name||'—'}<small className="d-block text-muted">{order.address?.phone||''}</small></td>
       <td>₹{order.total}</td>
-      <td><span className="badge text-bg-light">{label(order.payment_status)}</span><small className="d-block">{label(order.payment_method)}</small></td>
+      <td><span className="badge text-bg-light">{label(order.payment_status)}</span><small className="d-block">{label(order.payment_method)}</small>{['cancelled','returned'].includes(order.status)&&['paid','partially_refunded'].includes(order.payment_status)&&<small className="d-block text-danger fw-semibold">Refund due · ₹{Math.max(0,Number(order.total||0)-Number(order.refund_total||0)).toFixed(2)}</small>}</td>
       <td><select className="form-select form-select-sm orders-status-select" value={order.status} onChange={e=>update(order.id,e.target.value)} disabled={actionBusy||!FULFILMENT_STATUSES.includes(order.status)&&order.status!=='pending_payment'}>
        <option value={order.status}>{label(order.status)}</option>
        {FULFILMENT_STATUSES.filter(value=>value!==order.status).map(value=><option key={value} value={value}>{label(value)}</option>)}
       </select></td>
       <td><div className="d-flex flex-wrap gap-1">
        {order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
-       {['admin','super_admin'].includes(user?.role)&&order.payment_method==='razorpay'&&order.payment_status==='paid'&&order.status!=='refunded'&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
+       {['admin','super_admin','end_user'].includes(user?.role)&&['paid','partially_refunded'].includes(order.payment_status)&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
        <button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(order)} title="View order history"><Clock3 size={14}/></button>
       </div></td>
      </tr>)}
@@ -194,6 +202,7 @@ export default function OrdersWorkspace(){
      </article>)}
      {!historyEvents.length&&<p className="text-muted">No order activity has been recorded.</p>}
     </div>
+    {(historyOrder.refunds||[]).length>0&&<section className="orders-refund-history mt-3"><h6>Refund history</h6>{historyOrder.refunds.map(refund=><article className="orders-audit-event" key={refund.id}><div className="d-flex justify-content-between gap-2"><b>₹{refund.amount} · {label(refund.status)}</b><time>{new Date(refund.processed_at||refund.created_at).toLocaleString('en-IN')}</time></div><p>{refund.reason} · {label(refund.method)}{refund.reference?' · '+refund.reference:''}{refund.gateway_refund_id?' · '+refund.gateway_refund_id:''}</p><small>Updated by <b>{refund.actor_name||'System'}</b>{refund.actor_email?' · '+refund.actor_email:''}</small></article>)}</section>}
     <div className="mm-modal-actions"><button className="btn btn-light" onClick={()=>setHistoryOrder(null)}>Close</button></div>
    </section>
   </div>}
@@ -202,7 +211,13 @@ export default function OrdersWorkspace(){
     <div className="mm-modal-head"><div><span className="mm-modal-kicker">PAYMENT REFUND</span><h5 id="order-refund-title">Issue customer refund</h5><p>{dialog.order.order_number}</p></div><button type="button" className="mm-modal-close" onClick={()=>setDialog(null)} disabled={actionBusy}>×</button></div>
     <form onSubmit={submitRefund}>
      <label className="form-label">Refund amount (₹)</label>
-     <input className="form-control mb-3" type="number" min="0.01" max={dialog.order.total} step="0.01" value={refundAmount} onChange={e=>setRefundAmount(e.target.value)} required/>
+     <input className="form-control mb-3" type="number" min="0.01" max={Math.max(0,Number(dialog.order.total||0)-Number(dialog.order.refund_total||0))} step="0.01" value={refundAmount} onChange={e=>setRefundAmount(e.target.value)} required/>
+     <label className="form-label">Refund method</label>
+     <select className="form-select mb-3" value={refundMethod} onChange={e=>setRefundMethod(e.target.value)}>
+      <option value="manual">Manual bank / UPI transfer</option>
+      {dialog.order.payment_method==='razorpay'&&<option value="gateway">Razorpay gateway refund</option>}
+     </select>
+     {refundMethod==='manual'&&<><label className="form-label">Bank / UPI reference</label><input className="form-control mb-3" maxLength={120} placeholder="Enter transfer reference" value={refundReference} onChange={e=>setRefundReference(e.target.value)} required/></>}
      <label className="form-label">Reason for refund</label>
      <textarea className="form-control" rows="3" maxLength="500" value={refundReason} onChange={e=>setRefundReason(e.target.value)} placeholder="Explain why this refund is being issued" required/>
      <div className="mm-modal-actions"><button type="button" className="btn btn-light" onClick={()=>setDialog(null)} disabled={actionBusy}>Cancel</button><button type="submit" className="btn btn-primary" disabled={actionBusy}>{actionBusy?'Submitting…':'Submit refund'}</button></div>

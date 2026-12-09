@@ -54,6 +54,9 @@ class RetailOrder(Base):
     total: Mapped[float]=mapped_column(Numeric(14,2)); currency: Mapped[str]=mapped_column(String(3),default='INR')
     idempotency_key: Mapped[str]=mapped_column(String(100),unique=True)
     notes: Mapped[str|None]=mapped_column(Text)
+    buyer_gst_requested: Mapped[bool]=mapped_column(Boolean,default=False)
+    buyer_gstin: Mapped[str|None]=mapped_column(String(15),nullable=True)
+    buyer_gst_name: Mapped[str|None]=mapped_column(String(160),nullable=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
     updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,onupdate=now)
 
@@ -94,8 +97,14 @@ class RetailRefund(Base):
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     payment_id: Mapped[str]=mapped_column(ForeignKey('retail_payments.id'),index=True)
     gateway_refund_id: Mapped[str|None]=mapped_column(String(120),unique=True)
-    amount: Mapped[float]=mapped_column(Numeric(14,2)); status: Mapped[str]=mapped_column(String(30),default='requested')
-    reason: Mapped[str]=mapped_column(Text); created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now)
+    amount: Mapped[float]=mapped_column(Numeric(14,2)); status: Mapped[str]=mapped_column(String(30),default='requested',index=True)
+    reason: Mapped[str]=mapped_column(Text)
+    refund_method: Mapped[str]=mapped_column(String(20),default='gateway')
+    reference: Mapped[str|None]=mapped_column(String(120),nullable=True)
+    actor_user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
+    processed_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,index=True)
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=now,onupdate=now)
 
 class RetailInvoice(Base):
     __tablename__='retail_invoices'

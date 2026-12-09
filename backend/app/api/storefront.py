@@ -117,6 +117,9 @@ def storefront_products(q:str|None=None,category_id:str|None=None,brand:str|None
     if brand: query=query.where(Product.brand.ilike(f'%{brand}%'))
     if min_price is not None: query=query.where(func.coalesce(Product.discount_price,Product.selling_price)>=min_price)
     if max_price is not None: query=query.where(func.coalesce(Product.discount_price,Product.selling_price)<=max_price)
+    stock=(stock or '').strip().lower()
+    if stock not in ('','in_stock','out_of_stock'):
+        stock=''
     if stock in ('in_stock','out_of_stock') or branch_id:
         variant_available=exists(
             select(Inventory.id)
@@ -162,21 +165,26 @@ def storefront_products(q:str|None=None,category_id:str|None=None,brand:str|None
             variant_rows=exists(
                 select(Inventory.id)
                 .join(ProductVariant, ProductVariant.id==Inventory.variant_id)
-                .where(Inventory.product_id==Product.id,ProductVariant.is_active.is_(True),inventory_branch_scope(branch_id))
+                .where(Inventory.product_id==Product.id,ProductVariant.is_active.is_(True),Inventory.quantity>Inventory.reserved_quantity,inventory_branch_scope(branch_id))
             )
             base_rows=exists(
                 select(Inventory.id).where(
                     Inventory.product_id==Product.id,
                     Inventory.variant_id.is_(None),
+                    Inventory.quantity>Inventory.reserved_quantity,
                     inventory_branch_scope(branch_id),
                 )
             )
             base_rows_relevant=and_(base_rows,or_(~active_variants,unmanaged_variants))
             query=query.where(or_(variant_rows,base_rows_relevant))
     total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
-    if sort=='price_low': query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).asc())
-    elif sort=='price_high': query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).desc())
-    else: query=query.order_by(Product.created_at.desc())
+    sort=(sort or 'newest').strip().lower()
+    if sort=='price_low':
+        query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).asc(),Product.created_at.desc(),Product.id.asc())
+    elif sort=='price_high':
+        query=query.order_by(func.coalesce(Product.discount_price,Product.selling_price).desc(),Product.created_at.desc(),Product.id.asc())
+    else:
+        query=query.order_by(Product.created_at.desc(),Product.id.desc())
     rows=db.scalars(query.offset((page-1)*page_size).limit(page_size)).all()
     return {"items":[product_payload(p,db,branch_id) for p in rows],"total":total,"page":page,"page_size":page_size,"pages":(total+page_size-1)//page_size}
 
