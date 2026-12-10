@@ -29,6 +29,7 @@ class ClientCreditTransaction(Base):
 class TryOnQuotaSetting(Base):
     __tablename__="tryon_quota_settings"
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
+    owner_user_id: Mapped[str|None]=mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True, nullable=True)
     daily_limit: Mapped[int]=mapped_column(Integer,default=9)
     client_ceiling: Mapped[int]=mapped_column(Integer,default=9)
     service_charge: Mapped[float]=mapped_column(Numeric(12,2),default=0)
