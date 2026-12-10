@@ -70,7 +70,7 @@ export default function TryOnProviderSettings(){
        <button type="button" className="btn btn-outline-primary btn-sm" onClick={()=>saveApiKey(p.id)} disabled={!settings.encryption_configured||credentialBusy===p.id||!(apiKeys[p.id]||'').trim()}>
         <Save size={14} className="me-1"/>{credentialBusy===p.id?'Saving…':'Save key'}
        </button>
-       {p.credential_source==='dashboard'&&<button type="button" className="btn btn-outline-danger btn-sm" onClick={()=>removeApiKey(p.id)} disabled={credentialBusy===p.id}>
+       {(p.credential_source==='dashboard'||p.credential_source==='dashboard_unavailable')&&<button type="button" className="btn btn-outline-danger btn-sm" onClick={()=>removeApiKey(p.id)} disabled={credentialBusy===p.id}>
         <Trash2 size={14} className="me-1"/>Remove saved key
        </button>}
       </div>
