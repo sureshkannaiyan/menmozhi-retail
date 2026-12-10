@@ -55,8 +55,7 @@ def process_tryon(job_id:str):
         provider_id = active_provider(db)
         if provider_id not in PROVIDERS or not provider_is_configured(provider_id):
             raise RuntimeError("The selected Virtual Try-On provider is not configured")
-        provider_model = PROVIDERS[provider_id]["model"]
-        job.provider_usage={"provider":provider_id,"model":provider_model,"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
+        job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
         db.commit()
         _publish_job(job)
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
@@ -84,13 +83,13 @@ def process_tryon(job_id:str):
         for view in views:
             if view not in VIEW_PROMPTS or view not in customer_images: raise RuntimeError(f"Missing {view} customer capture")
             person_path=_resolve_upload(customer_images[view])
-            job.provider_usage={"provider":provider_id,"model":provider_model,"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
+            job.provider_usage={"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
             _publish_job(job)
             reference_path = person_path if single_image_physical else garment_path
             if reference_path is None:
                 raise RuntimeError("The selected product image is unavailable")
-            logger.info("Submitting Virtual Try-On job_id=%s view=%s provider=%s", job_id, view, provider_id)
+            logger.info("Submitting Virtual Try-On job_id=%s view=%s", job_id, view)
             raw = generate_tryon_image(
                 provider_id,
                 person_path=person_path,
@@ -101,13 +100,13 @@ def process_tryon(job_id:str):
             )
             raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]
-            job.provider_usage={"provider":provider_id,"model":provider_model,"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
+            job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
             _publish_job(job)
             db.refresh(job)
             if job.status!="processing": raise RuntimeError("Try-On cancelled because customer withdrew photo-processing consent")
             output=out/f"{job.id}-{view}.png"; output.write_bytes(raw); generated.append(output); result_map[view]=str(output)
-            job.provider_usage={"provider":provider_id,"model":provider_model,"stage":"saving_results","requested_views":views,"completed_views":list(result_map.keys()),"current_view":view}
+            job.provider_usage={"stage":"saving_results","requested_views":views,"completed_views":list(result_map.keys()),"current_view":view}
             db.commit()
             _publish_job(job)
         charge=Decimal(str(job.charge_amount or 0))
@@ -124,7 +123,7 @@ def process_tryon(job_id:str):
         if charge > 0 and wallet:
             db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
-        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":provider_id,"model":provider_model,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views),"input_image_count":int(job.input_image_count or len(views)),"output_image_count":int(job.output_image_count or len(views))}
+        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","views":views,"requested_views":views,"completed_views":views,"image_count":len(views),"input_image_count":int(job.input_image_count or len(views)),"output_image_count":int(job.output_image_count or len(views))}
         db.commit()
         _publish_job(job)
     except Exception as exc:
