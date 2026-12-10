@@ -339,7 +339,18 @@ def list_roles(user:User=Depends(current_user),db:Session=Depends(get_db)):
     else:
         allowed=('admin','end_user','customer')
     rows=db.scalars(select(Role).order_by(Role.name)).all()
-    return [{"code":role.code,"name":role.name} for role in rows if role.code in allowed]
+    result=[]
+    for role in rows:
+        if role.code not in allowed:
+            continue
+        role_permissions=db.scalars(
+            select(Permission.code)
+            .join(RolePermission,RolePermission.permission_id==Permission.id)
+            .where(RolePermission.role_id==role.id)
+            .order_by(Permission.code)
+        ).all()
+        result.append({"code":role.code,"name":role.name,"permission_codes":role_permissions})
+    return result
 
 
 def account_in_retailer_scope(db:Session,retailer:User,target:User):
@@ -474,6 +485,17 @@ def get_user_profile(user_id:str,user:User=Depends(current_user),db:Session=Depe
         .join(UserPermission,UserPermission.permission_id==Permission.id)
         .where(UserPermission.user_id==target.id)
     ).all()
+    role_permission_codes=set(db.scalars(
+        select(Permission.code)
+        .join(RolePermission,RolePermission.permission_id==Permission.id)
+        .where(RolePermission.role_id==target.role_id)
+    ).all())
+    effective_permission_codes=set(role_permission_codes)
+    for code, description, granted in overrides:
+        if granted:
+            effective_permission_codes.add(code)
+        else:
+            effective_permission_codes.discard(code)
     order_count=0
     last_order=None
     customer_addresses=[]
@@ -510,6 +532,8 @@ def get_user_profile(user_id:str,user:User=Depends(current_user),db:Session=Depe
         "branch_ids":[row.branch_id for row in branch_rows],
         "branches":[{"id":row.branch_id,"name":row.name} for row in branch_rows],
         "permission_overrides":[{"code":row.code,"description":row.description,"granted":row.granted} for row in overrides],
+        "role_permission_codes":sorted(role_permission_codes),
+        "permission_codes":sorted(effective_permission_codes),
         "order_count":order_count,
         "last_order_number":last_order,
         "customer_addresses":customer_addresses,
@@ -556,11 +580,30 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
     if target.deleted_at:
         raise HTTPException(409,'Restore this account before editing it')
     payload=data.model_dump(exclude_unset=True)
+    if 'permission_codes' in payload and user.role.code != 'super_admin':
+        raise HTTPException(403,'Only Super Admin can manage platform permissions')
     before={
         "email":target.email,"full_name":target.full_name,"phone":target.phone,
         "role":target.role.code,"is_active":target.is_active,
         "city":target.city,"state":target.state,"pincode":target.pincode,
     }
+    before_role_permissions=set(db.scalars(
+        select(Permission.code)
+        .join(RolePermission,RolePermission.permission_id==Permission.id)
+        .where(RolePermission.role_id==target.role_id)
+    ).all())
+    before_effective_permissions=set(before_role_permissions)
+    before_overrides=db.execute(
+        select(Permission.code,UserPermission.granted)
+        .join(UserPermission,UserPermission.permission_id==Permission.id)
+        .where(UserPermission.user_id==target.id)
+    ).all()
+    for code, granted in before_overrides:
+        if granted:
+            before_effective_permissions.add(code)
+        else:
+            before_effective_permissions.discard(code)
+    before["permission_codes"]=sorted(before_effective_permissions)
     if 'email' in payload and payload['email']:
         next_email=str(payload['email']).strip().lower()
         existing=db.scalar(select(User.id).where(User.email==next_email,User.id!=target.id))
@@ -620,13 +663,35 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
             db.add(UserBranchAccess(user_id=target.id,branch_id=branch_id))
     if 'permission_codes' in payload:
         codes=set(payload['permission_codes'] or [])
-        permissions=db.scalars(select(Permission).where(Permission.code.in_(codes))).all() if codes else []
-        if len(permissions)!=len(codes):
+        all_permissions=db.scalars(select(Permission)).all()
+        permissions_by_code={permission.code:permission for permission in all_permissions}
+        if not codes.issubset(permissions_by_code):
             raise HTTPException(400,'One or more permissions are invalid')
-        for old in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all():
-            db.delete(old)
-        for permission in permissions:
-            db.add(UserPermission(user_id=target.id,permission_id=permission.id,granted=True))
+        assigned_role_id=target.role.id if target.role else target.role_id
+        inherited_codes=set(db.scalars(
+            select(Permission.code)
+            .join(RolePermission,RolePermission.permission_id==Permission.id)
+            .where(RolePermission.role_id==assigned_role_id)
+        ).all())
+        existing_overrides={
+            override.permission_id:override
+            for override in db.scalars(select(UserPermission).where(UserPermission.user_id==target.id)).all()
+        }
+        for permission in all_permissions:
+            should_grant=permission.code in codes
+            inherited=permission.code in inherited_codes
+            existing=existing_overrides.get(permission.id)
+            if should_grant == inherited:
+                if existing:
+                    db.delete(existing)
+            elif existing:
+                existing.granted=should_grant
+            else:
+                db.add(UserPermission(
+                    user_id=target.id,
+                    permission_id=permission.id,
+                    granted=should_grant,
+                ))
     audit(db,user,'user.update','user',target.id,before,payload,request)
     db.commit()
     db.refresh(target)
