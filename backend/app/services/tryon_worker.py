@@ -136,7 +136,7 @@ def process_tryon(job_id:str):
         if job:
             job.status="failed"; job.error_message="We could not complete this fitting. Please try again."; job.completed_at=datetime.now(timezone.utc)
             previous_provider=job.provider_usage or {}
-            job.provider_usage={**previous_provider,"stage":"failed","internal_error":str(exc)[:500]}
+            job.provider_usage={**previous_provider,"stage":"failed","internal_error":type(exc).__name__}
             reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_reservation"))
             refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_refund"))
             purchased_reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_purchased_reservation"))
