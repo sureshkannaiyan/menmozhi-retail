@@ -66,7 +66,7 @@ def quota_owner_id(user: User) -> str | None:
         # The customer inherits the policy of the account that created/owns it.
         return user.parent_user_id or user.retailer_id
     if role in ("admin", "end_user"):
-        return user.id
+        return user.retailer_id or user.parent_user_id or user.id
     return user.parent_user_id or user.retailer_id
 
 
@@ -1046,7 +1046,7 @@ def admin_overview(user:User=Depends(tryon_actor),user_id:str|None=None,db:Sessi
         target=db.get(User,user_id)
         if not target or target.role.code not in ("admin","end_user"):
             raise HTTPException(404,"Retailer or staff account not found")
-        owner_id=target.id
+        owner_id=target.retailer_id or target.parent_user_id or target.id
     cfg=quota_config(db,owner_id)
     wallet=db.scalar(select(ClientServiceWallet).order_by(ClientServiceWallet.updated_at.desc()))
     counts={s:db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status==s)) or 0 for s in ["queued","processing","succeeded","failed"]}
@@ -1065,11 +1065,12 @@ def update_settings(payload:dict,user:User=Depends(tryon_actor),db:Session=Depen
             raise HTTPException(400,"Maximum included hits must be a whole number")
         if ceiling<0 or ceiling>50000:
             raise HTTPException(400,"Maximum included hits must be between 0 and 50,000")
-        cfg=quota_config(db,target.id)
+        owner_id=target.retailer_id or target.parent_user_id or target.id
+        cfg=quota_config(db,owner_id)
         cfg.client_ceiling=ceiling
         cfg.daily_limit=min(int(cfg.daily_limit or 0),ceiling)
         db.commit()
-        return {"saved":True,"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"owner_user_id":target.id}
+        return {"saved":True,"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"owner_user_id":owner_id}
     if user.role.code not in ("admin","end_user"):
         raise HTTPException(403,"Only retailer Admin or authorised staff can change customer hit limits")
     if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
