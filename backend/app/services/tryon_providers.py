@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import mimetypes
 import time
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -15,6 +16,7 @@ import requests
 from openai import OpenAI
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from PIL import Image
 
 from app.core.config import settings
 from app.models import BusinessSetting
@@ -80,6 +82,28 @@ def save_active_provider(db: Session, provider: str) -> dict:
     return get_provider_settings(db)
 
 
+def _provider_upload_tuple(path: Path, max_bytes: int = 9_500_000):
+    """Return a requests multipart tuple, reducing oversized images for vendor limits."""
+    raw = path.read_bytes()
+    if len(raw) <= max_bytes:
+        mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
+        return (path.name, raw, mime)
+    try:
+        image = Image.open(BytesIO(raw)).convert("RGB")
+    except Exception as exc:
+        raise RuntimeError("A try-on reference image could not be prepared") from exc
+    for max_dimension in (2400, 2000, 1600, 1280):
+        resized = image.copy()
+        resized.thumbnail((max_dimension, max_dimension))
+        for quality in (90, 84, 78, 72):
+            buffer = BytesIO()
+            resized.save(buffer, format="JPEG", quality=quality, optimize=True)
+            data = buffer.getvalue()
+            if len(data) <= max_bytes:
+                return (f"{path.stem}.jpg", data, "image/jpeg")
+    raise RuntimeError("A reference image is too large to send to the selected provider")
+
+
 def _safe_download(url: str, api_key: str | None, allowed_hosts: set[str], timeout: int) -> bytes:
     parsed = urlparse(str(url or ""))
     if parsed.scheme != "https" or not parsed.hostname or parsed.hostname.lower() not in allowed_hosts:
@@ -110,19 +134,16 @@ def _genlook_image(person_path: Path, garment_path: Path, view: str, product, sh
         "externalUserId": str(shopper_id)[:100],
         "output": {"watermark": False, "keepForDays": 1},
     }
-    person_mime = mimetypes.guess_type(person_path.name)[0] or "image/jpeg"
-    garment_mime = mimetypes.guess_type(garment_path.name)[0] or "image/jpeg"
-    with open(person_path, "rb") as person_file, open(garment_path, "rb") as garment_file:
-        response = requests.post(
-            f"{base}/try-on",
-            headers={"x-api-key": api_key},
-            data={"data": json.dumps(payload)},
-            files={
-                "person": (person_path.name, person_file, person_mime),
-                "product": (garment_path.name, garment_file, garment_mime),
-            },
-            timeout=timeout,
-        )
+    response = requests.post(
+        f"{base}/try-on",
+        headers={"x-api-key": api_key},
+        data={"data": json.dumps(payload)},
+        files={
+            "person": _provider_upload_tuple(person_path),
+            "product": _provider_upload_tuple(garment_path),
+        },
+        timeout=timeout,
+    )
     response.raise_for_status()
     body = response.json()
     generation_id = body.get("generationId") or body.get("id")
@@ -153,14 +174,12 @@ def _genlook_image(person_path: Path, garment_path: Path, view: str, product, sh
 
 
 def _pruna_upload(path: Path, api_key: str, base: str, timeout: int) -> str:
-    mime = mimetypes.guess_type(path.name)[0] or "image/jpeg"
-    with open(path, "rb") as image_file:
-        response = requests.post(
-            f"{base}/v1/files",
-            headers={"apikey": api_key},
-            files={"content": (path.name, image_file, mime)},
-            timeout=timeout,
-        )
+    response = requests.post(
+        f"{base}/v1/files",
+        headers={"apikey": api_key},
+        files={"content": _provider_upload_tuple(path)},
+        timeout=timeout,
+    )
     response.raise_for_status()
     body = response.json()
     url = ((body.get("urls") or {}).get("get"))
