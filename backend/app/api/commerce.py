@@ -726,7 +726,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','manager','staff','end_user') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
@@ -1525,7 +1525,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','manager','staff','end_user') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
@@ -2253,7 +2253,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','manager','staff','end_user') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
@@ -3052,7 +3052,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','manager','staff','end_user') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
