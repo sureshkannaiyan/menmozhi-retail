@@ -1,17 +1,16 @@
 from datetime import datetime, timezone
 from pathlib import Path
 from decimal import Decimal
-import base64
 import logging
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from openai import OpenAI
 from app.core.database import SessionLocal
 from app.core.config import settings
 from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import publish_event
-from app.services.tryon_prompts import VIEW_PROMPTS, add_brand_watermark, build_tryon_prompt
+from app.services.tryon_prompts import VIEW_PROMPTS, add_brand_watermark
+from app.services.tryon_providers import active_provider, PROVIDERS, provider_is_configured, generate_tryon_image
 
 logging.basicConfig(level=getattr(logging,settings.LOG_LEVEL.upper(),logging.INFO),format="%(asctime)s %(levelname)s %(name)s %(message)s")
 logger = logging.getLogger(__name__)
@@ -40,7 +39,6 @@ def _publish_job(job):
         "provider_stage": provider.get("stage", "not_started"),
         "provider_current_view": provider.get("current_view"),
         "provider_completed_views": provider.get("completed_views", []),
-        "provider_error": provider.get("error"),
         "result_urls": result_urls,
         "result_url": next(iter(result_urls.values()), None),
         "error": job.error_message,
@@ -54,14 +52,15 @@ def process_tryon(job_id:str):
     try:
         job.status="processing"; job.started_at=datetime.now(timezone.utc)
         requested_views=job.selected_views or ["front"]
+        provider_id = active_provider(db)
+        if provider_id not in PROVIDERS or not provider_is_configured(provider_id):
+            raise RuntimeError("The selected Virtual Try-On provider is not configured")
         job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
         db.commit()
         _publish_job(job)
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
-        if not settings.OPENAI_API_KEY: raise RuntimeError("AI provider is not configured")
         product=None
         single_image_physical=not job.product_id and not job.garment_image_path
-        is_physical_garment=bool(job.garment_image_path) or single_image_physical
         garment_path=None
         if job.garment_image_path:
             # Backward compatibility for jobs queued by the previous two-photo flow.
@@ -79,7 +78,6 @@ def process_tryon(job_id:str):
         customer_images=job.customer_images or {"front":job.customer_image_path}
         views=job.selected_views or list(customer_images.keys()) or ["front"]
         if len(views)!=len(customer_images): raise RuntimeError("Customer capture is missing for one or more selected views")
-        client=OpenAI(api_key=settings.OPENAI_API_KEY,timeout=settings.OPENAI_TIMEOUT_SECONDS,max_retries=settings.OPENAI_MAX_RETRIES)
         out=TRYON_RESULTS; out.mkdir(parents=True,exist_ok=True)
         result_map={}
         for view in views:
@@ -88,40 +86,18 @@ def process_tryon(job_id:str):
             job.provider_usage={"stage":"request_started","requested_views":views,"completed_views":[v for v in views if v in result_map],"current_view":view,"request_started_at":datetime.now(timezone.utc).isoformat()}
             db.commit()
             _publish_job(job)
-            logger.info("Submitting OpenAI image edit job_id=%s view=%s model=%s",job_id,view,settings.OPENAI_IMAGE_MODEL)
-            if single_image_physical:
-                # The customer photo also contains the held garment. Send this image once;
-                # the prompt tells the model to identify and apply the visible item in-frame.
-                with open(person_path,"rb") as person:
-                    result=client.images.edit(
-                        model=settings.OPENAI_IMAGE_MODEL,
-                        image=person,
-                        prompt=build_tryon_prompt(
-                            view,
-                            is_physical_garment=True,
-                            physical_garment_in_same_image=True,
-                        ),
-                        size="1024x1024",
-                        quality="high",
-                    )
-            else:
-                with open(person_path,"rb") as person, open(garment_path,"rb") as garment:
-                    result=client.images.edit(
-                        model=settings.OPENAI_IMAGE_MODEL,
-                        # Catalogue and historical physical jobs retain their two-image input.
-                        image=[person,garment],
-                        prompt=build_tryon_prompt(
-                            view,
-                            product=product if not is_physical_garment else None,
-                            is_physical_garment=is_physical_garment,
-                        ),
-                        size="1024x1024",
-                        quality="high",
-                    )
-            logger.info("OpenAI image edit response received job_id=%s view=%s",job_id,view)
-            item=result.data[0]
-            if not item.b64_json: raise RuntimeError(f"Image provider returned no {view} view")
-            raw=base64.b64decode(item.b64_json)
+            reference_path = person_path if single_image_physical else garment_path
+            if reference_path is None:
+                raise RuntimeError("The selected product image is unavailable")
+            logger.info("Submitting Virtual Try-On job_id=%s view=%s", job_id, view)
+            raw = generate_tryon_image(
+                provider_id,
+                person_path=person_path,
+                garment_path=reference_path,
+                view=view,
+                product=product,
+                shopper_id=job.shopper_id,
+            )
             raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]
             job.provider_usage={"stage":"response_received","requested_views":views,"completed_views":completed_views,"current_view":view,"response_received_at":datetime.now(timezone.utc).isoformat()}
@@ -147,7 +123,7 @@ def process_tryon(job_id:str):
         if charge > 0 and wallet:
             db.add(ClientCreditTransaction(wallet_id=wallet.id,amount=-charge,balance_after=wallet.balance,kind="tryon_success",reference=job.id,description=f"Successful Virtual Try-On: {len(views)} view(s)"))
         job.result_images=result_map; job.result_image_path=result_map.get("front") or next(iter(result_map.values()))
-        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","provider":"openai","model":settings.OPENAI_IMAGE_MODEL,"views":views,"requested_views":views,"completed_views":views,"image_count":len(views),"input_image_count":int(job.input_image_count or len(views)),"output_image_count":int(job.output_image_count or len(views))}
+        job.status="succeeded"; job.completed_at=datetime.now(timezone.utc); job.provider_usage={"stage":"completed","views":views,"requested_views":views,"completed_views":views,"image_count":len(views),"input_image_count":int(job.input_image_count or len(views)),"output_image_count":int(job.output_image_count or len(views))}
         db.commit()
         _publish_job(job)
     except Exception as exc:
@@ -156,9 +132,9 @@ def process_tryon(job_id:str):
         for f in generated: f.unlink(missing_ok=True)
         job=db.get(TryOnJob,job_id)
         if job:
-            job.status="failed"; job.error_message=str(exc)[:500]; job.completed_at=datetime.now(timezone.utc)
+            job.status="failed"; job.error_message="We could not complete this fitting. Please try again."; job.completed_at=datetime.now(timezone.utc)
             previous_provider=job.provider_usage or {}
-            job.provider_usage={**previous_provider,"stage":"failed","error":str(exc)[:500]}
+            job.provider_usage={**previous_provider,"stage":"failed","internal_error":type(exc).__name__}
             reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_reservation"))
             refunded=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_refund"))
             purchased_reserved=db.scalar(select(AICreditTransaction).where(AICreditTransaction.reference==job.id,AICreditTransaction.kind=="tryon_purchased_reservation"))

@@ -21,6 +21,13 @@ class Settings(BaseSettings):
     OPENAI_IMAGE_MODEL: str = "gpt-image-2.6-sunburst"
     OPENAI_TIMEOUT_SECONDS: int = 150
     OPENAI_MAX_RETRIES: int = 1
+    GENLOOK_API_KEY: str = ""
+    GENLOOK_API_BASE_URL: str = "https://api.genlook.app/tryon/v1"
+    GENLOOK_TIMEOUT_SECONDS: int = 150
+    PRUNA_API_KEY: str = ""
+    PRUNA_API_BASE_URL: str = "https://api.pruna.ai"
+    PRUNA_MODEL: str = "p-image-try-on"
+    PRUNA_TIMEOUT_SECONDS: int = 150
     PAYMENT_MODE: str = "simulation"  # simulation | razorpay_test | razorpay_live
     RAZORPAY_MODE: str = "test"  # test | live (credential environment)
     RAZORPAY_KEY_ID: str = ""

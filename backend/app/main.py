@@ -16,6 +16,7 @@ from app.api.routes import router
 from app.api.catalog import router as catalog_router
 from app.api.storefront import router as storefront_router
 from app.api.tryon import router as tryon_router
+from app.api.tryon_provider import router as tryon_provider_router
 from app.api.commerce import router as commerce_router
 from app.api.crm import router as crm_router
 from app.api.analytics import router as analytics_router
@@ -76,6 +77,7 @@ app.include_router(router, prefix=settings.API_V1_PREFIX)
 app.include_router(catalog_router, prefix=settings.API_V1_PREFIX)
 app.include_router(storefront_router, prefix=settings.API_V1_PREFIX)
 app.include_router(tryon_router, prefix=settings.API_V1_PREFIX)
+app.include_router(tryon_provider_router, prefix=settings.API_V1_PREFIX)
 app.include_router(commerce_router, prefix=settings.API_V1_PREFIX)
 app.include_router(crm_router, prefix=settings.API_V1_PREFIX)
 app.include_router(analytics_router, prefix=settings.API_V1_PREFIX)
