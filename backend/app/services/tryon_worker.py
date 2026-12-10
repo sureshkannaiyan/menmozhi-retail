@@ -62,7 +62,6 @@ def process_tryon(job_id:str):
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
         product=None
         single_image_physical=not job.product_id and not job.garment_image_path
-        is_physical_garment=bool(job.garment_image_path) or single_image_physical
         garment_path=None
         if job.garment_image_path:
             # Backward compatibility for jobs queued by the previous two-photo flow.
