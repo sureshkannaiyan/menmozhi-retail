@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import 'bootstrap/dist/css/bootstrap.min.css';
 import './styles.css';
+import './account-edit-layout.css';
 import App from './App.jsx';
 function RequestActivity(){
  const [pending,setPending]=useState(0);
