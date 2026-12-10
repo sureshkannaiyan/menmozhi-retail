@@ -1,6 +1,8 @@
 import unittest
 from unittest.mock import patch
 
+from cryptography.fernet import Fernet
+
 from app.services import tryon_providers
 
 
@@ -13,6 +15,20 @@ class TryOnProviderConfigTests(unittest.TestCase):
 
     def test_only_known_providers_are_accepted(self):
         self.assertEqual(set(tryon_providers.PROVIDERS), {"gpt", "genlook", "pruna"})
+
+    def test_dashboard_api_keys_are_encrypted_and_decrypted(self):
+        key = Fernet.generate_key().decode("ascii")
+        secret = "test-provider-api-key-123"
+        with patch.object(tryon_providers.settings, "AI_CREDENTIALS_ENCRYPTION_KEY", key):
+            encrypted = tryon_providers._encrypt_api_key(secret)
+            self.assertNotEqual(encrypted, secret)
+            self.assertNotIn(secret, encrypted)
+            self.assertEqual(tryon_providers._decrypt_api_key(encrypted), secret)
+
+    def test_dashboard_key_encryption_requires_a_dedicated_key(self):
+        with patch.object(tryon_providers.settings, "AI_CREDENTIALS_ENCRYPTION_KEY", ""):
+            with self.assertRaisesRegex(ValueError, "AI_CREDENTIALS_ENCRYPTION_KEY"):
+                tryon_providers._encrypt_api_key("test-provider-api-key-123")
 
     def test_provider_status_reports_presence_not_secret_values(self):
         with patch.object(tryon_providers.settings, "OPENAI_API_KEY", "test-openai-key"), \
