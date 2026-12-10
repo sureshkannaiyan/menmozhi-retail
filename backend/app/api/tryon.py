@@ -454,7 +454,7 @@ def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
              "provider_stage":provider.get("stage","not_started"),
              "provider_current_view":provider.get("current_view"),
              "provider_completed_views":provider.get("completed_views",[]),
-             "provider_error":provider.get("error")}
+             }
     db.close()
     return StreamingResponse(redis_event_stream(f"tryon:{job.id}",initial),
         media_type="text/event-stream",
