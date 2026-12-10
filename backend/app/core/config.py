@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     PRUNA_API_BASE_URL: str = "https://api.pruna.ai"
     PRUNA_MODEL: str = "p-image-try-on"
     PRUNA_TIMEOUT_SECONDS: int = 150
+    # Nano Banana 3 uses Google Cloud credentials, not an AI Studio API key.
+    # The service-account JSON is encrypted when saved from the Super Admin dashboard.
+    GEMINI_NANO_BANANA_3_CREDENTIALS_JSON: str = ""
+    GEMINI_NANO_BANANA_3_PROJECT_ID: str = ""
     # Dedicated Fernet key used to encrypt provider keys saved by Super Admin.
     # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     AI_CREDENTIALS_ENCRYPTION_KEY: str = ""

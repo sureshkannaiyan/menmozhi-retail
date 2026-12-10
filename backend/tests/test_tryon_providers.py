@@ -14,7 +14,19 @@ class TryOnProviderConfigTests(unittest.TestCase):
         self.assertEqual(tryon_providers.active_provider(EmptyDb()), "gpt")
 
     def test_only_known_providers_are_accepted(self):
-        self.assertEqual(set(tryon_providers.PROVIDERS), {"gpt", "genlook", "pruna"})
+        self.assertEqual(set(tryon_providers.PROVIDERS), {"gpt", "genlook", "pruna", "gemini_nano_banana_3"})
+
+    def test_nano_banana_requires_a_google_cloud_service_account_json(self):
+        info = {
+            "type": "service_account",
+            "project_id": "menmozhi-gemini-project",
+            "client_email": "nano-banana@menmozhi-gemini-project.iam.gserviceaccount.com",
+            "private_key": "-----BEGIN PRIVATE KEY-----\\ntest-key\\n-----END PRIVATE KEY-----",
+        }
+        parsed = tryon_providers._gemini_service_account_info(__import__("json").dumps(info))
+        self.assertEqual(parsed["project_id"], "menmozhi-gemini-project")
+        with self.assertRaisesRegex(ValueError, "service-account JSON"):
+            tryon_providers._gemini_service_account_info("AIza-not-a-service-account-key")
 
     def test_dashboard_api_keys_are_encrypted_and_decrypted(self):
         key = Fernet.generate_key().decode("ascii")

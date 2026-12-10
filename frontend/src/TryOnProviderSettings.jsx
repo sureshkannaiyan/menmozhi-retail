@@ -25,12 +25,12 @@ export default function TryOnProviderSettings(){
  }
  async function saveApiKey(provider){
   const apiKey=(apiKeys[provider]||'').trim();
-  if(!apiKey){setError('Enter the API key before saving.');return}
+  if(!apiKey){setError(provider==='gemini_nano_banana_3'?'Paste the Google Cloud service-account JSON before saving.':'Enter the API key before saving.');return}
   setCredentialBusy(provider);setError('');setNotice('');
   try{
    const {data}=await api.put('/tryon/admin/provider/credentials',{provider,api_key:apiKey});
    setSettings(data);setApiKeys(v=>({...v,[provider]:''}));
-   setNotice('API key encrypted and saved. The full key will not be displayed again.');
+   setNotice(provider==='gemini_nano_banana_3'?'Google Cloud service-account credentials encrypted and saved. The full credential will not be displayed again.':'API key encrypted and saved. The full key will not be displayed again.');
   }catch(e){setError(e.response?.data?.detail||'Unable to save this API key')}
   finally{setCredentialBusy('')}
  }
@@ -61,7 +61,7 @@ export default function TryOnProviderSettings(){
      <div className="h-100 border rounded-3 p-3">
       <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-2">
        <b>{p.label}</b>
-       <span className={`badge ${p.configured?'text-bg-success':'text-bg-secondary'}`}>{p.configured?'Configured':'Missing key'}</span>
+       <span className={`badge ${p.configured?'text-bg-success':'text-bg-secondary'}`}>{p.configured?'Configured':'Missing credentials'}</span>
       </div>
       <div className="small text-muted mb-2">{providerStatus(p)}</div>
       <label className="form-label small" htmlFor={`tryon-key-${p.id}`}>API key</label>

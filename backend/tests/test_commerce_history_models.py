@@ -193,6 +193,21 @@ class CommerceHistoryModelTests(unittest.TestCase):
         self.assertIn("retail_order_items.order_id = retail_orders.id", sql)
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
 
+    def test_legacy_null_retailer_orders_are_scoped_by_buyer_tenant(self):
+        db = Mock()
+        retailer = SimpleNamespace(
+            id="retailer-a",
+            retailer_id="retailer-a",
+            parent_user_id=None,
+            role=SimpleNamespace(code="admin"),
+        )
+        query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+        self.assertIn("retail_orders.retailer_id IS NULL", sql)
+        self.assertIn("users.retailer_id IN ('retailer-a')", sql)
+        self.assertIn("users.parent_user_id IN ('retailer-a')", sql)
+        self.assertIn("products.retailer_id IN ('retailer-a')", sql)
+
     def test_super_admin_order_scope_remains_global(self):
         db = Mock()
         super_admin = SimpleNamespace(
