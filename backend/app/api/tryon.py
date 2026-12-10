@@ -1009,7 +1009,9 @@ def allocate_ai_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=D
     elif user.role.code in ("admin","end_user"):
         if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
             raise HTTPException(403,"Missing permission: tryon.credits.allocate")
-        if target.role.code!="customer": raise HTTPException(403,"Admins and authorised staff can allocate credits only to customers")
+        tenant_id=user.retailer_id or user.id
+        if target.role.code!="customer" or not (target.retailer_id==tenant_id or target.parent_user_id==user.id):
+            raise HTTPException(403,"Admins and authorised staff can allocate credits only to their own customers")
         kind="customer_allocation"
     else:
         raise HTTPException(403,"Insufficient role permissions")
