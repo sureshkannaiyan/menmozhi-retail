@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     PRUNA_API_BASE_URL: str = "https://api.pruna.ai"
     PRUNA_MODEL: str = "p-image-try-on"
     PRUNA_TIMEOUT_SECONDS: int = 150
+    # Dedicated Fernet key used to encrypt provider keys saved by Super Admin.
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    AI_CREDENTIALS_ENCRYPTION_KEY: str = ""
     PAYMENT_MODE: str = "simulation"  # simulation | razorpay_test | razorpay_live
     RAZORPAY_MODE: str = "test"  # test | live (credential environment)
     RAZORPAY_KEY_ID: str = ""

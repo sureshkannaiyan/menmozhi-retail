@@ -53,7 +53,7 @@ def process_tryon(job_id:str):
         job.status="processing"; job.started_at=datetime.now(timezone.utc)
         requested_views=job.selected_views or ["front"]
         provider_id = active_provider(db)
-        if provider_id not in PROVIDERS or not provider_is_configured(provider_id):
+        if provider_id not in PROVIDERS or not provider_is_configured(provider_id, db):
             raise RuntimeError("The selected Virtual Try-On provider is not configured")
         job.provider_usage={"stage":"worker_started","requested_views":requested_views,"completed_views":[]}
         db.commit()
@@ -97,6 +97,7 @@ def process_tryon(job_id:str):
                 view=view,
                 product=product,
                 shopper_id=job.shopper_id,
+                db=db,
             )
             raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]

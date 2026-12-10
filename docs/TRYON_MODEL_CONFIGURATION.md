@@ -8,7 +8,9 @@ The current default remains the existing GPT Image implementation.
 
 ## API keys and environment
 
-Provider keys are read from the backend process environment (normally the server's `backend/.env`). They are not saved to the database, frontend, job history, or API responses.
+Super Admin can add, rotate, or remove provider API keys in **Billing & Payments → Virtual Try-On model provider**. Keys entered there are encrypted with Fernet before they are saved in the existing `business_settings` record. The plaintext key is never returned by the API, shown after saving, written to logs, or exposed to retailer/staff/customer/kiosk users.
+
+Dashboard-managed credentials take precedence over the matching environment variable. If no dashboard key is saved, the application continues to use the server environment key, preserving existing deployments.
 
 ```dotenv
 OPENAI_API_KEY=
@@ -24,9 +26,13 @@ PRUNA_API_KEY=
 PRUNA_API_BASE_URL=https://api.pruna.ai
 PRUNA_MODEL=p-image-try-on
 PRUNA_TIMEOUT_SECONDS=150
+
+# Generate once with:
+# python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+AI_CREDENTIALS_ENCRYPTION_KEY=
 ```
 
-After adding or rotating an API key, restart both the FastAPI service and the RQ Virtual Try-On worker. The Super Admin dashboard reports whether a key is present; it never displays the key. A provider cannot be selected until its key is configured.
+Set `AI_CREDENTIALS_ENCRYPTION_KEY` in the production backend `.env` before saving any keys from the dashboard. Restart both FastAPI and the RQ Virtual Try-On worker after changing this encryption setting. Back up the encryption key securely and keep it stable: losing or rotating it without re-encrypting saved credentials makes those credentials unrecoverable. The dashboard only shows whether a provider key is configured and whether its source is the dashboard or environment. A provider cannot be selected until its credential can be read by the backend.
 
 ## Provider adapters
 
