@@ -501,10 +501,8 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-    try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
-   # Simulation is only a local-development fallback when no retailer account
-   # has been configured; it never overrides stored gateway credentials.
+  try:
+   # Retailer checkout credentials are managed by Super Admin.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException:
@@ -513,13 +511,6 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
   if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
    raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
-  if gateway_mode=='simulation':
-   gateway_id='SIM-'+uuid4().hex.upper()
-   pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
-   db.add(pay)
-   for ci in cart: db.delete(ci)
-   db.commit(); db.refresh(order)
-   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
   try:
@@ -1307,10 +1298,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-    try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
-   # Simulation is only a local-development fallback when no retailer account
-   # has been configured; it never overrides stored gateway credentials.
+  try:
+   # Retailer checkout credentials are managed by Super Admin.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException:
@@ -1319,13 +1308,6 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
   if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
    raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
-  if gateway_mode=='simulation':
-   gateway_id='SIM-'+uuid4().hex.upper()
-   pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
-   db.add(pay)
-   for ci in cart: db.delete(ci)
-   db.commit(); db.refresh(order)
-   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
   try:
@@ -2028,10 +2010,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-    try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
-   # Simulation is only a local-development fallback when no retailer account
-   # has been configured; it never overrides stored gateway credentials.
+  try:
+   # Retailer checkout credentials are managed by Super Admin.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException:
@@ -2040,13 +2020,6 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
   if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
    raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
-  if gateway_mode=='simulation':
-   gateway_id='SIM-'+uuid4().hex.upper()
-   pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
-   db.add(pay)
-   for ci in cart: db.delete(ci)
-   db.commit(); db.refresh(order)
-   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
   try:
@@ -2834,10 +2807,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-    try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
-   # Simulation is only a local-development fallback when no retailer account
-   # has been configured; it never overrides stored gateway credentials.
+  try:
+   # Retailer checkout credentials are managed by Super Admin.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException:
@@ -2846,13 +2817,6 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
   if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
    raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
-  if gateway_mode=='simulation':
-   gateway_id='SIM-'+uuid4().hex.upper()
-   pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
-   db.add(pay)
-   for ci in cart: db.delete(ci)
-   db.commit(); db.refresh(order)
-   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
   try:
