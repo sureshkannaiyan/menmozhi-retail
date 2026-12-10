@@ -108,7 +108,7 @@ return <div className={`app-shell ${mobileOpen?'nav-open':''}`}><button classNam
 {active==='Live Operations'&&canAccessWorkspace('Live Operations',user,effectivePermissions)&&<div className="panel-card"><h5>Live operations</h5><p>Active sessions are refreshed from authenticated session heartbeats.</p><LiveTable/></div>}
 {active==='Products'&&canAccessWorkspace('Products',user,effectivePermissions)&&<ProductWorkspace branches={branches} mode="products" notify={setNotice}/>}
 {active==='Inventory'&&canAccessWorkspace('Inventory',user,effectivePermissions)&&<ProductWorkspace branches={branches} mode="inventory" notify={setNotice}/>}
-{active==='Orders'&&canAccessWorkspace('Orders',user,effectivePermissions)&&<OrdersWorkspace/>}
+{active==='Orders'&&canAccessWorkspace('Orders',user,effectivePermissions)&&<OrdersWorkspace canManage={['admin','super_admin'].includes(user.role)||effectivePermissions.includes('orders.manage')}/>} 
 {active==='Commerce History'&&canAccessWorkspace('Commerce History',user,effectivePermissions)&&<CommerceHistoryWorkspace/>}
 {active==='Issues Tracker'&&canAccessWorkspace('Issues Tracker',user,effectivePermissions)&&<IssueTracker admin/>}
 {active==='Billing'&&canAccessWorkspace('Billing',user,effectivePermissions)&&<BillingWorkspace/>} 
