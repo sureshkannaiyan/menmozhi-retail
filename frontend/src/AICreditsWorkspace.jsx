@@ -13,6 +13,8 @@ export default function AICreditsWorkspace(){
  const isSuper=user?.role==='super_admin';
  const isStaff=user?.role==='end_user';
  const [data,setData]=useState({own_balance:'0',users:[]});
+ const [quota,setQuota]=useState({daily_limit:9,client_ceiling:9});
+ const [quotaTarget,setQuotaTarget]=useState('');
  const [target,setTarget]=useState('');
  const [amount,setAmount]=useState('');
  const [imageAllocation,setImageAllocation]=useState({input_images:'',output_images:''});
@@ -25,12 +27,40 @@ export default function AICreditsWorkspace(){
   setLoading(true);setError('');
   try{
    const {data:wallets}=await api.get('/tryon/admin/credits/wallets');
+   const accounts=wallets.users||[];
+   const preferredTarget=accounts[0]?.user_id||'';
    setData(wallets);
-   setTarget(current=>current&&wallets.users?.some(x=>x.user_id===current)?current:(wallets.users?.[0]?.user_id||''));
+   setTarget(current=>current&&accounts.some(x=>x.user_id===current)?current:preferredTarget);
+   const selectedQuotaTarget=isSuper?(accounts.find(x=>x.user_id===quotaTarget)?.user_id||preferredTarget):'';
+   setQuotaTarget(selectedQuotaTarget);
+   const {data:overview}=await api.get('/tryon/admin/overview',{params:isSuper&&selectedQuotaTarget?{user_id:selectedQuotaTarget}:{}});
+   setQuota(overview.quota||{daily_limit:9,client_ceiling:9});
   }catch(e){setError(detailOf(e,'Unable to load AI credit wallets.'));}
   finally{setLoading(false);}
  }
  useEffect(()=>{load()},[]);
+
+ async function saveQuota(event){
+  event.preventDefault();setBusy(true);setError('');setMessage('');
+  try{
+   const payload=isSuper
+    ? {user_id:quotaTarget,client_ceiling:Number(quota.client_ceiling)}
+    : {daily_limit:Number(quota.daily_limit)};
+   const {data:result}=await api.put('/tryon/admin/settings',payload);
+   setQuota(result);
+   setMessage(isSuper?'Maximum included Try-On hits updated for the selected retailer/staff account.':'Customer daily Try-On allowance updated.');
+  }catch(e){setError(detailOf(e,'Unable to save Try-On hit limits.'));}
+  finally{setBusy(false);}
+ }
+
+ async function refreshQuotaTarget(nextTarget){
+  setQuotaTarget(nextTarget);
+  if(!isSuper||!nextTarget)return;
+  try{
+   const {data:overview}=await api.get('/tryon/admin/overview',{params:{user_id:nextTarget}});
+   setQuota(overview.quota||{daily_limit:9,client_ceiling:9});
+  }catch(e){setError(detailOf(e,'Unable to load the selected account hit limit.'));}
+ }
 
  async function allocate(event){
   event.preventDefault();setBusy(true);setError('');setMessage('');
@@ -64,10 +94,25 @@ export default function AICreditsWorkspace(){
   <div className="row g-3 mb-3"><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Input image credits</div><div className="metric-value">{Number(data.own_input_images_balance||0).toLocaleString('en-IN')}</div></div></div><div className="col-md-6"><div className="metric-card h-100"><div className="metric-title">Output image credits</div><div className="metric-value">{Number(data.own_output_images_balance||0).toLocaleString('en-IN')}</div></div></div></div>
   {!isStaff&&<div className="panel-card mb-3">
    <h5>How Virtual Try-On credits work</h5>
-   <p className="mb-2">Each shopper/customer account receives <b>9 included image views per day</b>. Those first nine views do not need a wallet balance.</p>
-   <p className="mb-2">After the nine included views, additional customer views consume AI credits allocated by the retailer Admin or authorised staff.</p>
-   <p className="mb-0">Retailer Admin and staff testing views are wallet-funded from the first image. Super Admin has no daily cap, but also uses allocated credits for every generated view. Failed generations are refunded automatically.</p>
+   <p className="mb-2">Customer accounts receive <b>{Number(quota.daily_limit??9).toLocaleString('en-IN')} included Try-On hits per day</b>, up to the ceiling set by Super Admin.</p>
+   <p className="mb-2">After the included hits are used, additional generated views consume AI credits allocated by the retailer Admin or authorised staff.</p>
+   <p className="mb-0">Retailer Admin and staff use the AI-credit balance provisioned by Super Admin from their first generated view. Failed generations are refunded automatically.</p>
   </div>}
+  <div className="panel-card mb-3">
+   <h5>{isSuper?'Configure retailer/staff Try-On allowance':'Configure customer Try-On allowance'}</h5>
+   {isSuper
+    ? <form onSubmit={saveQuota} className="row g-3 align-items-end">
+       <div className="col-12 col-lg-8"><label className="form-label">Retailer Admin / staff account</label><select className="form-select" required value={quotaTarget} onChange={e=>refreshQuotaTarget(e.target.value)}><option value="">Select account</option>{(data.users||[]).filter(x=>['admin','end_user'].includes(x.role)).map(x=><option key={x.user_id} value={x.user_id}>{x.name} · {x.email} · {x.role}</option>)}</select></div>
+       <div className="col-8 col-lg-2"><label className="form-label">Maximum hits/day</label><input className="form-control" type="number" min="0" max="50000" step="1" required value={quota.client_ceiling??9} onChange={e=>setQuota(v=>({...v,client_ceiling:e.target.value}))}/></div>
+       <div className="col-4 col-lg-2"><button className="btn btn-primary w-100" disabled={busy||!quotaTarget}>{busy?'Saving…':'Save limit'}</button></div>
+      </form>
+    : <form onSubmit={saveQuota} className="row g-3 align-items-end">
+       <div className="col-8 col-lg-4"><label className="form-label">Customer included hits/day</label><input className="form-control" type="number" min="0" max={Number(quota.client_ceiling||0)} step="1" required value={quota.daily_limit??9} onChange={e=>setQuota(v=>({...v,daily_limit:e.target.value}))}/></div>
+       <div className="col-4 col-lg-2"><button className="btn btn-primary w-100" disabled={busy}>{busy?'Saving…':'Save limit'}</button></div>
+       <div className="col-12 col-lg-6"><small className="text-muted">Super Admin has set your maximum at {Number(quota.client_ceiling||0).toLocaleString('en-IN')} hits per customer per day. You can lower or raise your daily allowance within that limit.</small></div>
+      </form>}
+   <small className="text-muted d-block mt-2">Included hits are deducted when a Try-On job succeeds. Additional views use the account's AI-credit wallet. Super Admin controls the maximum available limit for each retailer/staff account.</small>
+  </div>
   <div className="panel-card mb-3">
    <h5>{isSuper?'Allocate platform credits to retailer accounts':'Allocate credits to customers'}</h5>
    {isSuper?<p className="text-muted small">Choose the retailer Admin or authorised staff account that will manage customer credit allocation. You can also allocate credits to your own Super Admin account.</p>:!isStaff&&<p className="text-muted small">This transfer uses your own retailer wallet. When your balance is insufficient, ask the Super Admin to allocate credits to your Admin/Staff account first; then return here to distribute them to customers.</p>}

@@ -9,8 +9,9 @@ const FULFILMENT_STATUSES=[
 ];
 const label=value=>String(value||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 
-export default function OrdersWorkspace(){
+export default function OrdersWorkspace({canManage:canManageProp}){
  const {user}=useAuth();
+ const canManage=canManageProp??['admin','super_admin'].includes(user?.role);
  const [orders,setOrders]=useState([]);
  const [status,setStatus]=useState('');
  const [paymentStatus,setPaymentStatus]=useState('');
@@ -177,13 +178,13 @@ export default function OrdersWorkspace(){
       <td>{order.address?.recipient_name||'—'}<small className="d-block text-muted">{order.address?.phone||''}</small></td>
       <td>₹{order.total}</td>
       <td><span className="badge text-bg-light">{label(order.payment_status)}</span><small className="d-block">{label(order.payment_method)}</small>{['cancelled','returned'].includes(order.status)&&['paid','partially_refunded'].includes(order.payment_status)&&<small className="d-block text-danger fw-semibold">Refund due · ₹{Math.max(0,Number(order.total||0)-Number(order.refund_total||0)).toFixed(2)}</small>}</td>
-      <td><select className="form-select form-select-sm orders-status-select" value={order.status} onChange={e=>update(order.id,e.target.value)} disabled={actionBusy||!FULFILMENT_STATUSES.includes(order.status)&&order.status!=='pending_payment'}>
+      <td><select className="form-select form-select-sm orders-status-select" value={order.status} onChange={e=>update(order.id,e.target.value)} disabled={!canManage||actionBusy||!FULFILMENT_STATUSES.includes(order.status)&&order.status!=='pending_payment'}>
        <option value={order.status}>{label(order.status)}</option>
        {FULFILMENT_STATUSES.filter(value=>value!==order.status).map(value=><option key={value} value={value}>{label(value)}</option>)}
       </select></td>
       <td><div className="d-flex flex-wrap gap-1">
-       {order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
-       {['admin','super_admin','end_user'].includes(user?.role)&&['paid','partially_refunded'].includes(order.payment_status)&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
+       {canManage&&order.payment_method==='cod'&&order.payment_status==='pending'&&<button className="btn btn-sm btn-outline-success" onClick={()=>markPaid(order)}>Confirm collection</button>}
+       {canManage&&['paid','partially_refunded'].includes(order.payment_status)&&<button className="btn btn-sm btn-outline-danger" onClick={()=>refund(order)}>Refund</button>}
        <button className="btn btn-sm btn-outline-primary" onClick={()=>setDetailOrder(order)} title="View order details"><Eye size={14}/><span className="ms-1">Details</span></button>
        <button className="btn btn-sm btn-outline-primary" onClick={()=>showHistory(order)} title="View order history"><Clock3 size={14}/></button>
       </div></td>

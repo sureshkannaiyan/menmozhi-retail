@@ -33,11 +33,42 @@ def business_today():
     except Exception:
         return datetime.now(timezone.utc).date()
 
-def quota_config(db):
-    row=db.scalar(select(TryOnQuotaSetting).order_by(TryOnQuotaSetting.updated_at.desc()))
-    if not row:
-        row=TryOnQuotaSetting(daily_limit=9,client_ceiling=9,service_charge=Decimal("0.00"),enabled=True); db.add(row); db.commit(); db.refresh(row)
+def quota_config(db, owner_user_id: str | None = None):
+    query = select(TryOnQuotaSetting)
+    if owner_user_id:
+        query = query.where(TryOnQuotaSetting.owner_user_id == owner_user_id)
+    else:
+        query = query.where(TryOnQuotaSetting.owner_user_id.is_(None))
+    row = db.scalar(query.order_by(TryOnQuotaSetting.updated_at.desc()))
+    if row is None:
+        defaults = db.scalar(
+            select(TryOnQuotaSetting)
+            .where(TryOnQuotaSetting.owner_user_id.is_(None))
+            .order_by(TryOnQuotaSetting.updated_at.desc())
+        ) if owner_user_id else None
+        row = TryOnQuotaSetting(
+            owner_user_id=owner_user_id,
+            daily_limit=int(defaults.daily_limit if defaults else 9),
+            client_ceiling=int(defaults.client_ceiling if defaults else 9),
+            service_charge=Decimal(str(defaults.service_charge if defaults else "0.00")),
+            enabled=bool(defaults.enabled if defaults else True),
+        )
+        db.add(row)
+        db.flush()
     return row
+
+
+def quota_owner_id(user: User) -> str | None:
+    role = user.role.code
+    if role == "super_admin":
+        return None
+    if role == "customer":
+        # Retailer ownership is the shared quota scope even when a staff member
+        # created the customer account.
+        return user.retailer_id or user.parent_user_id
+    if role in ("admin", "end_user"):
+        return user.retailer_id or user.parent_user_id or user.id
+    return user.parent_user_id or user.retailer_id
 
 
 GUEST_COOKIE = "mm_tryon_guest"
@@ -287,7 +318,7 @@ async def create_job(
     if not isinstance(views,list) or views not in (single_view,four_views):
         raise HTTPException(400,"Choose either Single view (Front) or Four views (Front, Back, Left and Right)")
     if len(customer_images)!=len(views): raise HTTPException(400,"Capture one customer photo for each selected view")
-    cfg=quota_config(db)
+    cfg=quota_config(db, quota_owner_id(user))
     if not cfg.enabled: raise HTTPException(503,"Virtual Try-On is temporarily unavailable")
     product=None
     if product_id:
@@ -561,7 +592,7 @@ def tryon_history(
 
 @router.get("/me/usage")
 def my_usage(user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
-    cfg=quota_config(db); today=business_today()
+    cfg=quota_config(db, quota_owner_id(user)); today=business_today()
     usage=db.scalar(select(TryOnDailyUsage).where(TryOnDailyUsage.shopper_id==user.id,TryOnDailyUsage.usage_date==today))
     used=usage.successful_count if usage else 0
     pending_jobs=db.scalars(select(TryOnJob).where(TryOnJob.shopper_id==user.id,TryOnJob.quota_date==today,TryOnJob.status.in_(["queued","processing"]))).all()
@@ -979,7 +1010,9 @@ def allocate_ai_credits(payload:dict,user:User=Depends(tryon_actor),db:Session=D
     elif user.role.code in ("admin","end_user"):
         if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
             raise HTTPException(403,"Missing permission: tryon.credits.allocate")
-        if target.role.code!="customer": raise HTTPException(403,"Admins and authorised staff can allocate credits only to customers")
+        tenant_id=user.retailer_id or user.id
+        if target.role.code!="customer" or not (target.retailer_id==tenant_id or target.parent_user_id==user.id):
+            raise HTTPException(403,"Admins and authorised staff can allocate credits only to their own customers")
         kind="customer_allocation"
     else:
         raise HTTPException(403,"Insufficient role permissions")
@@ -1004,20 +1037,55 @@ def ai_credit_transactions(user:User=Depends(tryon_actor),db:Session=Depends(get
     return [{"id":t.id,"amount":str(t.amount),"balance_after":str(t.balance_after),"kind":t.kind,"description":t.description,"created_at":t.created_at} for t in txs]
 
 @router.get("/admin/overview")
-def admin_overview(user:User=Depends(allow_roles("admin","super_admin")),db:Session=Depends(get_db)):
-    cfg=quota_config(db); wallet=db.scalar(select(ClientServiceWallet).order_by(ClientServiceWallet.updated_at.desc()))
+def admin_overview(user:User=Depends(tryon_actor),user_id:str|None=None,db:Session=Depends(get_db)):
+    if user.role.code not in ("admin","super_admin","end_user"):
+        raise HTTPException(403,"Insufficient role permissions")
+    if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
+        raise HTTPException(403,"Missing permission: tryon.credits.allocate")
+    owner_id=quota_owner_id(user)
+    if user.role.code=="super_admin" and user_id:
+        target=db.get(User,user_id)
+        if not target or target.role.code not in ("admin","end_user"):
+            raise HTTPException(404,"Retailer or staff account not found")
+        owner_id=target.retailer_id or target.parent_user_id or target.id
+    cfg=quota_config(db,owner_id)
+    wallet=db.scalar(select(ClientServiceWallet).order_by(ClientServiceWallet.updated_at.desc()))
     counts={s:db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status==s)) or 0 for s in ["queued","processing","succeeded","failed"]}
-    return {"quota":{"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"service_charge":str(cfg.service_charge)},"wallet_balance":str(wallet.balance) if wallet else "0.00","jobs":counts}
+    return {"quota":{"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"service_charge":str(cfg.service_charge),"owner_user_id":cfg.owner_user_id},"wallet_balance":str(wallet.balance) if wallet else "0.00","jobs":counts}
+
 
 @router.put("/admin/settings")
-def update_settings(payload:dict,user:User=Depends(allow_roles("admin","super_admin")),db:Session=Depends(get_db)):
-    cfg=quota_config(db)
-    if "daily_limit" in payload:
-        limit=int(payload["daily_limit"])
-        if limit<0 or limit>cfg.client_ceiling: raise HTTPException(400,"Daily limit exceeds the contracted client ceiling")
-        cfg.daily_limit=limit
+def update_settings(payload:dict,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
+    if user.role.code=="super_admin":
+        target=db.get(User,str(payload.get("user_id") or ""))
+        if not target or target.role.code not in ("admin","end_user"):
+            raise HTTPException(400,"Select a retailer Admin or staff account")
+        try:
+            ceiling=int(payload.get("client_ceiling"))
+        except (TypeError,ValueError):
+            raise HTTPException(400,"Maximum included hits must be a whole number")
+        if ceiling<0 or ceiling>50000:
+            raise HTTPException(400,"Maximum included hits must be between 0 and 50,000")
+        owner_id=target.retailer_id or target.parent_user_id or target.id
+        cfg=quota_config(db,owner_id)
+        cfg.client_ceiling=ceiling
+        cfg.daily_limit=min(int(cfg.daily_limit or 0),ceiling)
+        db.commit()
+        return {"saved":True,"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"owner_user_id":owner_id}
+    if user.role.code not in ("admin","end_user"):
+        raise HTTPException(403,"Only retailer Admin or authorised staff can change customer hit limits")
+    if user.role.code=="end_user" and not has_permission(db,user,"tryon.credits.allocate"):
+        raise HTTPException(403,"Missing permission: tryon.credits.allocate")
+    try:
+        limit=int(payload.get("daily_limit"))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Daily included hits must be a whole number")
+    cfg=quota_config(db,quota_owner_id(user))
+    if limit<0 or limit>cfg.client_ceiling:
+        raise HTTPException(400,"Daily hit limit exceeds the maximum configured by Super Admin")
+    cfg.daily_limit=limit
     db.commit()
-    return {"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling}
+    return {"saved":True,"daily_limit":cfg.daily_limit,"client_ceiling":cfg.client_ceiling,"owner_user_id":cfg.owner_user_id}
 
 @router.post("/super-admin/wallet/adjust")
 def adjust_wallet(payload:dict,user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
