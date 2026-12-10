@@ -1,0 +1,84 @@
+/* Super Admin account editor: compact 100%-zoom desktop layout with visible actions. */
+.account-edit-modal{
+ width:min(1080px,calc(100vw - 36px))!important;
+ max-width:1080px!important;
+ max-height:calc(100svh - 24px)!important;
+ display:flex!important;
+ flex-direction:column!important;
+ overflow:hidden!important;
+ padding:18px 22px 14px!important;
+}
+.account-edit-modal .mm-modal-head{flex:0 0 auto;align-items:center;margin-bottom:10px}
+.account-edit-modal .mm-modal-head h5{font-size:18px;margin:3px 0}
+.account-edit-modal .mm-modal-head p{font-size:10px}
+.account-edit-modal form{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.account-edit-modal form:has(> .account-permission-editor){
+ display:grid;
+ grid-template-columns:minmax(320px,.9fr) minmax(0,1.1fr);
+ grid-template-rows:auto auto auto auto;
+ grid-template-areas:"details permissions" "addresses permissions" "branches permissions" "actions actions";
+ gap:8px 18px;
+ overflow:hidden;
+}
+.account-edit-modal form:has(> .account-permission-editor)>.account-edit-grid{grid-area:details;align-content:start;gap:8px}
+.account-edit-modal form:has(> .account-permission-editor)>.account-address-edit-list{
+ grid-area:addresses;max-height:148px;overflow:auto;overscroll-behavior:contain;margin-top:0;gap:6px;padding-right:3px
+}
+.account-edit-modal .account-address-edit{gap:5px;padding:8px}
+.account-edit-modal form:has(> .account-permission-editor)>.account-branch-select{grid-area:branches;margin-top:0;min-width:0}
+.account-edit-modal .account-edit-grid .form-control,.account-edit-modal .account-edit-grid .form-select{min-height:38px;height:38px;padding:7px 10px;font-size:11px}
+.account-edit-modal form:has(> .account-permission-editor)>.account-permission-editor{
+ grid-area:permissions;min-width:0;min-height:0;display:flex;flex-direction:column;margin:0!important;overflow:hidden
+}
+.account-permission-editor>div:first-child>p{display:none!important}
+.account-edit-modal .account-permission-editor>div:first-child{margin-bottom:6px!important}
+.account-edit-modal .account-permission-editor>div:first-child>b{font-size:13px;color:#254b78}
+.account-edit-modal .account-permission-editor>div:first-child>small{display:inline-flex;margin-top:4px;padding:4px 9px;border:1px solid #dce9f8;border-radius:999px;background:#f1f7ff;color:#2867b4;font-size:10px;font-weight:800}
+.account-edit-modal .account-permission-editor .permission-list{
+ display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr));align-content:start;gap:3px 9px;
+ max-height:none!important;min-height:0;overflow:hidden!important;padding:7px 9px;
+ border:1px solid #e0e9f5;border-radius:12px;background:#f8fbff
+}
+.account-edit-modal .account-permission-editor .permission-option{
+ display:flex!important;align-items:flex-start;gap:6px!important;min-width:0;padding:4px 2px!important;margin:0;
+ font-size:10px!important;line-height:1.25!important
+}
+.account-edit-modal .account-permission-editor .permission-option input[type=checkbox]{flex:0 0 14px;width:14px;height:14px;margin:1px 0 0}
+.account-edit-modal .account-permission-editor .permission-option span{min-width:0;font-size:10px;line-height:1.25;overflow-wrap:anywhere}
+.account-edit-modal .account-permission-editor .permission-option span small{display:block;margin-top:2px;color:#7b8fa8!important;font-size:8px;line-height:1.2;overflow-wrap:anywhere}
+.account-edit-modal .account-branch-select>span{margin-bottom:4px;font-size:10px}
+.account-edit-modal .account-branch-select select{height:58px;min-height:58px;padding:4px 8px;font-size:10px}
+.account-edit-modal form:has(> .account-permission-editor)>.mm-modal-actions{
+ grid-area:actions;position:sticky;bottom:0;z-index:3;display:flex;align-items:center;flex:0 0 auto;
+ margin:0;padding:10px 0 0;border-top:1px solid #e7edf6;background:#fff
+}
+.account-edit-modal .mm-modal-actions .btn{min-height:36px;padding:7px 15px;font-size:11px}
+@media(max-width:1050px){
+ .account-edit-modal{width:min(960px,calc(100vw - 28px))!important;padding:15px 17px 12px!important}
+ .account-edit-modal form:has(> .account-permission-editor){grid-template-columns:minmax(280px,.85fr) minmax(0,1.15fr);gap:7px 12px}
+ .account-edit-modal .account-permission-editor .permission-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+ .account-edit-modal{width:calc(100vw - 18px)!important;max-height:calc(100svh - 18px)!important;padding:14px!important}
+ .account-edit-modal form:has(> .account-permission-editor){display:flex;flex-direction:column;gap:10px;overflow-y:auto;padding-right:2px}
+ .account-edit-modal form:has(> .account-permission-editor)>.account-edit-grid{flex:0 0 auto}
+ .account-edit-modal form:has(> .account-permission-editor)>.account-permission-editor{overflow:visible}
+ .account-edit-modal .account-permission-editor .permission-list{grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible!important}
+ .account-edit-modal form:has(> .account-permission-editor)>.mm-modal-actions{position:sticky;bottom:0;margin-top:auto;padding:10px 0 0}
+}
+@media(max-width:520px){
+ .account-edit-modal .account-edit-grid{grid-template-columns:1fr}
+ .account-edit-modal .account-permission-editor .permission-list{grid-template-columns:1fr}
+}
+@media(max-height:760px) and (min-width:801px){
+ .account-edit-modal{padding:13px 18px 10px!important}
+ .account-edit-modal .mm-modal-head{margin-bottom:7px}
+ .account-edit-modal .mm-modal-head h5{font-size:16px}
+ .account-edit-modal form:has(> .account-permission-editor){gap:5px 14px}
+ .account-edit-modal .account-edit-grid{gap:6px}
+ .account-edit-modal .account-permission-editor .permission-list{gap:2px 7px;padding:5px 7px}
+ .account-edit-modal .account-permission-editor .permission-option{padding:3px 1px!important}
+ .account-edit-modal .account-branch-select select{height:48px;min-height:48px}
+ .account-edit-modal form:has(> .account-permission-editor)>.account-address-edit-list{max-height:120px}
+ .account-edit-modal form:has(> .account-permission-editor)>.mm-modal-actions{padding-top:7px}
+}
