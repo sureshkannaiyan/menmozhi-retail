@@ -8,7 +8,7 @@ from xml.sax.saxutils import escape
 import hashlib, hmac, json, re, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func, or_, exists
+from sqlalchemy import select, func, or_, and_, exists
 from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.database import get_db
@@ -802,20 +802,31 @@ def order_scope_filters(db,user):
  })
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # The order's retailer_id is the checkout snapshot. For legacy orders that
- # have an outdated snapshot, also recognise ownership from the purchased
- # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ # Match the retailer snapshot first. For older orders with a missing
+ # retailer_id, resolve ownership from the buyer's retailer/parent link or
+ # from the retailer that owns one of the ordered products. Do not expose
+ # every NULL-retailer order to every retailer.
+ buyer_belongs_to_tenant=exists(
+  select(User.id).where(
+   User.id==RetailOrder.user_id,
+   or_(
+    User.retailer_id.in_(tenant_ids),
+    User.parent_user_id.in_(tenant_ids),
+   ),
+  )
+ )
+ product_belongs_to_tenant=exists(
+  select(RetailOrderItem.id)
+  .join(Product,Product.id==RetailOrderItem.product_id)
+  .where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   Product.retailer_id.in_(tenant_ids),
+  )
+ )
  owned_by_tenant=or_(
   RetailOrder.retailer_id.in_(tenant_ids),
-  RetailOrder.retailer_id.is_(None),
-  exists(
-   select(RetailOrderItem.id)
-   .join(Product,Product.id==RetailOrderItem.product_id)
-   .where(
-    RetailOrderItem.order_id==RetailOrder.id,
-    Product.retailer_id.in_(tenant_ids),
-   )
-  ),
+  product_belongs_to_tenant,
+  and_(RetailOrder.retailer_id.is_(None),buyer_belongs_to_tenant),
  )
  filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
@@ -1606,20 +1617,31 @@ def order_scope_filters(db,user):
  })
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # The order's retailer_id is the checkout snapshot. For legacy orders that
- # have an outdated snapshot, also recognise ownership from the purchased
- # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ # Match the retailer snapshot first. For older orders with a missing
+ # retailer_id, resolve ownership from the buyer's retailer/parent link or
+ # from the retailer that owns one of the ordered products. Do not expose
+ # every NULL-retailer order to every retailer.
+ buyer_belongs_to_tenant=exists(
+  select(User.id).where(
+   User.id==RetailOrder.user_id,
+   or_(
+    User.retailer_id.in_(tenant_ids),
+    User.parent_user_id.in_(tenant_ids),
+   ),
+  )
+ )
+ product_belongs_to_tenant=exists(
+  select(RetailOrderItem.id)
+  .join(Product,Product.id==RetailOrderItem.product_id)
+  .where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   Product.retailer_id.in_(tenant_ids),
+  )
+ )
  owned_by_tenant=or_(
   RetailOrder.retailer_id.in_(tenant_ids),
-  RetailOrder.retailer_id.is_(None),
-  exists(
-   select(RetailOrderItem.id)
-   .join(Product,Product.id==RetailOrderItem.product_id)
-   .where(
-    RetailOrderItem.order_id==RetailOrder.id,
-    Product.retailer_id.in_(tenant_ids),
-   )
-  ),
+  product_belongs_to_tenant,
+  and_(RetailOrder.retailer_id.is_(None),buyer_belongs_to_tenant),
  )
  filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
@@ -2339,20 +2361,31 @@ def order_scope_filters(db,user):
  })
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # The order's retailer_id is the checkout snapshot. For legacy orders that
- # have an outdated snapshot, also recognise ownership from the purchased
- # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ # Match the retailer snapshot first. For older orders with a missing
+ # retailer_id, resolve ownership from the buyer's retailer/parent link or
+ # from the retailer that owns one of the ordered products. Do not expose
+ # every NULL-retailer order to every retailer.
+ buyer_belongs_to_tenant=exists(
+  select(User.id).where(
+   User.id==RetailOrder.user_id,
+   or_(
+    User.retailer_id.in_(tenant_ids),
+    User.parent_user_id.in_(tenant_ids),
+   ),
+  )
+ )
+ product_belongs_to_tenant=exists(
+  select(RetailOrderItem.id)
+  .join(Product,Product.id==RetailOrderItem.product_id)
+  .where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   Product.retailer_id.in_(tenant_ids),
+  )
+ )
  owned_by_tenant=or_(
   RetailOrder.retailer_id.in_(tenant_ids),
-  RetailOrder.retailer_id.is_(None),
-  exists(
-   select(RetailOrderItem.id)
-   .join(Product,Product.id==RetailOrderItem.product_id)
-   .where(
-    RetailOrderItem.order_id==RetailOrder.id,
-    Product.retailer_id.in_(tenant_ids),
-   )
-  ),
+  product_belongs_to_tenant,
+  and_(RetailOrder.retailer_id.is_(None),buyer_belongs_to_tenant),
  )
  filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):
@@ -3143,20 +3176,31 @@ def order_scope_filters(db,user):
  })
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
- # The order's retailer_id is the checkout snapshot. For legacy orders that
- # have an outdated snapshot, also recognise ownership from the purchased
- # product rows. Shared catalogue orders (NULL retailer_id) remain visible.
+ # Match the retailer snapshot first. For older orders with a missing
+ # retailer_id, resolve ownership from the buyer's retailer/parent link or
+ # from the retailer that owns one of the ordered products. Do not expose
+ # every NULL-retailer order to every retailer.
+ buyer_belongs_to_tenant=exists(
+  select(User.id).where(
+   User.id==RetailOrder.user_id,
+   or_(
+    User.retailer_id.in_(tenant_ids),
+    User.parent_user_id.in_(tenant_ids),
+   ),
+  )
+ )
+ product_belongs_to_tenant=exists(
+  select(RetailOrderItem.id)
+  .join(Product,Product.id==RetailOrderItem.product_id)
+  .where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   Product.retailer_id.in_(tenant_ids),
+  )
+ )
  owned_by_tenant=or_(
   RetailOrder.retailer_id.in_(tenant_ids),
-  RetailOrder.retailer_id.is_(None),
-  exists(
-   select(RetailOrderItem.id)
-   .join(Product,Product.id==RetailOrderItem.product_id)
-   .where(
-    RetailOrderItem.order_id==RetailOrder.id,
-    Product.retailer_id.in_(tenant_ids),
-   )
-  ),
+  product_belongs_to_tenant,
+  and_(RetailOrder.retailer_id.is_(None),buyer_belongs_to_tenant),
  )
  filters=[owned_by_tenant]
  if user.role.code not in ('admin','super_admin'):

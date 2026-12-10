@@ -28,6 +28,7 @@ PROVIDERS = {
     "gpt": {"label": "GPT Image", "model": settings.OPENAI_IMAGE_MODEL},
     "genlook": {"label": "GenLook AI", "model": "GenLook Try-On API"},
     "pruna": {"label": "Pruna AI", "model": settings.PRUNA_MODEL},
+    "gemini_nano_banana_3": {"label": "Google Gemini Nano Banana 3", "model": "gemini-nano-banana-3"},
 }
 PROVIDER_SETTING_KEY = "tryon_provider"
 PROVIDER_CREDENTIALS_SETTING_KEY = "tryon_provider_credentials"
@@ -65,8 +66,30 @@ def _environment_api_key(provider: str) -> str:
         "gpt": settings.OPENAI_API_KEY,
         "genlook": settings.GENLOOK_API_KEY,
         "pruna": settings.PRUNA_API_KEY,
+        "gemini_nano_banana_3": settings.GEMINI_NANO_BANANA_3_CREDENTIALS_JSON,
     }
     return str(values.get(provider) or "").strip()
+
+
+def _gemini_service_account_info(value: str) -> dict:
+    """Validate the JSON key required by Gemini Enterprise/Vertex AI; never expose it."""
+    try:
+        info = json.loads(str(value or ""))
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("Paste a valid Google Cloud service-account JSON key") from exc
+    if not isinstance(info, dict) or info.get("type") != "service_account":
+        raise ValueError("Nano Banana 3 requires a Google Cloud service-account JSON key, not a Gemini API key")
+    if not all(str(info.get(key) or "").strip() for key in ("project_id", "client_email", "private_key")):
+        raise ValueError("The service-account JSON must include project_id, client_email and private_key")
+    return info
+
+
+def _gemini_project_id(db: Session | None = None) -> str:
+    credential_json = get_provider_api_key("gemini_nano_banana_3", db)
+    if not credential_json:
+        return str(settings.GEMINI_NANO_BANANA_3_PROJECT_ID or "").strip()
+    info = _gemini_service_account_info(credential_json)
+    return str(settings.GEMINI_NANO_BANANA_3_PROJECT_ID or info.get("project_id") or "").strip()
 
 
 def _saved_api_key_token(db: Session, provider: str) -> str:
@@ -94,31 +117,49 @@ def provider_credentials_source(provider: str, db: Session | None = None) -> str
         token = _saved_api_key_token(db, provider)
         if token:
             try:
-                _decrypt_api_key(token)
+                saved_value = _decrypt_api_key(token)
+                if provider == "gemini_nano_banana_3":
+                    _gemini_service_account_info(saved_value)
                 return "dashboard"
             except (RuntimeError, ValueError):
                 return "dashboard_unavailable"
-    if _environment_api_key(provider):
-        return "environment"
+    environment_value = _environment_api_key(provider)
+    if environment_value:
+        try:
+            if provider == "gemini_nano_banana_3":
+                _gemini_service_account_info(environment_value)
+            return "environment"
+        except ValueError:
+            return "environment_unavailable"
     return "missing"
 
 
 def provider_is_configured(provider: str, db: Session | None = None) -> bool:
     try:
-        return bool(get_provider_api_key(provider, db))
+        credential = get_provider_api_key(provider, db)
+        if not credential:
+            return False
+        if provider == "gemini_nano_banana_3":
+            info = _gemini_service_account_info(credential)
+            return bool(str(settings.GEMINI_NANO_BANANA_3_PROJECT_ID or info.get("project_id") or "").strip())
+        return True
     except (RuntimeError, ValueError):
         return False
 
 
 def provider_details(provider: str, db: Session | None = None) -> dict:
     details = PROVIDERS[provider]
-    return {
+    result = {
         "id": provider,
         "label": details["label"],
         "model": details["model"],
         "configured": provider_is_configured(provider, db),
         "credential_source": provider_credentials_source(provider, db),
     }
+    if provider == "gemini_nano_banana_3":
+        result["project_id"] = _gemini_project_id(db) if result["configured"] else ""
+        result["credential_type"] = "google_cloud_service_account"
+    return result
 
 
 def active_provider(db: Session) -> str:
@@ -139,7 +180,7 @@ def get_provider_settings(db: Session) -> dict:
         "active_provider": selected,
         "encryption_configured": encryption_configured,
         "providers": [
-            provider_details(key, db) for key in ("gpt", "genlook", "pruna")
+            provider_details(key, db) for key in ("gpt", "genlook", "pruna", "gemini_nano_banana_3")
         ],
     }
 
@@ -149,8 +190,12 @@ def save_provider_api_key(db: Session, provider: str, api_key: str) -> dict:
     if provider not in PROVIDERS:
         raise ValueError("Choose a supported Virtual Try-On provider")
     secret = str(api_key or "").strip()
-    if len(secret) < 10 or len(secret) > 4096:
-        raise ValueError("Enter a valid API key (10 to 4096 characters)")
+    if len(secret) < 10 or len(secret) > 16000:
+        raise ValueError("Enter a valid credential (10 to 16000 characters)")
+    if provider == "gemini_nano_banana_3":
+        info = _gemini_service_account_info(secret)
+        if not str(settings.GEMINI_NANO_BANANA_3_PROJECT_ID or info.get("project_id") or "").strip():
+            raise ValueError("The Google Cloud project ID is missing from the service-account JSON")
     encrypted = _encrypt_api_key(secret)
     row = db.scalar(
         select(BusinessSetting).where(
@@ -204,6 +249,72 @@ def save_active_provider(db: Session, provider: str) -> dict:
     row.value = {"provider": provider}
     db.commit()
     return get_provider_settings(db)
+
+
+def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str, product=None, db: Session | None = None) -> bytes:
+    """Run Nano Banana 3 image editing through the Google Cloud global Gemini endpoint."""
+    credential_json = get_provider_api_key("gemini_nano_banana_3", db)
+    if not credential_json:
+        raise RuntimeError("Google Gemini Nano Banana 3 credentials are not configured")
+    info = _gemini_service_account_info(credential_json)
+    project_id = str(settings.GEMINI_NANO_BANANA_3_PROJECT_ID or info.get("project_id") or "").strip()
+    if not project_id:
+        raise RuntimeError("The Google Cloud project ID is not configured for Nano Banana 3")
+
+    try:
+        from google import genai
+        from google.genai import types
+        from google.oauth2 import service_account
+    except ImportError as exc:
+        raise RuntimeError("The Google Gen AI SDK is missing. Install the backend google-genai dependency.") from exc
+
+    credentials = service_account.Credentials.from_service_account_info(
+        info,
+        scopes=["https://www.googleapis.com/auth/cloud-platform"],
+    )
+    client = genai.Client(
+        enterprise=True,
+        project=project_id,
+        location="global",
+        credentials=credentials,
+        http_options=types.HttpOptions(api_version="v1"),
+    )
+    try:
+        single_image = person_path.resolve() == garment_path.resolve()
+        prompt = build_tryon_prompt(
+            view,
+            product=product,
+            is_physical_garment=product is None,
+            physical_garment_in_same_image=single_image,
+        )
+        person_name, person_bytes, person_mime = _provider_upload_tuple(person_path)
+        content_parts = [types.Part.from_text(text=prompt)]
+        content_parts.append(types.Part.from_bytes(data=person_bytes, mime_type=person_mime))
+        if not single_image:
+            garment_name, garment_bytes, garment_mime = _provider_upload_tuple(garment_path)
+            content_parts.append(types.Part.from_bytes(data=garment_bytes, mime_type=garment_mime))
+        response = client.models.generate_content(
+            model="gemini-nano-banana-3",
+            contents=content_parts,
+            config=types.GenerateContentConfig(
+                response_modalities=["TEXT", "IMAGE"],
+                thinking_config=types.ThinkingConfig(
+                    thinking_level="MEDIUM",
+                    include_thoughts=False,
+                ),
+                image_config=types.ImageConfig(
+                    aspect_ratio="1:1",
+                    image_size="1K",
+                ),
+            ),
+        )
+        for candidate in response.candidates or []:
+            for part in (candidate.content.parts if candidate.content else []) or []:
+                if part.inline_data and part.inline_data.data:
+                    return bytes(part.inline_data.data)
+        raise RuntimeError("Google Gemini Nano Banana 3 returned no inline image output")
+    finally:
+        client.close()
 
 
 def _provider_upload_tuple(path: Path, max_bytes: int = 9_500_000):
@@ -427,4 +538,6 @@ def generate_tryon_image(
         return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key)
     if provider == "pruna":
         return _pruna_image(person_path, garment_path, view, product, api_key)
+    if provider == "gemini_nano_banana_3":
+        return _gemini_nano_banana_3_image(person_path, garment_path, view, product, db)
     raise RuntimeError("Virtual Try-On is not configured")

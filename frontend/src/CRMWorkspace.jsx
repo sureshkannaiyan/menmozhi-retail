@@ -49,6 +49,11 @@ export default function CRMWorkspace(){
   setLoading(false);
  }
  useEffect(()=>{load()},[]);
+ useEffect(()=>{
+  if(success!=='Lead stage updated.')return;
+  const timer=window.setTimeout(()=>setSuccess(current=>current==='Lead stage updated.'?'':current),5000);
+  return()=>window.clearTimeout(timer);
+ },[success]);
  async function createLead(e){
   e.preventDefault();setSaving(true);setError('');setSuccess('');
   try{

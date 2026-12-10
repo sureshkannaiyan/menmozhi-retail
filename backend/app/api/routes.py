@@ -502,8 +502,12 @@ def get_user_profile(user_id:str,user:User=Depends(current_user),db:Session=Depe
     if target.role.code=='customer':
         order_filters=[RetailOrder.user_id==target.id]
         if user.role.code!='super_admin':
-            tenant_id=user.retailer_id or user.parent_user_id or user.id
-            order_filters.append(or_(RetailOrder.retailer_id==tenant_id,RetailOrder.retailer_id.is_(None)))
+            tenant_ids={value for value in (user.id if user.role.code=='admin' else None,user.retailer_id,user.parent_user_id) if value}
+            buyer_is_tenant=bool({target.retailer_id,target.parent_user_id}.intersection(tenant_ids))
+            tenant_order_scope=[RetailOrder.retailer_id.in_(tenant_ids)]
+            if buyer_is_tenant:
+                tenant_order_scope.append(RetailOrder.retailer_id.is_(None))
+            order_filters.append(or_(*tenant_order_scope))
             if user.role.code=='end_user':
                 viewer_branches=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
                 if viewer_branches:
