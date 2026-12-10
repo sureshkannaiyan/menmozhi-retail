@@ -400,7 +400,7 @@ async def create_job(
     db.commit(); db.refresh(job)
     try:
         q=Queue("tryon",connection=Redis.from_url(settings.VALKEY_URL))
-        q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=600,result_ttl=86400,failure_ttl=604800)
+        q.enqueue("app.services.tryon_worker.process_tryon",job.id,job_timeout=1200,result_ttl=86400,failure_ttl=604800)
     except Exception:
         job.status="failed"; job.error_message="Queue unavailable"; job.completed_at=datetime.now(timezone.utc)
         refund_wallet=_ai_wallet(db,user.id,lock=True)
