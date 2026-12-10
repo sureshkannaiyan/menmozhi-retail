@@ -265,7 +265,7 @@ def commerce_config(db:Session=Depends(get_db)):
   shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
  except Exception:
   shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
- return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+ return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':'INR','payment_mode':'razorpay','simulation_enabled':False,'business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
  from app.core.security import validate_customer_password
@@ -501,22 +501,18 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-  payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  try:
+    try:
    # Prefer the retailer's explicitly selected Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
-  except HTTPException as gateway_error:
-   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
-       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
-    creds=None
-    gateway_mode='simulation'
-   else:
-    raise
+  except HTTPException:
+   raise
   if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
+   raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
   if gateway_mode=='simulation':
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
@@ -582,8 +578,7 @@ def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends
 
 @router.post('/payments/simulate')
 def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production':
-  raise HTTPException(404,'Payment simulation is disabled')
+ raise HTTPException(404,'Payment simulation is disabled')
  order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
  if not order: raise HTTPException(404,'Order not found')
  pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id, RetailPayment.gateway=='simulation').with_for_update())
@@ -1312,22 +1307,18 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-  payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  try:
+    try:
    # Prefer the retailer's explicitly selected Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
-  except HTTPException as gateway_error:
-   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
-       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
-    creds=None
-    gateway_mode='simulation'
-   else:
-    raise
+  except HTTPException:
+   raise
   if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
+   raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
   if gateway_mode=='simulation':
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
@@ -1393,8 +1384,7 @@ def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends
 
 @router.post('/payments/simulate')
 def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production':
-  raise HTTPException(404,'Payment simulation is disabled')
+ raise HTTPException(404,'Payment simulation is disabled')
  order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
  if not order: raise HTTPException(404,'Order not found')
  pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id, RetailPayment.gateway=='simulation').with_for_update())
@@ -2038,22 +2028,18 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-  payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  try:
+    try:
    # Prefer the retailer's explicitly selected Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
-  except HTTPException as gateway_error:
-   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
-       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
-    creds=None
-    gateway_mode='simulation'
-   else:
-    raise
+  except HTTPException:
+   raise
   if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
+   raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
   if gateway_mode=='simulation':
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
@@ -2119,8 +2105,7 @@ def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends
 
 @router.post('/payments/simulate')
 def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production':
-  raise HTTPException(404,'Payment simulation is disabled')
+ raise HTTPException(404,'Payment simulation is disabled')
  order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
  if not order: raise HTTPException(404,'Order not found')
  pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id, RetailPayment.gateway=='simulation').with_for_update())
@@ -2849,22 +2834,18 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  db.flush()
  record_order_activity(db,order,'cod_opted' if method=='cod' else 'checkout_started')
  if method=='razorpay':
-  payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
-  try:
+    try:
    # Prefer the retailer's explicitly selected Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
    creds=retailer_credentials(db,seller_id)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
-  except HTTPException as gateway_error:
-   if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
-       and payment_mode=='simulation' and settings.APP_ENV.lower()!='production'):
-    creds=None
-    gateway_mode='simulation'
-   else:
-    raise
+  except HTTPException:
+   raise
   if gateway_mode=='razorpay_live' and settings.APP_ENV.lower()!='production':
    raise HTTPException(503,'Live retailer Razorpay checkout requires APP_ENV=production')
+  if gateway_mode=='razorpay_test' and settings.APP_ENV.lower()=='production':
+   raise HTTPException(503,'Retailer Razorpay is in Test mode. Super Admin must configure Live credentials before accepting customer payments.')
   if gateway_mode=='simulation':
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
@@ -2930,8 +2911,7 @@ def abandon_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends
 
 @router.post('/payments/simulate')
 def simulate_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production':
-  raise HTTPException(404,'Payment simulation is disabled')
+ raise HTTPException(404,'Payment simulation is disabled')
  order=db.scalar(select(RetailOrder).where(RetailOrder.id==data.get('order_id'),RetailOrder.user_id==user.id).with_for_update())
  if not order: raise HTTPException(404,'Order not found')
  pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id, RetailPayment.gateway=='simulation').with_for_update())
