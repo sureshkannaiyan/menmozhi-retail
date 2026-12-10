@@ -63,8 +63,9 @@ def quota_owner_id(user: User) -> str | None:
     if role == "super_admin":
         return None
     if role == "customer":
-        # The customer inherits the policy of the account that created/owns it.
-        return user.parent_user_id or user.retailer_id
+        # Retailer ownership is the shared quota scope even when a staff member
+        # created the customer account.
+        return user.retailer_id or user.parent_user_id
     if role in ("admin", "end_user"):
         return user.retailer_id or user.parent_user_id or user.id
     return user.parent_user_id or user.retailer_id
