@@ -436,9 +436,9 @@ def job_status(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
     if not urls and job.result_image_path: urls={"front":f"/tryon/jobs/{job.id}/result"}
     provider=job.provider_usage or {}
     return {"job_id":job.id,"status":job.status,"selected_views":job.selected_views or ["front"],"result_urls":urls,
-            "result_url":next(iter(urls.values()),None),"error":job.error_message,"created_at":job.created_at,"completed_at":job.completed_at,
+            "result_url":next(iter(urls.values()),None),"error":("We could not complete this fitting. Please try again." if job.status=="failed" else None),"created_at":job.created_at,"completed_at":job.completed_at,
             "provider_stage":provider.get("stage","not_started"),"provider_current_view":provider.get("current_view"),
-            "provider_completed_views":provider.get("completed_views",[]),"provider_error":provider.get("error")}
+            "provider_completed_views":provider.get("completed_views",[])}
 
 @router.get("/jobs/{job_id}/events")
 def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_db)):
@@ -450,7 +450,7 @@ def job_events(job_id:str,user:User=Depends(tryon_actor),db:Session=Depends(get_
         urls={"front":f"/tryon/jobs/{job.id}/result"}
     provider=job.provider_usage or {}
     initial={"job_id":job.id,"status":job.status,"selected_views":job.selected_views or ["front"],
-             "result_urls":urls,"result_url":next(iter(urls.values()),None),"error":job.error_message,
+             "result_urls":urls,"result_url":next(iter(urls.values()),None),"error":("We could not complete this fitting. Please try again." if job.status=="failed" else None),
              "provider_stage":provider.get("stage","not_started"),
              "provider_current_view":provider.get("current_view"),
              "provider_completed_views":provider.get("completed_views",[]),
@@ -537,7 +537,7 @@ def tryon_history(
             "result_urls":result_urls,
             "created_at":job.created_at,
             "completed_at":job.completed_at,
-            "error":job.error_message,
+            "error":("We could not complete this fitting. Please try again." if job.status=="failed" else None),
             "is_guest":is_guest,
         }
         if is_retail_admin:
