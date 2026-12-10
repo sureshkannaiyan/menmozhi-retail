@@ -138,19 +138,51 @@ def list_packages(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_
 
 
 
+def _retailer_gateway_tenant(db:Session,user_id:str):
+    target=db.get(User,user_id)
+    if not target or target.role.code not in ('admin','end_user'):
+        raise HTTPException(404,'Retailer Admin or staff account not found')
+    return target.retailer_id or target.parent_user_id or target.id
+
+
+@router.get('/billing/razorpay/accounts')
+def list_retailer_gateway_accounts(user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    accounts=db.scalars(select(User).order_by(User.created_at.asc())).all()
+    rows=[]
+    seen=set()
+    for account in accounts:
+        if account.role.code not in ('admin','end_user') or not account.is_active:
+            continue
+        tenant_id=account.retailer_id or account.parent_user_id or account.id
+        if tenant_id in seen:
+            continue
+        seen.add(tenant_id)
+        row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==f'retailer_razorpay:{tenant_id}'))
+        value=row.value if row and isinstance(row.value,dict) else {}
+        rows.append({'user_id':account.id,'retailer_id':tenant_id,'name':account.full_name,'email':account.email,
+            'role':account.role.code,'configured':bool(value.get('key_id')),'key_id':value.get('key_id',''),
+            'mode':value.get('mode'),'secret_configured':bool(value.get('key_secret_enc')),
+            'webhook_configured':bool(value.get('webhook_secret_enc'))})
+    return {'items':rows}
+
+
 @router.get('/billing/razorpay/config')
-def get_retailer_gateway(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    tenant_id=user.retailer_id or user.id
+def get_retailer_gateway(user_id:str,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    tenant_id=_retailer_gateway_tenant(db,user_id)
     row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==f'retailer_razorpay:{tenant_id}'))
-    v=row.value if row else {}
-    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
+    value=row.value if row and isinstance(row.value,dict) else {}
+    return {'retailer_id':tenant_id,'configured':bool(value.get('key_id')),'key_id':value.get('key_id',''),
+        'mode':value.get('mode'),'api_base_url':value.get('api_base_url','https://api.razorpay.com'),
+        'secret_configured':bool(value.get('key_secret_enc')),'webhook_configured':bool(value.get('webhook_secret_enc'))}
+
 
 @router.put('/billing/razorpay/config')
-def set_retailer_gateway(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    tenant_id=user.retailer_id or user.id
+def set_retailer_gateway(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
+    user_id=str(payload.get('user_id') or '')
+    tenant_id=_retailer_gateway_tenant(db,user_id)
     save_retailer_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')),
         retailer_id=tenant_id,mode=str(payload.get('mode') or ''),api_base_url=str(payload.get('api_base_url') or 'https://api.razorpay.com'))
-    return {'saved':True,'message':'Retailer Razorpay credentials encrypted and saved'}
+    return {'saved':True,'retailer_id':tenant_id,'message':'Retailer Razorpay credentials encrypted and saved by Super Admin'}
 
 @router.get('/billing/platform-razorpay/config')
 def get_platform_gateway(user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
