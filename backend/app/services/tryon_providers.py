@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 
 import requests
 from openai import OpenAI
+from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from PIL import Image
@@ -29,25 +30,88 @@ PROVIDERS = {
     "pruna": {"label": "Pruna AI", "model": settings.PRUNA_MODEL},
 }
 PROVIDER_SETTING_KEY = "tryon_provider"
+PROVIDER_CREDENTIALS_SETTING_KEY = "tryon_provider_credentials"
 
 
-def provider_is_configured(provider: str) -> bool:
-    if provider == "gpt":
-        return bool(settings.OPENAI_API_KEY.strip())
-    if provider == "genlook":
-        return bool(settings.GENLOOK_API_KEY.strip())
-    if provider == "pruna":
-        return bool(settings.PRUNA_API_KEY.strip())
-    return False
+def _fernet() -> Fernet:
+    key = str(settings.AI_CREDENTIALS_ENCRYPTION_KEY or "").strip()
+    if not key:
+        raise ValueError(
+            "Server-side AI credential encryption is not configured. "
+            "Set AI_CREDENTIALS_ENCRYPTION_KEY in backend/.env first."
+        )
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, UnicodeEncodeError, TypeError) as exc:
+        raise ValueError("AI_CREDENTIALS_ENCRYPTION_KEY is invalid") from exc
 
 
-def provider_details(provider: str) -> dict:
+def _encrypt_api_key(api_key: str) -> str:
+    return _fernet().encrypt(api_key.encode("utf-8")).decode("ascii")
+
+
+def _decrypt_api_key(token: str) -> str:
+    try:
+        return _fernet().decrypt(token.encode("ascii")).decode("utf-8")
+    except (InvalidToken, UnicodeEncodeError, ValueError) as exc:
+        raise RuntimeError(
+            "Saved Virtual Try-On credentials cannot be decrypted. "
+            "Check AI_CREDENTIALS_ENCRYPTION_KEY."
+        ) from exc
+
+
+def _environment_api_key(provider: str) -> str:
+    values = {
+        "gpt": settings.OPENAI_API_KEY,
+        "genlook": settings.GENLOOK_API_KEY,
+        "pruna": settings.PRUNA_API_KEY,
+    }
+    return str(values.get(provider) or "").strip()
+
+
+def _saved_api_key_token(db: Session, provider: str) -> str:
+    row = db.scalar(
+        select(BusinessSetting).where(
+            BusinessSetting.key == PROVIDER_CREDENTIALS_SETTING_KEY
+        )
+    )
+    value = row.value if row and isinstance(row.value, dict) else {}
+    return str(value.get(provider) or "").strip()
+
+
+def get_provider_api_key(provider: str, db: Session | None = None) -> str:
+    if provider not in PROVIDERS:
+        return ""
+    if db is not None:
+        token = _saved_api_key_token(db, provider)
+        if token:
+            return _decrypt_api_key(token)
+    return _environment_api_key(provider)
+
+
+def provider_credentials_source(provider: str, db: Session | None = None) -> str:
+    if db is not None and _saved_api_key_token(db, provider):
+        return "dashboard"
+    if _environment_api_key(provider):
+        return "environment"
+    return "missing"
+
+
+def provider_is_configured(provider: str, db: Session | None = None) -> bool:
+    try:
+        return bool(get_provider_api_key(provider, db))
+    except (RuntimeError, ValueError):
+        return False
+
+
+def provider_details(provider: str, db: Session | None = None) -> dict:
     details = PROVIDERS[provider]
     return {
         "id": provider,
         "label": details["label"],
         "model": details["model"],
-        "configured": provider_is_configured(provider),
+        "configured": provider_is_configured(provider, db),
+        "credential_source": provider_credentials_source(provider, db),
     }
 
 
@@ -62,21 +126,62 @@ def get_provider_settings(db: Session) -> dict:
     selected = active_provider(db)
     return {
         "active_provider": selected,
-        "providers": [provider_details(key) for key in ("gpt", "genlook", "pruna")],
+        "encryption_configured": bool(str(settings.AI_CREDENTIALS_ENCRYPTION_KEY or "").strip()),
+        "providers": [
+            provider_details(key, db) for key in ("gpt", "genlook", "pruna")
+        ],
     }
+
+
+def save_provider_api_key(db: Session, provider: str, api_key: str) -> dict:
+    provider = str(provider or "").strip().lower()
+    if provider not in PROVIDERS:
+        raise ValueError("Choose a supported Virtual Try-On provider")
+    secret = str(api_key or "").strip()
+    if len(secret) < 10 or len(secret) > 4096:
+        raise ValueError("Enter a valid API key (10 to 4096 characters)")
+    encrypted = _encrypt_api_key(secret)
+    row = db.scalar(
+        select(BusinessSetting).where(
+            BusinessSetting.key == PROVIDER_CREDENTIALS_SETTING_KEY
+        )
+    )
+    if row is None:
+        row = BusinessSetting(key=PROVIDER_CREDENTIALS_SETTING_KEY, value={})
+        db.add(row)
+    value = row.value if isinstance(row.value, dict) else {}
+    row.value = {**value, provider: encrypted}
+    db.commit()
+    return get_provider_settings(db)
+
+
+def delete_provider_api_key(db: Session, provider: str) -> dict:
+    provider = str(provider or "").strip().lower()
+    if provider not in PROVIDERS:
+        raise ValueError("Choose a supported Virtual Try-On provider")
+    row = db.scalar(
+        select(BusinessSetting).where(
+            BusinessSetting.key == PROVIDER_CREDENTIALS_SETTING_KEY
+        )
+    )
+    if row is not None and isinstance(row.value, dict) and provider in row.value:
+        value = dict(row.value)
+        value.pop(provider, None)
+        row.value = value
+        db.commit()
+    return get_provider_settings(db)
 
 
 def save_active_provider(db: Session, provider: str) -> dict:
     provider = str(provider or "").strip().lower()
     if provider not in PROVIDERS:
         raise ValueError("Choose one of the supported Virtual Try-On providers")
-    if not provider_is_configured(provider):
-        raise ValueError("The selected provider's API key is not configured in the backend .env file")
+    if not provider_is_configured(provider, db):
+        raise ValueError("Configure this provider's API key before activating it")
     row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == PROVIDER_SETTING_KEY))
     if row is None:
         row = BusinessSetting(key=PROVIDER_SETTING_KEY, value={})
         db.add(row)
-    # API keys must never be written to this JSON setting.
     row.value = {"provider": provider}
     db.commit()
     return get_provider_settings(db)
@@ -116,8 +221,7 @@ def _safe_download(url: str, api_key: str | None, allowed_hosts: set[str], timeo
     return response.content
 
 
-def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str) -> bytes:
-    api_key = settings.GENLOOK_API_KEY.strip()
+def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str, api_key: str) -> bytes:
     base = settings.GENLOOK_API_BASE_URL.rstrip("/")
     timeout = int(settings.GENLOOK_TIMEOUT_SECONDS)
     title = str(getattr(product, "name", "") or "Selected garment").strip()
@@ -192,8 +296,7 @@ def _pruna_upload(path: Path, api_key: str, base: str, timeout: int) -> str:
     return url
 
 
-def _pruna_image(person_path: Path, garment_path: Path, view: str, product) -> bytes:
-    api_key = settings.PRUNA_API_KEY.strip()
+def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_key: str) -> bytes:
     base = settings.PRUNA_API_BASE_URL.rstrip("/")
     timeout = int(settings.PRUNA_TIMEOUT_SECONDS)
     person_url = _pruna_upload(person_path, api_key, base, timeout)
@@ -255,15 +358,17 @@ def generate_tryon_image(
     view: str,
     product=None,
     shopper_id: str = "",
+    db: Session | None = None,
 ) -> bytes:
     """Generate one requested view and return image bytes from the selected provider."""
     if provider not in PROVIDERS:
         raise RuntimeError("Virtual Try-On is not configured")
-    if not provider_is_configured(provider):
+    api_key = get_provider_api_key(provider, db)
+    if not api_key:
         raise RuntimeError("Virtual Try-On is temporarily unavailable")
     if provider == "gpt":
         client = OpenAI(
-            api_key=settings.OPENAI_API_KEY,
+            api_key=api_key,
             timeout=settings.OPENAI_TIMEOUT_SECONDS,
             max_retries=settings.OPENAI_MAX_RETRIES,
         )
@@ -300,7 +405,7 @@ def generate_tryon_image(
         import base64
         return base64.b64decode(image_data.b64_json)
     if provider == "genlook":
-        return _genlook_image(person_path, garment_path, view, product, shopper_id)
+        return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key)
     if provider == "pruna":
-        return _pruna_image(person_path, garment_path, view, product)
+        return _pruna_image(person_path, garment_path, view, product, api_key)
     raise RuntimeError("Virtual Try-On is not configured")
