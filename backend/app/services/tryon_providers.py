@@ -1,7 +1,7 @@
 """Server-side adapters for the platform-wide Virtual Try-On provider.
 
-Only the provider identifier is stored in business_settings. Provider API keys are
-read exclusively from backend environment variables and are never persisted.
+The active provider and encrypted provider API keys are stored in business_settings.
+The encryption key remains outside the database in the backend environment.
 """
 from __future__ import annotations
 
@@ -90,8 +90,14 @@ def get_provider_api_key(provider: str, db: Session | None = None) -> str:
 
 
 def provider_credentials_source(provider: str, db: Session | None = None) -> str:
-    if db is not None and _saved_api_key_token(db, provider):
-        return "dashboard"
+    if db is not None:
+        token = _saved_api_key_token(db, provider)
+        if token:
+            try:
+                _decrypt_api_key(token)
+                return "dashboard"
+            except (RuntimeError, ValueError):
+                return "dashboard_unavailable"
     if _environment_api_key(provider):
         return "environment"
     return "missing"
@@ -124,9 +130,14 @@ def active_provider(db: Session) -> str:
 
 def get_provider_settings(db: Session) -> dict:
     selected = active_provider(db)
+    try:
+        _fernet()
+        encryption_configured = True
+    except ValueError:
+        encryption_configured = False
     return {
         "active_provider": selected,
-        "encryption_configured": bool(str(settings.AI_CREDENTIALS_ENCRYPTION_KEY or "").strip()),
+        "encryption_configured": encryption_configured,
         "providers": [
             provider_details(key, db) for key in ("gpt", "genlook", "pruna")
         ],
@@ -164,6 +175,14 @@ def delete_provider_api_key(db: Session, provider: str) -> dict:
             BusinessSetting.key == PROVIDER_CREDENTIALS_SETTING_KEY
         )
     )
+    if (
+        active_provider(db) == provider
+        and not _environment_api_key(provider)
+        and row is not None
+        and isinstance(row.value, dict)
+        and provider in row.value
+    ):
+        raise ValueError("Select another configured provider before removing the active provider key")
     if row is not None and isinstance(row.value, dict) and provider in row.value:
         value = dict(row.value)
         value.pop(provider, None)
