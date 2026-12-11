@@ -100,7 +100,7 @@ class BusinessSetting(Base):
 class Branch(Base):
     __tablename__ = "branches"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    code: Mapped[str] = mapped_column(String(30), unique=True, index=True)
+    code: Mapped[str] = mapped_column(String(30), index=True)
     retailer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     tenant_id: Mapped[str | None] = mapped_column(ForeignKey("tenants.id", ondelete="SET NULL"), index=True)
     name: Mapped[str] = mapped_column(String(160))
