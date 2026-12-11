@@ -3,7 +3,7 @@ import {api,useAuth} from './store/auth';
 import {FolderTree,Plus,Check} from 'lucide-react';
 export default function MarketplaceCategories(){
  const [kind,setKind]=useState('products'),[catalogue,setCatalogue]=useState([]),[existing,setExisting]=useState([]),[selected,setSelected]=useState({}),[custom,setCustom]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
- async function load(){const [c,e]=await Promise.all([api.get('/marketplace/category-catalogue',{params:{listing_type:kind}}),api.get('/categories')]);setCatalogue(c.data.categories||[]);setExisting((e.data||[]).filter(x=>x.listing_type===kind));}
+ async function load(){const [c,e]=await Promise.all([api.get('/marketplace/category-catalogue',{params:{listing_type:kind}}),api.get('/categories',{params:{listing_type:kind}})]);setCatalogue(c.data.categories||[]);setExisting((e.data||[]).filter(x=>x.listing_type===kind));}
  useEffect(()=>{load().catch(e=>setError(e.response?.data?.detail||'Unable to load category catalogue.'))},[kind]);
  async function add(name){setBusy(true);setError('');try{await api.post('/marketplace/categories/import',{name,listing_type:kind});setMessage(name+' added to your category list.');await load()}catch(e){setError(e.response?.data?.detail||'Unable to add category.')}finally{setBusy(false)}}
  async function addSelected(){const names=Object.keys(selected).filter(k=>selected[k]);for(const name of names)await add(name);setSelected({})}
