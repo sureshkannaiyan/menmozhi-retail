@@ -304,7 +304,7 @@ export default function KioskExperience({tenantSlug=null}){
   const saved=wishlist.includes(product.id);
   const next=saved?wishlist.filter(id=>id!==product.id):[...wishlist,product.id];
   setWishlist(next);localStorage.setItem(kioskWishlistStorageKey,JSON.stringify(next));
-  if(token)api.post(`/commerce/wishlist/${product.id}`).then(({data})=>{
+  if(token)api.post(`/commerce/wishlist/${product.id}`,{tenant_slug:tenantSlug}).then(({data})=>{
    setWishlist(items=>data.saved?[...new Set([...items,product.id])]:items.filter(id=>id!==product.id));
   }).catch(()=>setNotice('Wishlist saved locally; sign in again to sync it.'));
   setNotice(saved?'Removed from wishlist':'Added to wishlist');
