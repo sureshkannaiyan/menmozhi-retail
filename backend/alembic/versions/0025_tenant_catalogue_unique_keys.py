@@ -15,11 +15,16 @@ CATALOGUE_INDEXES = {
     "categories": ("slug",),
     "branches": ("code",),
     "products": ("sku", "barcode"),
-    "product_variants": ("sku", "barcode"),
+    "product_variants": ("sku",),
 }
 
 
 def upgrade():
+    # Variant barcode was created as an unnamed single-column UNIQUE constraint
+    # (PostgreSQL's default name is product_variants_barcode_key), not as an index.
+    op.drop_constraint("product_variants_barcode_key", "product_variants", type_="unique")
+    op.create_index("ix_product_variants_barcode", "product_variants", ["barcode"], unique=False)
+
     # Replace old global unique indexes with lookup indexes plus partial unique
     # indexes. Tenant-owned rows are unique within a tenant; unassigned legacy
     # platform rows remain globally unique.
@@ -48,6 +53,10 @@ def upgrade():
 
 
 def downgrade():
+    op.drop_index("uq_product_variants_tenant_barcode", table_name="product_variants")
+    op.drop_index("uq_product_variants_global_barcode", table_name="product_variants")
+    op.drop_index("ix_product_variants_barcode", table_name="product_variants")
+    op.create_unique_constraint("product_variants_barcode_key", "product_variants", ["barcode"])
     for table, columns in CATALOGUE_INDEXES.items():
         for column in columns:
             op.drop_index(f"uq_{table}_tenant_{column}", table_name=table)
