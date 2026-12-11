@@ -19,6 +19,7 @@ from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
+from app.services.tenancy import tenant_for_user, resolve_public_tenant
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
@@ -177,8 +178,17 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         Product.is_published.is_(True),Product.status=="approved",
         Product.is_archived.is_(False),
     ))
-    if not product:
+    if not product or not product.tenant_id:
         raise HTTPException(404,"This product is not available for Virtual Try-On")
+    tenant_slug=str(payload.get("tenant_slug") or "").strip() or None
+    if tenant_slug:
+        tenant=resolve_public_tenant(db,tenant_slug)
+        if product.tenant_id!=tenant.id:
+            raise HTTPException(404,"This product is not part of the selected retailer store")
+    elif user.role.code in ("admin","end_user","staff","manager"):
+        tenant=tenant_for_user(db,user)
+        if product.tenant_id!=tenant.id:
+            raise HTTPException(404,"This product is not part of your retailer store")
     if user.role.code not in ("customer","admin","end_user","manager"):
         raise HTTPException(403,"This account cannot use product Virtual Try-On")
     variant_id=str(payload.get("variant_id") or "").strip() or None
@@ -198,6 +208,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
         unit_price=price,currency=product.currency or "INR",
+        tenant_id=product.tenant_id,
         extra_data={"source":str(payload.get("source") or "product_tryon_entry")[:60],
                     "guest_session":is_guest},
     ))
@@ -266,6 +277,7 @@ def delete_my_tryon_data(user:User=Depends(tryon_actor),db:Session=Depends(get_d
 @router.post("/jobs")
 async def create_job(
     product_id:str=Form(""),
+    tenant_slug:str=Form(""),
     customer_images:list[UploadFile]=File(...),
     selected_views:str=Form("[\"front\"]"),
     garment_image:UploadFile|None=File(None),
@@ -292,7 +304,16 @@ async def create_job(
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
-        if not product: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not product or not product.tenant_id: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        selected_slug=(tenant_slug or "").strip() or None
+        if selected_slug:
+            selected_tenant=resolve_public_tenant(db,selected_slug)
+            if product.tenant_id!=selected_tenant.id:
+                raise HTTPException(404,"This product is not part of the selected retailer store")
+        elif user.role.code in ("admin","end_user","staff","manager"):
+            selected_tenant=tenant_for_user(db,user)
+            if product.tenant_id!=selected_tenant.id:
+                raise HTTPException(404,"This product is not part of your retailer store")
     # A physical in-store garment is now shown in the same customer photo. The
     # optional garment_image field remains for compatibility with older clients.
     single_image_physical = product is None and garment_image is None
@@ -381,7 +402,7 @@ async def create_job(
             })
     first_path=uploads[views[0]]
     job=TryOnJob(
-        shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
+        shopper_id=user.id,product_id=product.id if product else None,tenant_id=product.tenant_id if product else None,status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
         photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
         legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_input_units,
