@@ -13,7 +13,7 @@ PERMISSIONS = {
     'business.view':'View business profile', 'business.manage':'Manage business profile',
     'operations.view':'View live operations', 'report.view':'View reports',
     'product.create':'Create products', 'product.edit':'Edit products', 'product.approve':'Approve products',
-    'category.manage':'Manage product categories', 'product.image':'Upload product images',
+    'category.manage':'Manage product and service categories', 'service.manage':'Manage service listings and bookings', 'product.image':'Upload product images',
     'inventory.update':'Update inventory', 'inventory.transfer':'Transfer inventory',
     'invoice.create':'Create invoices', 'crm.manage':'Manage CRM', 'billing.configure':'Configure billing',
     'tryon.credits.allocate':'Allocate Virtual Try-On AI credits to customers','orders.view':'View retailer order notifications',
@@ -22,7 +22,7 @@ PERMISSIONS = {
 }
 DEFAULT_ROLE_PERMISSIONS = {
     'admin': list(PERMISSIONS),
-    'end_user': ['user.view','branch.view','product.create','product.edit','product.approve','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','orders.manage','storefront.manage','billing.configure'],
+    'end_user': ['user.view','branch.view','service.manage','product.create','product.edit','product.approve','inventory.update','tryon.credits.allocate','crm.manage','report.view','orders.view','orders.manage','storefront.manage','billing.configure'],
     'customer': [], 'super_admin': list(PERMISSIONS),
 }
 def bootstrap():
