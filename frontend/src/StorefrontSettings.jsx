@@ -13,7 +13,7 @@ export default function StorefrontSettings(){
  const [branding,setBranding]=useState(EMPTY_BRANDING);
  const [home,setHome]=useState(EMPTY_HOME);
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
- const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:''});
+ const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:'',status:'active'});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[message,setMessage]=useState('');
 
  const isSuperAdmin=user?.role==='super_admin';
@@ -40,7 +40,7 @@ export default function StorefrontSettings(){
     api.get('/storefront/admin/settings',{params:tenantParams})
    ]);
    setTenant(t.data);
-   setStoreForm({slug:t.data.slug||'',display_name:t.data.display_name||'',custom_domain:t.data.custom_domain||''});
+   setStoreForm({slug:t.data.slug||'',display_name:t.data.display_name||'',custom_domain:t.data.custom_domain||'',status:t.data.status||'active'});
    setBranding(v=>({...EMPTY_BRANDING,...a.data.branding}));
    setHome(v=>({...EMPTY_HOME,...a.data.homepage}));
    setCommerce(v=>({...EMPTY_COMMERCE,...b.data}));
@@ -56,7 +56,7 @@ export default function StorefrontSettings(){
   setBusy(true);setMessage('');
   try{
    const {data}=await api.patch('/storefront/admin/tenant',storeForm,{params:tenantParams});
-   setTenant(data);setStoreForm({slug:data.slug,display_name:data.display_name,custom_domain:data.custom_domain||''});
+   setTenant(data);setStoreForm({slug:data.slug,display_name:data.display_name,custom_domain:data.custom_domain||'',status:data.status||'active'});
    if(isSuperAdmin){setSelectedSlug(data.slug);await loadStores()}
    setMessage('Retailer store details saved.');
   }catch(e){setMessage(e.response?.data?.detail||'Unable to save retailer store details')}
@@ -99,7 +99,7 @@ export default function StorefrontSettings(){
    <div className="row g-3">
     <div className="col-md-4">{field('Store display name','display_name',storeForm.display_name,setStoreForm)}</div>
     <div className="col-md-4">{field('Store URL slug','slug',storeForm.slug,setStoreForm)}</div>
-    <div className="col-md-4">{field('Custom domain (optional)','custom_domain',storeForm.custom_domain,setStoreForm,'text')}</div>
+    <div className="col-md-4">{field('Custom domain (optional)','custom_domain',storeForm.custom_domain,setStoreForm,'text')}{isSuperAdmin&&<label className='d-block mb-3'><span className='d-block small fw-semibold mb-1'>Tenant status</span><select className='form-select' value={storeForm.status} onChange={e=>setStoreForm(v=>({...v,status:e.target.value}))}><option value='active'>Active</option><option value='suspended'>Suspended</option></select></label>}</div>
    </div>
    <div className="small text-muted mb-3">
     Store URL: <b>{window.location.origin}/shop/{tenant.slug}</b>
