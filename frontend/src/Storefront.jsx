@@ -1,7 +1,7 @@
 import ProfileMenu from './ProfileMenu';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {Search,ShoppingBag,Heart,ArrowLeft,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Download,Info,MonitorPlay,ClipboardList,UserRound,ShoppingCart,Zap,Sparkles} from 'lucide-react';
+import {Search,ShoppingBag,Heart,ArrowLeft,Briefcase,Plus,Minus,ZoomIn,ZoomOut,Store,SlidersHorizontal,Share2,Download,Info,MonitorPlay,ClipboardList,UserRound,ShoppingCart,Zap,Sparkles} from 'lucide-react';
 import './storefront.css';
 import {productImageUrl} from './utils/productMedia';
 import HomePage from './HomePage';
@@ -152,7 +152,7 @@ export default function Storefront({tenantSlug=null}){
   </button>
   <div className="shop-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products, brands and collections" aria-label="Search products, brands and collections"/></div>
   <nav className="shop-actions" aria-label="Store navigation">
-   <button className="shop-kiosk-link" type="button" aria-label="Kiosk Mode" title="Kiosk Mode" onClick={()=>window.location.href=`/kiosk/${encodeURIComponent(tenantSlug||'')}`}><MonitorPlay size={18}/><span>Kiosk Mode</span></button>
+   <button className="shop-orders-link" type="button" aria-label="Services" title="Browse services" onClick={()=>window.location.href='/services/'+encodeURIComponent(tenantSlug||'')}><Briefcase size={18}/><span>Services</span></button><button className="shop-kiosk-link" type="button" aria-label="Kiosk Mode" title="Kiosk Mode" onClick={()=>window.location.href=`/kiosk/${encodeURIComponent(tenantSlug||'')}`}><MonitorPlay size={18}/><span>Kiosk Mode</span></button>
    {token?<button className="shop-orders-link" type="button" aria-label="Orders" title="Orders" onClick={()=>window.location.href='/my-orders'}><ClipboardList size={19}/><span>Orders</span></button>:<button className="shop-orders-link" type="button" aria-label="Sign in" title="Sign in" onClick={()=>window.location.href='/login?tenant='+encodeURIComponent(tenantSlug||'')}><UserRound size={19}/><span>Sign in</span></button>}
    <button className="shop-cart-link" type="button" aria-label={`Cart, ${cartCount} items`} title="Cart" onClick={()=>setCartOpen(true)}><ShoppingBag size={20}/><span>Cart</span><i>{cartCount}</i></button>
    <button className="shop-wishlist-link" type="button" aria-label={`Wishlist, ${wishlist.length} items`} title="Wishlist" onClick={()=>setNotice(wishlist.length?`${wishlist.length} saved items`:'Your wishlist is empty')}><Heart size={20}/><span>Wishlist</span><i>{wishlist.length}</i></button>
