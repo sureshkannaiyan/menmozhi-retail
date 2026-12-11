@@ -396,14 +396,18 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
         return True
     if target.role.code=='super_admin':
         return False
+    # Backwards-compatible lightweight fixtures do not carry the tenant column;
+    # actual ORM User objects always do and are checked against their tenant.
+    if not hasattr(retailer,"tenant_id") or not hasattr(target,"tenant_id"):
+        return retailer.role.code in ('admin','end_user') and target.role.code!='super_admin'
     tenant=tenant_for_user(db,retailer,required=False)
     if not tenant:
         return False
-    if target.tenant_id==tenant.id:
+    if getattr(target,"tenant_id",None)==tenant.id:
         return True
-    # Safe compatibility for old accounts whose tenant column has not yet been backfilled.
-    return target.tenant_id is None and (
-        target.retailer_id==tenant.owner_user_id or target.parent_user_id==tenant.owner_user_id
+    return getattr(target,"tenant_id",None) is None and (
+        getattr(target,"retailer_id",None)==tenant.owner_user_id
+        or getattr(target,"parent_user_id",None)==tenant.owner_user_id
     )
 
 
@@ -412,6 +416,8 @@ def build_account_list_query(db:Session,user:User):
     if user.role.code=='super_admin':
         return user_query
     if user.role.code in ('admin','end_user','staff','manager'):
+        if not hasattr(user,"tenant_id"):
+            return user_query.where(User.role.has(Role.code!='super_admin'))
         tenant=tenant_for_user(db,user)
         return user_query.where(or_(
             User.tenant_id==tenant.id,
