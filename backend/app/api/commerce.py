@@ -314,15 +314,14 @@ def customer_register(data:dict,request:Request,db:Session=Depends(get_db)):
   raise HTTPException(400,str(error))
  role=db.scalar(select(Role).where(Role.code=='customer'))
  if not role: raise HTTPException(500,'Customer role is not configured')
- retailer_owner=db.scalar(
-  select(User).join(Role,Role.id==User.role_id)
-  .where(User.email==settings.ADMIN_EMAIL.strip().lower(),Role.code=='admin')
- )
+ tenant_slug=str(data.get('tenant_slug') or '').strip() or None
+ tenant=resolve_public_tenant(db,tenant_slug)
  user=User(
   email=email,full_name=full_name,password_hash=hash_password(password),
   role_id=role.id,phone=phone,is_active=True,is_verified=False,
-  parent_user_id=retailer_owner.id if retailer_owner else None,
-  retailer_id=(retailer_owner.retailer_id or retailer_owner.id) if retailer_owner else None,
+  parent_user_id=tenant.owner_user_id,
+  retailer_id=tenant.owner_user_id,
+  tenant_id=tenant.id,
  )
  db.add(user); db.flush()
  consent=UserPrivacyConsent(
