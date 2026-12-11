@@ -21,7 +21,7 @@ export default function StorefrontSettings(){
 
  const loadStores=useCallback(async()=>{
   if(!isSuperAdmin)return;
-  const {data}=await api.get('/storefront/tenants');
+  const {data}=await api.get('/storefront/admin/tenants');
   const rows=Array.isArray(data.items)?data.items:[];
   setStores(rows);
   if(!selectedSlug&&rows.length)setSelectedSlug(rows[0].slug);
