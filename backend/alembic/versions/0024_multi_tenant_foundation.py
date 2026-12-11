@@ -4,6 +4,7 @@ Revision ID: 0024_multi_tenant_foundation
 Revises: 0023_buyer_gst_refund_audit
 """
 import re
+import uuid
 from alembic import op
 import sqlalchemy as sa
 
@@ -222,12 +223,13 @@ def upgrade():
             if key in copied:
                 continue
             copied.add(key)
-            bind.execute(sa.text("""
+            statement = sa.text("""
                 INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
                 VALUES (:id, :tenant_id, :key, :value, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
                 ON CONFLICT (tenant_id, key) DO NOTHING
-            """), {
-                "id": f"{tenant_id}:{key}",
+            """).bindparams(sa.bindparam("value", type_=sa.JSON()))
+            bind.execute(statement, {
+                "id": str(uuid.uuid4()),
                 "tenant_id": tenant_id,
                 "key": key,
                 "value": row["value"],
