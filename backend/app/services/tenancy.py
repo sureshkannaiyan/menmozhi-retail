@@ -65,10 +65,6 @@ def resolve_public_tenant(
         tenant = db.scalar(query.where(Tenant.slug == tenant_slug.strip().lower()))
         if not tenant:
             raise HTTPException(404, "Store not found.")
-        if host:
-            normalized_host = host.split(":", 1)[0].strip().lower()
-            if tenant.custom_domain and normalized_host != tenant.custom_domain.lower():
-                raise HTTPException(404, "Store not found.")
         return tenant
 
     normalized_host = (host or "").split(":", 1)[0].strip().lower()
