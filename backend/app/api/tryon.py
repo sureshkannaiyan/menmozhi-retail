@@ -13,13 +13,14 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, Tenant, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
+from app.models import User, Role, Tenant, Category, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.services.tenancy import tenant_for_user, resolve_public_tenant
+from app.api.catalog import vto_category_allowed
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
@@ -178,7 +179,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         Product.is_published.is_(True),Product.status=="approved",
         Product.is_archived.is_(False),
     ))
-    if not product or not product.tenant_id:
+    if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None):
         raise HTTPException(404,"This product is not available for Virtual Try-On")
     tenant_slug=str(payload.get("tenant_slug") or "").strip() or None
     if tenant_slug:
@@ -307,7 +308,7 @@ async def create_job(
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
-        if not product or not product.tenant_id: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None): raise HTTPException(404,"Product is not available for Virtual Try-On")
         if not selected_tenant:
             selected_tenant=db.get(Tenant,product.tenant_id)
         if not selected_tenant or product.tenant_id!=selected_tenant.id:
