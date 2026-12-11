@@ -17,6 +17,12 @@ from app.services.tenancy import tenant_for_user
 
 router=APIRouter()
 
+def vto_category_allowed(category):
+    if not category or getattr(category,"listing_type","products")!="products":
+        return False
+    name=(category.name or "").strip().lower()
+    return any(token in name for token in ("clothing","apparel","fashion","wear","beauty","makeup","cosmetic","skincare","skin care","haircare","fragrance","jewellery","jewelry","gold","silver","diamond","interior","home design","modular kitchen","wardrobe","furniture","room design"))
+
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
         raise HTTPException(403, f'Missing permission: {permission}')
@@ -285,6 +291,8 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
         tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
         if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,tenant.id)):
             raise HTTPException(400,'Category not found in this store')
+    if data.vto_eligible and not vto_category_allowed(category if data.category_id else None):
+        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
@@ -348,10 +356,11 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
     barcode=(data.barcode or '').strip() or None
     validate_unique_sku(db,sku,tenant_id=p.tenant_id,product_id=p.id)
     validate_unique_barcode(db,barcode,tenant_id=p.tenant_id,product_id=p.id)
-    if data.category_id:
-        category=db.get(Category,data.category_id)
-        if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id)):
-            raise HTTPException(400,'Category not found in this store')
+    category=db.get(Category,data.category_id) if data.category_id else None
+    if data.category_id and (not category or category.listing_type!='products' or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id))):
+        raise HTTPException(400,'Category not found in this store')
+    if data.vto_eligible and not vto_category_allowed(category):
+        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
