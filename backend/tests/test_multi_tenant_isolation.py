@@ -1,6 +1,6 @@
 import unittest
 from decimal import Decimal
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from fastapi import HTTPException
@@ -241,7 +241,7 @@ class MultiTenantStorefrontIsolationTests(unittest.TestCase):
         self.db.commit()
 
         count_a = self.db.scalar(select(func.count()).select_from(TryOnJob).where(
-            TryOnJob.status=="succeeded", *tenant_tryon_filters(self.db, self.owner_a, date.min, date.max)
+            TryOnJob.status=="succeeded", *tenant_tryon_filters(self.db, self.owner_a, datetime.now(timezone.utc)-timedelta(days=1), datetime.now(timezone.utc)+timedelta(days=1))
         ))
         count_b = self.db.scalar(select(func.count()).select_from(TryOnJob).where(
             TryOnJob.status=="succeeded", *tenant_tryon_filters(self.db, self.owner_b, date.min, date.max)
