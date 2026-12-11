@@ -406,6 +406,14 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
     if getattr(target,"tenant_id",None)==tenant.id:
         return True
     if target.role.code == "customer":
+        # Customers registered through this tenant remain visible even before
+        # their first purchase. Cross-tenant customers become visible after
+        # placing an order with this store.
+        if (
+            getattr(target,"retailer_id",None)==tenant.owner_user_id
+            or getattr(target,"parent_user_id",None)==tenant.owner_user_id
+        ):
+            return True
         order_filters=[
             RetailOrder.user_id==target.id,
             or_(
