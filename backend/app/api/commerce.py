@@ -420,17 +420,24 @@ def cart_remove(item_id:str,user:User=Depends(shopper_user),db:Session=Depends(g
  db.delete(row); db.commit(); return cart_get(user,db)
 
 @router.get('/wishlist')
-def wishlist_get(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- ids=db.scalars(select(WishlistItem.product_id).where(WishlistItem.user_id==user.id)).all(); return {'product_ids':ids}
+def wishlist_get(user:User=Depends(shopper_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
+ query=select(WishlistItem.product_id).where(WishlistItem.user_id==user.id)
+ if tenant: query=query.where(WishlistItem.tenant_id==tenant.id)
+ ids=db.scalars(query).all()
+ return {'product_ids':ids}
 @router.post('/wishlist/{product_id}')
-def wishlist_toggle(product_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+def wishlist_toggle(product_id:str,data:dict|None=None,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ tenant_slug=str((data or {}).get('tenant_slug') or '').strip() or None
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
  p=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=='approved'))
- if not p: raise HTTPException(404,'Product not found')
- row=db.scalar(select(WishlistItem).where(WishlistItem.user_id==user.id,WishlistItem.product_id==product_id))
+ if not p or not p.tenant_id or (tenant and p.tenant_id!=tenant.id): raise HTTPException(404,'Product not found')
+ tenant=db.get(Tenant,p.tenant_id)
+ row=db.scalar(select(WishlistItem).where(WishlistItem.user_id==user.id,WishlistItem.tenant_id==tenant.id,WishlistItem.product_id==product_id))
  if row:
   db.delete(row); saved=False; event_type='wishlist_removed'
  else:
-  db.add(WishlistItem(user_id=user.id,product_id=product_id)); saved=True; event_type='wishlist_added'
+  db.add(WishlistItem(user_id=user.id,tenant_id=tenant.id,product_id=product_id)); saved=True; event_type='wishlist_added'
  record_commerce_activity(db,user,event_type,p,quantity=1)
  db.commit(); return {'saved':saved}
 
