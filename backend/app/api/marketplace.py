@@ -187,7 +187,7 @@ def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),d
     except Exception:
         raise HTTPException(400,"Service availability has an invalid timezone.")
     allowed_days=availability.get("days")
-    if allowed_days and local_start.isoweekday() not in allowed_days:
+    if isinstance(allowed_days,list) and local_start.isoweekday() not in allowed_days:
         raise HTTPException(400,"This service is not available on the selected day.")
     local_clock=local_start.strftime("%H:%M")
     opens=str(availability.get("start") or "00:00")
