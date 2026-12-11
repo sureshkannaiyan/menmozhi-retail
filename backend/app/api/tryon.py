@@ -20,7 +20,7 @@ from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.services.tenancy import tenant_for_user, resolve_public_tenant
-from app.api.catalog import vto_category_allowed
+from app.services.vto_eligibility import vto_category_allowed
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
