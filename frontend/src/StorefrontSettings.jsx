@@ -1,13 +1,149 @@
-import {useEffect,useState} from 'react';
-import {api} from './store/auth';
+import {useCallback,useEffect,useState} from 'react';
+import {api,useAuth} from './store/auth';
+
+const EMPTY_BRANDING={primary_color:'#2456a6',accent_color:'#65a8e8',logo_url:''};
+const EMPTY_HOME={hero_kicker:'THE COLLECTION',hero_title:'',hero_subtitle:'',hero_cta_label:'Explore collection',hero_image_url:'',hero_badge:'NEW',hero_badge_subtitle:'SEASON',show_benefits:true,benefits:['Curated collections','Trusted quality','Easy shopping experience']};
+const EMPTY_COMMERCE={cod_enabled:false,shipping_fee:'0'};
 
 export default function StorefrontSettings(){
- const [branding,setBranding]=useState({primary_color:'#2456a6',accent_color:'#65a8e8',logo_url:''});
- const [home,setHome]=useState({hero_kicker:'THE COLLECTION',hero_title:'',hero_subtitle:'',hero_cta_label:'Explore collection',hero_image_url:'',hero_badge:'NEW',hero_badge_subtitle:'SEASON',show_benefits:true,benefits:['Curated collections','Trusted quality','Easy shopping experience']});
- const [commerce,setCommerce]=useState({cod_enabled:false,shipping_fee:'0'});
- const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
- useEffect(()=>{Promise.all([api.get('/storefront/admin/config'),api.get('/storefront/admin/settings')]).then(([a,b])=>{setBranding(v=>({...v,...a.data.branding}));setHome(v=>({...v,...a.data.homepage}));setCommerce(v=>({...v,...b.data}))}).catch(e=>setMessage(e.response?.data?.detail||'Unable to load storefront settings'))},[]);
+ const user=useAuth(s=>s.user);
+ const [stores,setStores]=useState([]);
+ const [selectedSlug,setSelectedSlug]=useState('');
+ const [tenant,setTenant]=useState(null);
+ const [branding,setBranding]=useState(EMPTY_BRANDING);
+ const [home,setHome]=useState(EMPTY_HOME);
+ const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
+ const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:''});
+ const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[message,setMessage]=useState('');
+
+ const isSuperAdmin=user?.role==='super_admin';
+ const tenantParams=selectedSlug?{tenant_slug:selectedSlug}:{};
+
+ const loadStores=useCallback(async()=>{
+  if(!isSuperAdmin)return;
+  const {data}=await api.get('/storefront/tenants');
+  const rows=Array.isArray(data.items)?data.items:[];
+  setStores(rows);
+  if(!selectedSlug&&rows.length)setSelectedSlug(rows[0].slug);
+ },[isSuperAdmin,selectedSlug]);
+
+ const load=useCallback(async()=>{
+  if(isSuperAdmin&&!selectedSlug){
+   try{await loadStores();setLoading(false)}catch(e){setMessage(e.response?.data?.detail||'Unable to load retailer stores');setLoading(false)}
+   return;
+  }
+  setLoading(true);setMessage('');
+  try{
+   const [t,a,b]=await Promise.all([
+    api.get('/storefront/admin/tenant',{params:tenantParams}),
+    api.get('/storefront/admin/config',{params:tenantParams}),
+    api.get('/storefront/admin/settings',{params:tenantParams})
+   ]);
+   setTenant(t.data);
+   setStoreForm({slug:t.data.slug||'',display_name:t.data.display_name||'',custom_domain:t.data.custom_domain||''});
+   setBranding(v=>({...EMPTY_BRANDING,...a.data.branding}));
+   setHome(v=>({...EMPTY_HOME,...a.data.homepage}));
+   setCommerce(v=>({...EMPTY_COMMERCE,...b.data}));
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to load tenant storefront settings')}
+  finally{setLoading(false)}
+ },[isSuperAdmin,selectedSlug,loadStores]);
+
+ useEffect(()=>{load()},[load]);
+
  const field=(label,key,value,setter,type='text')=><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">{label}</span><input className="form-control" type={type} value={value||''} onChange={e=>setter(v=>({...v,[key]:e.target.value}))}/></label>;
- async function save(){setBusy(true);setMessage('');try{await api.put('/storefront/admin/config',{business_branding:branding,homepage_settings:home});await api.put('/storefront/admin/settings',commerce);setMessage('Storefront, Cash on Delivery and shipping settings saved.')}catch(e){setMessage(e.response?.data?.detail||'Unable to save settings')}finally{setBusy(false)}}
- return <div className="content-area"><div className="welcome-row"><div><h3>Storefront & Homepage</h3><p>Customer-specific logo, colours, banner and landing-page content</p></div><div className="d-flex gap-2"><button className="btn btn-outline-secondary" onClick={()=>{window.location.href='/'}}>← Back to dashboard</button><a className="btn btn-outline-primary" href="/shop" target="_blank" rel="noreferrer">Preview storefront ↗</a></div></div>{message&&<div className="alert alert-info">{message}</div>}<div className="panel-card mb-3"><h5>Checkout & delivery</h5><div className="form-check form-switch mb-3"><input className="form-check-input" type="checkbox" id="cod-enabled" checked={!!commerce.cod_enabled} onChange={e=>setCommerce(v=>({...v,cod_enabled:e.target.checked}))}/><label className="form-check-label" htmlFor="cod-enabled">Enable Cash on Delivery (COD)</label></div><label className="d-block"><span className="d-block small fw-semibold mb-1">Shipping fee (₹)</span><input className="form-control" type="number" min="0" step="0.01" value={commerce.shipping_fee??'0'} onChange={e=>setCommerce(v=>({...v,shipping_fee:e.target.value}))}/></label><small className="text-muted">COD is shown to customers only when enabled. Payment is collected by the retailer at delivery.</small></div><div className="row g-3"><div className="col-lg-5"><div className="panel-card"><h5>Brand identity</h5>{field('Logo image URL','logo_url',branding.logo_url,setBranding)}{field('Primary colour','primary_color',branding.primary_color,setBranding,'color')}{field('Accent colour','accent_color',branding.accent_color,setBranding,'color')}<small className="text-muted">Use a publicly accessible HTTPS logo URL. Recommended: transparent PNG or SVG.</small></div></div><div className="col-lg-7"><div className="panel-card"><h5>Homepage hero</h5>{field('Small heading','hero_kicker',home.hero_kicker,setHome)}{field('Main heading','hero_title',home.hero_title,setHome)}<label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">Subtitle</span><textarea className="form-control" rows="3" value={home.hero_subtitle||''} onChange={e=>setHome(v=>({...v,hero_subtitle:e.target.value}))}/></label>{field('Button label','hero_cta_label',home.hero_cta_label,setHome)}{field('Hero banner image URL','hero_image_url',home.hero_image_url,setHome)}<div className="form-check mb-3"><input className="form-check-input" type="checkbox" checked={home.show_benefits!==false} onChange={e=>setHome(v=>({...v,show_benefits:e.target.checked}))}/><label className="form-check-label">Show benefits row</label></div><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">Benefits (one per line)</span><textarea className="form-control" rows="3" value={(home.benefits||[]).join('\n')} onChange={e=>setHome(v=>({...v,benefits:e.target.value.split('\n').map(x=>x.trim()).filter(Boolean)}))}/></label><button className="btn btn-primary" onClick={save} disabled={busy}>{busy?'Saving…':'Save storefront settings'}</button></div><div className="panel-card mt-3 storefront-live-preview"><div className="d-flex justify-content-between align-items-center mb-3"><div><h5 className="mb-1">Live brand preview</h5><small className="text-muted">Updates as you edit. Save to publish these settings.</small></div><span className="badge rounded-pill text-bg-light">LIVE PREVIEW</span></div><div className="storefront-preview-hero" style={{'--preview-primary':branding.primary_color||'#2456a6','--preview-accent':branding.accent_color||'#65a8e8',backgroundImage:home.hero_image_url?`linear-gradient(90deg,${branding.primary_color||'#2456a6'}dd,${branding.primary_color||'#2456a6'}55),url(\"${home.hero_image_url}\")`:undefined}}><div className="storefront-preview-brand">{branding.logo_url?<img src={branding.logo_url} alt="Brand logo preview" onError={e=>{e.currentTarget.style.display='none'}}/>:<span className="storefront-preview-monogram">{(home.hero_title||'S').slice(0,1).toUpperCase()}</span>}<b>{home.hero_kicker||'YOUR STORE'}</b></div><span className="storefront-preview-badge">{home.hero_badge||'NEW'}</span><h3>{home.hero_title||'Your collection, beautifully presented'}</h3><p>{home.hero_subtitle||'A short introduction to your latest collection.'}</p><span className="storefront-preview-cta">{home.hero_cta_label||'Explore collection'} →</span></div>{home.show_benefits!==false&&<div className="storefront-preview-benefits">{(home.benefits||[]).map((b,i)=><span key={`${b}-${i}`}>✦ {b}</span>)}</div>}</div></div></div></div>
+
+ async function saveStore(){
+  setBusy(true);setMessage('');
+  try{
+   const {data}=await api.patch('/storefront/admin/tenant',storeForm,{params:tenantParams});
+   setTenant(data);setStoreForm({slug:data.slug,display_name:data.display_name,custom_domain:data.custom_domain||''});
+   if(isSuperAdmin){setSelectedSlug(data.slug);await loadStores()}
+   setMessage('Retailer store details saved.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to save retailer store details')}
+  finally{setBusy(false)}
+ }
+
+ async function saveStorefront(){
+  setBusy(true);setMessage('');
+  try{
+   await api.put('/storefront/admin/config',{business_branding:branding,homepage_settings:home},{params:tenantParams});
+   await api.put('/storefront/admin/settings',commerce,{params:tenantParams});
+   setMessage('Storefront branding, homepage and checkout settings saved.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to save storefront settings')}
+  finally{setBusy(false)}
+ }
+
+ if(loading)return <div className="panel-card">Loading retailer storefront settings…</div>;
+
+ return <div className="content-area">
+  <div className="welcome-row">
+   <div><h3>Storefront & Homepage</h3><p>Manage the identity, URL and shopping settings for an individual retailer store.</p></div>
+   <div className="d-flex flex-wrap gap-2">
+    <button className="btn btn-outline-secondary" onClick={()=>{window.location.href='/'}}>← Back to dashboard</button>
+    {tenant?.slug&&<a className="btn btn-outline-primary" href={'/shop/'+encodeURIComponent(tenant.slug)} target="_blank" rel="noreferrer">Preview storefront ↗</a>}
+   </div>
+  </div>
+  {message&&<div className="alert alert-info">{message}</div>}
+  {isSuperAdmin&&<div className="panel-card mb-3">
+   <h5>Choose retailer tenant</h5>
+   <select className="form-select" value={selectedSlug} onChange={e=>setSelectedSlug(e.target.value)}>
+    {stores.map(store=><option key={store.id} value={store.slug}>{store.name} · /shop/{store.slug}</option>)}
+   </select>
+   {!stores.length&&<p className="text-muted small mt-2 mb-0">No retailer tenants are registered yet. Create a retailer account first.</p>}
+  </div>}
+  {tenant&&<div className="panel-card mb-3">
+   <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+    <div><h5 className="mb-1">Retailer store identity</h5><p className="text-muted small mb-0">This tenant has its own public storefront and business configuration.</p></div>
+    <span className="badge text-bg-success">{tenant.status}</span>
+   </div>
+   <div className="row g-3">
+    <div className="col-md-4">{field('Store display name','display_name',storeForm.display_name,setStoreForm)}</div>
+    <div className="col-md-4">{field('Store URL slug','slug',storeForm.slug,setStoreForm)}</div>
+    <div className="col-md-4">{field('Custom domain (optional)','custom_domain',storeForm.custom_domain,setStoreForm,'text')}</div>
+   </div>
+   <div className="small text-muted mb-3">
+    Store URL: <b>{window.location.origin}/shop/{tenant.slug}</b>
+    {tenant.custom_domain&&<span className="d-block">Custom domain: <b>{tenant.custom_domain}</b> · DNS must point to the Menmozhi storefront before it becomes reachable.</span>}
+   </div>
+   <button className="btn btn-primary" type="button" onClick={saveStore} disabled={busy}>{busy?'Saving…':'Save store identity'}</button>
+  </div>}
+  {tenant&&<>
+   <div className="panel-card mb-3">
+    <h5>Checkout & delivery</h5>
+    <div className="form-check form-switch mb-3">
+     <input className="form-check-input" type="checkbox" id="cod-enabled" checked={!!commerce.cod_enabled} onChange={e=>setCommerce(v=>({...v,cod_enabled:e.target.checked}))}/>
+     <label className="form-check-label" htmlFor="cod-enabled">Enable Cash on Delivery (COD)</label>
+    </div>
+    <label className="d-block"><span className="d-block small fw-semibold mb-1">Shipping fee (₹)</span><input className="form-control" type="number" min="0" step="0.01" value={commerce.shipping_fee??'0'} onChange={e=>setCommerce(v=>({...v,shipping_fee:e.target.value}))}/></label>
+    <small className="text-muted">These settings apply only to this retailer's customer checkout.</small>
+   </div>
+   <div className="row g-3">
+    <div className="col-lg-5"><div className="panel-card">
+     <h5>Brand identity</h5>
+     {field('Logo image URL','logo_url',branding.logo_url,setBranding)}
+     {field('Primary colour','primary_color',branding.primary_color,setBranding,'color')}
+     {field('Accent colour','accent_color',branding.accent_color,setBranding,'color')}
+     <small className="text-muted">Use a publicly accessible HTTPS logo URL. Recommended: transparent PNG or SVG.</small>
+    </div></div>
+    <div className="col-lg-7"><div className="panel-card">
+     <h5>Homepage hero</h5>
+     {field('Small heading','hero_kicker',home.hero_kicker,setHome)}
+     {field('Main heading','hero_title',home.hero_title,setHome)}
+     <label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">Subtitle</span><textarea className="form-control" rows="3" value={home.hero_subtitle||''} onChange={e=>setHome(v=>({...v,hero_subtitle:e.target.value}))}/></label>
+     {field('Button label','hero_cta_label',home.hero_cta_label,setHome)}
+     {field('Hero banner image URL','hero_image_url',home.hero_image_url,setHome)}
+     <div className="form-check mb-3"><input className="form-check-input" type="checkbox" checked={home.show_benefits!==false} onChange={e=>setHome(v=>({...v,show_benefits:e.target.checked}))}/><label className="form-check-label">Show benefits row</label></div>
+     <label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">Benefits (one per line)</span><textarea className="form-control" rows="3" value={(home.benefits||[]).join('\n')} onChange={e=>setHome(v=>({...v,benefits:e.target.value.split('\n').map(x=>x.trim()).filter(Boolean)}))}/></label>
+     <button className="btn btn-primary" onClick={saveStorefront} disabled={busy}>{busy?'Saving…':'Save storefront settings'}</button>
+    </div>
+    <div className="panel-card mt-3 storefront-live-preview">
+     <div className="d-flex justify-content-between align-items-center mb-3"><div><h5 className="mb-1">Live brand preview</h5><small className="text-muted">Updates as you edit. Save to publish these settings.</small></div><span className="badge rounded-pill text-bg-light">LIVE PREVIEW</span></div>
+     <div className="storefront-preview-hero" style={{'--preview-primary':branding.primary_color||'#2456a6','--preview-accent':branding.accent_color||'#65a8e8',backgroundImage:home.hero_image_url?'linear-gradient(90deg,'+(branding.primary_color||'#2456a6')+'dd,'+(branding.primary_color||'#2456a6')+'55),url("'+home.hero_image_url+'")':undefined}}>
+      <div className="storefront-preview-brand">{branding.logo_url?<img src={branding.logo_url} alt="Brand logo preview" onError={e=>{e.currentTarget.style.display='none'}}/>:<span className="storefront-preview-monogram">{(home.hero_title||'S').slice(0,1).toUpperCase()}</span>}<b>{home.hero_kicker||'YOUR STORE'}</b></div>
+      <span className="storefront-preview-badge">{home.hero_badge||'NEW'}</span><h3>{home.hero_title||'Your collection, beautifully presented'}</h3><p>{home.hero_subtitle||'A short introduction to your latest collection.'}</p><span className="storefront-preview-cta">{home.hero_cta_label||'Explore collection'} →</span>
+     </div>
+     {home.show_benefits!==false&&<div className="storefront-preview-benefits">{(home.benefits||[]).map((b,i)=><span key={b+'-'+i}>✦ {b}</span>)}</div>}
+    </div></div></div>
+   </>
+  }</div>;
 }
