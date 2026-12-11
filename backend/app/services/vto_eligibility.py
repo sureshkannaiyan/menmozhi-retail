@@ -5,7 +5,7 @@ def vto_category_allowed(category):
     name = (category.name or "").strip().lower()
     return any(token in name for token in (
         "clothing", "apparel", "fashion", "wear", "beauty", "makeup", "cosmetic",
-        "skincare", "skin care", "haircare", "fragrance", "jewellery", "jewelry",
+        "skincare", "skin care", "haircare", "fragrance", "perfume", "jewellery", "jewelry", "bangle", "necklace", "earring", "pendant",
         "gold", "silver", "diamond", "interior", "home design", "home & interiors",
         "modular kitchen", "wardrobe", "furniture", "room design", "saree",
     ))
