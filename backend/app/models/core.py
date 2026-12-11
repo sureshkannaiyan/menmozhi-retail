@@ -49,7 +49,7 @@ class User(Base):
 class Tenant(Base):
     __tablename__ = "tenants"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    owner_user_id: Mapped[str] = mapped_column(String(36), unique=True, index=True)
     slug: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(160))
     custom_domain: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
