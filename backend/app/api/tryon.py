@@ -440,11 +440,17 @@ async def create_job(
 def can_read_tryon_job(job:TryOnJob,user:User,db:Session)->bool:
     if job.shopper_id==user.id:
         return True
-    if not (user.role.code in ("admin","super_admin") or has_permission(db,user,"orders.view")):
+    if user.role.code=="super_admin":
+        owner=db.get(User,job.shopper_id)
+        return bool(owner and owner.role.code!="super_admin")
+    if not (user.role.code in ("admin","manager","staff","end_user") or has_permission(db,user,"orders.view")):
         return False
+    tenant=tenant_for_user(db,user)
+    if job.tenant_id:
+        return job.tenant_id==tenant.id
     owner=db.get(User,job.shopper_id)
-    # A super administrator's own fitting history is private to that account.
-    return bool(owner and owner.role.code!="super_admin")
+    product=db.get(Product,job.product_id) if job.product_id else None
+    return bool((owner and owner.tenant_id==tenant.id) or (product and product.tenant_id==tenant.id))
 
 
 @router.get("/jobs/{job_id}")
@@ -532,6 +538,7 @@ def tryon_history(
         tenant_user_ids=select(User.id).where(User.tenant_id==tenant.id)
         tenant_product_ids=select(Product.id).where(Product.tenant_id==tenant.id)
         filters.append(or_(
+            TryOnJob.tenant_id==tenant.id,
             TryOnJob.shopper_id.in_(tenant_user_ids),
             TryOnJob.product_id.in_(tenant_product_ids),
         ))
