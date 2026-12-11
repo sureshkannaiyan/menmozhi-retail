@@ -6,7 +6,7 @@ from uuid import uuid4
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session, selectinload
-from sqlalchemy import select, func, or_, and_
+from sqlalchemy import select, func, or_, and_, exists
 from sqlalchemy.exc import IntegrityError
 from redis import Redis
 from rq import Queue
@@ -405,6 +405,14 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
         return False
     if getattr(target,"tenant_id",None)==tenant.id:
         return True
+    if target.role.code == "customer":
+        return bool(db.scalar(select(exists(select(RetailOrder.id).where(
+            RetailOrder.user_id==target.id,
+            or_(
+                RetailOrder.tenant_id==tenant.id,
+                and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
+            ),
+        )))))
     return getattr(target,"tenant_id",None) is None and (
         getattr(target,"retailer_id",None)==tenant.owner_user_id
         or getattr(target,"parent_user_id",None)==tenant.owner_user_id
@@ -419,12 +427,20 @@ def build_account_list_query(db:Session,user:User):
         if not hasattr(user,"tenant_id"):
             return user_query.where(User.role.has(Role.code!='super_admin'))
         tenant=tenant_for_user(db,user)
+        customer_has_tenant_order=exists(select(RetailOrder.id).where(
+            RetailOrder.user_id==User.id,
+            or_(
+                RetailOrder.tenant_id==tenant.id,
+                and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
+            ),
+        ))
         return user_query.where(or_(
             User.tenant_id==tenant.id,
             and_(
                 User.tenant_id.is_(None),
                 or_(User.retailer_id==tenant.owner_user_id,User.parent_user_id==tenant.owner_user_id),
             ),
+            and_(User.role.has(Role.code=='customer'),customer_has_tenant_order),
         ))
     return user_query.where(User.id==user.id)
 
@@ -564,16 +580,14 @@ def get_user_profile(user_id:str,user:User=Depends(current_user),db:Session=Depe
     if target.role.code=='customer':
         order_filters=[RetailOrder.user_id==target.id]
         if user.role.code!='super_admin':
-            tenant_ids={value for value in (user.id if user.role.code=='admin' else None,user.retailer_id,user.parent_user_id) if value}
-            buyer_is_tenant=bool({target.retailer_id,target.parent_user_id}.intersection(tenant_ids))
-            tenant_order_scope=[RetailOrder.retailer_id.in_(tenant_ids)]
-            if buyer_is_tenant:
-                tenant_order_scope.append(RetailOrder.retailer_id.is_(None))
-            order_filters.append(or_(*tenant_order_scope))
-            if user.role.code=='end_user':
-                viewer_branches=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
-                if viewer_branches:
-                    order_filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(viewer_branches)))
+            tenant=tenant_for_user(db,user)
+            order_filters.append(or_(
+                RetailOrder.tenant_id==tenant.id,
+                and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
+            ))
+            viewer_branches=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+            if user.role.code not in ('admin','super_admin') and viewer_branches:
+                order_filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(viewer_branches)))
         order_count=int(db.scalar(select(func.count(RetailOrder.id)).where(*order_filters)) or 0)
         last_order=db.scalar(select(RetailOrder.order_number).where(*order_filters).order_by(RetailOrder.created_at.desc()).limit(1))
         customer_addresses=[
