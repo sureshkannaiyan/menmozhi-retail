@@ -230,6 +230,7 @@ def storefront_categories(request: Request, tenant_slug: str | None = None, db: 
     rows = db.scalars(
         select(Category).where(
             Category.is_active.is_(True),
+            Category.listing_type == 'products',
             or_(Category.tenant_id == tenant.id, Category.tenant_id.is_(None)),
         ).order_by(Category.sort_order, Category.name)
     ).all()
@@ -269,6 +270,7 @@ def storefront_products(
         Category.id == category_id,
         or_(Category.tenant_id == tenant.id, Category.tenant_id.is_(None)),
         Category.is_active.is_(True),
+        Category.listing_type == 'products',
     )):
         raise HTTPException(404, "Category not found in this store.")
     if q:
@@ -287,6 +289,7 @@ def storefront_products(
             category_match = exists(select(Category.id).where(
                 Category.id == Product.category_id,
                 or_(Category.tenant_id == tenant.id, Category.tenant_id.is_(None)),
+                Category.listing_type == 'products',
                 Category.name.ilike(f"%{term}%"),
             ))
             query = query.where(or_(
