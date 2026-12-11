@@ -1,4 +1,7 @@
+from types import SimpleNamespace
+
 from app.api.marketplace import CATALOGUE, category_catalogue, slugify
+from app.services.vto_eligibility import vto_category_allowed
 
 
 def test_shared_catalogue_covers_products_and_services():
@@ -27,3 +30,12 @@ def test_category_catalogue_has_common_service_types():
 def test_slugify_produces_safe_stable_slugs():
     assert slugify("Beauty & Wellness") == "beauty-wellness"
     assert slugify("  Plywood / Doors ") == "plywood-doors"
+
+
+def test_virtual_tryon_category_allowlist():
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Women's clothing"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Gold jewellery"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Beauty & Personal Care"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Home & Interiors"))
+    assert not vto_category_allowed(SimpleNamespace(listing_type="services", name="Interior design"))
+    assert not vto_category_allowed(SimpleNamespace(listing_type="products", name="Laptop accessories"))
