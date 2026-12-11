@@ -19,6 +19,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user);
  const initialProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
  const tryonClickTracked=useRef(false);
+ const [activeTenantSlug,setActiveTenantSlug]=useState(initialTenantSlug||'');
  const isRetailAdmin=['admin','super_admin','manager','staff'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
