@@ -902,11 +902,7 @@ def order_scope_filters(db,user):
  buyer_account=aliased(User)
  buyer_matches=exists(select(buyer_account.id).where(
   buyer_account.id==RetailOrder.user_id,
-  or_(
-   buyer_account.tenant_id==tenant_id,
-   buyer_account.retailer_id==owner_id,
-   buyer_account.parent_user_id==owner_id,
-  ),
+  or_(buyer_account.tenant_id==tenant_id,buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
  ))
  buyer_conflicts=exists(select(buyer_account.id).where(
   buyer_account.id==RetailOrder.user_id,
@@ -963,10 +959,7 @@ def order_scope_filters(db,user):
  legacy_owned=and_(
   RetailOrder.tenant_id.is_(None),
   RetailOrder.retailer_id.is_(None),
-  ~buyer_conflicts,
-  ~product_conflicts,
-  ~branch_conflicts,
-  ~reservation_conflicts,
+  ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
  filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
@@ -975,6 +968,7 @@ def order_scope_filters(db,user):
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
+
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
@@ -1769,35 +1763,69 @@ def order_scope_filters(db,user):
  owner_id=tenant.owner_user_id
  tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+ buyer_matches=exists(select(buyer_account.id).where(
   buyer_account.id==RetailOrder.user_id,
-  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+  or_(buyer_account.tenant_id==tenant_id,buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
  ))
- product_belongs_to_tenant=exists(
+ buyer_conflicts=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(
+   and_(buyer_account.tenant_id.is_not(None),buyer_account.tenant_id!=tenant_id),
+   and_(buyer_account.retailer_id.is_not(None),buyer_account.retailer_id!=owner_id),
+   and_(buyer_account.tenant_id.is_(None),buyer_account.retailer_id.is_(None),
+        buyer_account.parent_user_id.is_not(None),buyer_account.parent_user_id!=owner_id),
+  ),
+ ))
+ product_matches=exists(
   select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
    or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(select(Branch.id).where(
+ product_conflicts=exists(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   or_(
+    and_(Product.tenant_id.is_not(None),Product.tenant_id!=tenant_id),
+    and_(Product.tenant_id.is_(None),Product.retailer_id.is_not(None),Product.retailer_id!=owner_id),
+   ),
+  )
+ )
+ branch_matches=exists(select(Branch.id).where(
   Branch.id==RetailOrder.branch_id,
   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
  ))
- reservation_branch_belongs_to_tenant=exists(
+ branch_conflicts=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(
+   and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+   and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+  ),
+ ))
+ reservation_matches=exists(
   select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
   .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
    or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
-  RetailOrder.retailer_id==owner_id,
-  buyer_belongs_to_tenant,
-  product_belongs_to_tenant,
-  branch_belongs_to_tenant,
-  reservation_branch_belongs_to_tenant,
- ))
- filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
+ reservation_conflicts=exists(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
+   OrderInventoryReservation.order_id==RetailOrder.id,
+   or_(
+    and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+    and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+   ),
+  )
+ )
+ legacy_owned=and_(
+  RetailOrder.tenant_id.is_(None),
+  RetailOrder.retailer_id.is_(None),
+  ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
+  or_(buyer_matches,product_matches,branch_matches,reservation_matches),
+ )
+ filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -2527,35 +2555,69 @@ def order_scope_filters(db,user):
  owner_id=tenant.owner_user_id
  tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+ buyer_matches=exists(select(buyer_account.id).where(
   buyer_account.id==RetailOrder.user_id,
-  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+  or_(buyer_account.tenant_id==tenant_id,buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
  ))
- product_belongs_to_tenant=exists(
+ buyer_conflicts=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(
+   and_(buyer_account.tenant_id.is_not(None),buyer_account.tenant_id!=tenant_id),
+   and_(buyer_account.retailer_id.is_not(None),buyer_account.retailer_id!=owner_id),
+   and_(buyer_account.tenant_id.is_(None),buyer_account.retailer_id.is_(None),
+        buyer_account.parent_user_id.is_not(None),buyer_account.parent_user_id!=owner_id),
+  ),
+ ))
+ product_matches=exists(
   select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
    or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(select(Branch.id).where(
+ product_conflicts=exists(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   or_(
+    and_(Product.tenant_id.is_not(None),Product.tenant_id!=tenant_id),
+    and_(Product.tenant_id.is_(None),Product.retailer_id.is_not(None),Product.retailer_id!=owner_id),
+   ),
+  )
+ )
+ branch_matches=exists(select(Branch.id).where(
   Branch.id==RetailOrder.branch_id,
   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
  ))
- reservation_branch_belongs_to_tenant=exists(
+ branch_conflicts=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(
+   and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+   and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+  ),
+ ))
+ reservation_matches=exists(
   select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
   .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
    or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
-  RetailOrder.retailer_id==owner_id,
-  buyer_belongs_to_tenant,
-  product_belongs_to_tenant,
-  branch_belongs_to_tenant,
-  reservation_branch_belongs_to_tenant,
- ))
- filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
+ reservation_conflicts=exists(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
+   OrderInventoryReservation.order_id==RetailOrder.id,
+   or_(
+    and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+    and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+   ),
+  )
+ )
+ legacy_owned=and_(
+  RetailOrder.tenant_id.is_(None),
+  RetailOrder.retailer_id.is_(None),
+  ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
+  or_(buyer_matches,product_matches,branch_matches,reservation_matches),
+ )
+ filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -3356,35 +3418,69 @@ def order_scope_filters(db,user):
  owner_id=tenant.owner_user_id
  tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+ buyer_matches=exists(select(buyer_account.id).where(
   buyer_account.id==RetailOrder.user_id,
-  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+  or_(buyer_account.tenant_id==tenant_id,buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
  ))
- product_belongs_to_tenant=exists(
+ buyer_conflicts=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(
+   and_(buyer_account.tenant_id.is_not(None),buyer_account.tenant_id!=tenant_id),
+   and_(buyer_account.retailer_id.is_not(None),buyer_account.retailer_id!=owner_id),
+   and_(buyer_account.tenant_id.is_(None),buyer_account.retailer_id.is_(None),
+        buyer_account.parent_user_id.is_not(None),buyer_account.parent_user_id!=owner_id),
+  ),
+ ))
+ product_matches=exists(
   select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
    or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(select(Branch.id).where(
+ product_conflicts=exists(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
+   RetailOrderItem.order_id==RetailOrder.id,
+   or_(
+    and_(Product.tenant_id.is_not(None),Product.tenant_id!=tenant_id),
+    and_(Product.tenant_id.is_(None),Product.retailer_id.is_not(None),Product.retailer_id!=owner_id),
+   ),
+  )
+ )
+ branch_matches=exists(select(Branch.id).where(
   Branch.id==RetailOrder.branch_id,
   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
  ))
- reservation_branch_belongs_to_tenant=exists(
+ branch_conflicts=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(
+   and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+   and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+  ),
+ ))
+ reservation_matches=exists(
   select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
   .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
    or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
-  RetailOrder.retailer_id==owner_id,
-  buyer_belongs_to_tenant,
-  product_belongs_to_tenant,
-  branch_belongs_to_tenant,
-  reservation_branch_belongs_to_tenant,
- ))
- filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
+ reservation_conflicts=exists(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
+   OrderInventoryReservation.order_id==RetailOrder.id,
+   or_(
+    and_(Branch.tenant_id.is_not(None),Branch.tenant_id!=tenant_id),
+    and_(Branch.tenant_id.is_(None),Branch.retailer_id.is_not(None),Branch.retailer_id!=owner_id),
+   ),
+  )
+ )
+ legacy_owned=and_(
+  RetailOrder.tenant_id.is_(None),
+  RetailOrder.retailer_id.is_(None),
+  ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
+  or_(buyer_matches,product_matches,branch_matches,reservation_matches),
+ )
+ filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
