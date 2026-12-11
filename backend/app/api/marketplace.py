@@ -133,25 +133,25 @@ def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user
     base=slugify(data.name); slug=base; n=2
     while db.scalar(select(ServiceListing.id).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==slug)):
         suffix=f"-{n}";slug=base[:220-len(suffix)]+suffix;n+=1
-    eligible=bool(data.vto_eligible and data.category_id and (db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower()=="interiors & home design")
+    category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
+    eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")) )
     row=ServiceListing(tenant_id=tenant.id,provider_user_id=user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
     db.add(row);db.commit();db.refresh(row)
     return service_out(row)
 
 @router.patch("/services/{service_id}")
-def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
-    tenant=tenant_for_user(db,user) if user.role.code!="super_admin" else None
+    tenant=tenant_scope(db,user,tenant_slug)
     row=db.get(ServiceListing,service_id)
-    if not row or (tenant and row.tenant_id!=tenant.id): raise HTTPException(404,"Service not found.")
-    if user.role.code=="super_admin" and not tenant: 
-        raise HTTPException(400,"Use the selected tenant's service workspace.")
+    if not row or row.tenant_id!=tenant.id: raise HTTPException(404,"Service not found.")
     if data.category_id:
         cat=db.get(Category,data.category_id)
         if not cat or cat.tenant_id not in (None,row.tenant_id) or getattr(cat,"listing_type","products")!="services":
             raise HTTPException(400,"Choose a service category belonging to this tenant.")
     for key,value in data.model_dump().items(): setattr(row,key,value)
-    row.vto_eligible=bool(data.vto_eligible and data.category_id and (db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower()=="interiors & home design")
+    category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
+    row.vto_eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")))
     db.commit();db.refresh(row);return service_out(row)
 
 @router.get("/storefront/services")
@@ -173,7 +173,7 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,db
 @router.post("/storefront/services/{service_id}/book")
 def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role.code!="customer": raise HTTPException(403,"Sign in with a customer account to book a service.")
-    row=db.get(ServiceListing,service_id)
+    row=db.scalar(select(ServiceListing).where(ServiceListing.id==service_id).with_for_update())
     if not row or row.status!="published" or not row.booking_enabled: raise HTTPException(404,"This service is not available for booking.")
     start=data.starts_at
     if start.tzinfo is None: raise HTTPException(400,"Booking time must include a timezone.")
