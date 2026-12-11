@@ -20,33 +20,48 @@ def _slug(value):
 
 
 def upgrade():
-    op.create_table(
-        "tenants",
-        sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("owner_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True),
-        sa.Column("slug", sa.String(80), nullable=False, unique=True),
-        sa.Column("display_name", sa.String(160), nullable=False),
-        sa.Column("custom_domain", sa.String(255), nullable=True, unique=True),
-        sa.Column("status", sa.String(20), nullable=False, server_default="active"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-    )
-    op.create_index("ix_tenants_owner_user_id", "tenants", ["owner_user_id"])
-    op.create_index("ix_tenants_slug", "tenants", ["slug"])
-    op.create_index("ix_tenants_custom_domain", "tenants", ["custom_domain"])
-    op.create_index("ix_tenants_status", "tenants", ["status"])
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("tenants"):
+        op.create_table(
+            "tenants",
+            sa.Column("id", sa.String(36), primary_key=True),
+            # The owner ID is validated by application logic. Omitting a FK avoids
+            # a circular dependency with users.tenant_id on fresh installations.
+            sa.Column("owner_user_id", sa.String(36), nullable=False, unique=True),
+            sa.Column("slug", sa.String(80), nullable=False, unique=True),
+            sa.Column("display_name", sa.String(160), nullable=False),
+            sa.Column("custom_domain", sa.String(255), nullable=True, unique=True),
+            sa.Column("status", sa.String(20), nullable=False, server_default="active"),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        )
+    inspector = sa.inspect(bind)
+    tenant_indexes = {item["name"] for item in inspector.get_indexes("tenants")}
+    for index_name, columns in (
+        ("ix_tenants_owner_user_id", ["owner_user_id"]),
+        ("ix_tenants_slug", ["slug"]),
+        ("ix_tenants_custom_domain", ["custom_domain"]),
+        ("ix_tenants_status", ["status"]),
+    ):
+        if index_name not in tenant_indexes:
+            op.create_index(index_name, "tenants", columns)
 
-    op.create_table(
-        "tenant_settings",
-        sa.Column("id", sa.String(36), primary_key=True),
-        sa.Column("tenant_id", sa.String(36), sa.ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False),
-        sa.Column("key", sa.String(100), nullable=False),
-        sa.Column("value", sa.JSON(), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.UniqueConstraint("tenant_id", "key", name="uq_tenant_settings_tenant_key"),
-    )
-    op.create_index("ix_tenant_settings_tenant_id", "tenant_settings", ["tenant_id"])
+    inspector = sa.inspect(bind)
+    if not inspector.has_table("tenant_settings"):
+        op.create_table(
+            "tenant_settings",
+            sa.Column("id", sa.String(36), primary_key=True),
+            sa.Column("tenant_id", sa.String(36), sa.ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False),
+            sa.Column("key", sa.String(100), nullable=False),
+            sa.Column("value", sa.JSON(), nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+            sa.UniqueConstraint("tenant_id", "key", name="uq_tenant_settings_tenant_key"),
+        )
+    inspector = sa.inspect(bind)
+    if "ix_tenant_settings_tenant_id" not in {item["name"] for item in inspector.get_indexes("tenant_settings")}:
+        op.create_index("ix_tenant_settings_tenant_id", "tenant_settings", ["tenant_id"])
 
     # Some original revisions create tables from the current ORM models rather
     # than immutable DDL snapshots. On a fresh database those tables may already
