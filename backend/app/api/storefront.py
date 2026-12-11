@@ -132,6 +132,27 @@ def product_payload(p, db, tenant_id, branch_id=None):
     }
 
 
+@router.get("/admin/tenants")
+def storefront_admin_tenants(
+    user: User = Depends(allow_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    tenants=db.scalars(select(Tenant).order_by(Tenant.display_name, Tenant.slug)).all()
+    return {"items":[
+        {
+            "id":tenant.id,
+            "slug":tenant.slug,
+            "name":tenant.display_name,
+            "display_name":tenant.display_name,
+            "custom_domain":tenant.custom_domain,
+            "status":tenant.status,
+            "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
+            "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
+        }
+        for tenant in tenants
+    ]}
+
+
 @router.get("/tenants")
 def storefront_tenants(db: Session = Depends(get_db)):
     """Public directory of active retailer storefronts."""
