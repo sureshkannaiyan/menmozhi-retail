@@ -9,10 +9,22 @@ from redis import Redis
 from rq import Queue, Retry
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models import BusinessSetting, OrderNotification, RetailOrder, RetailOrderItem
+from app.models import BusinessSetting, TenantSetting, OrderNotification, RetailOrder, RetailOrderItem
 from app.services.realtime import publish_event
 
 log = logging.getLogger("menmozhi.order_notifications")
+
+
+def order_business_profile(db: Session, order: RetailOrder):
+    tenant_id = getattr(order, "tenant_id", None) or getattr(order, "retailer_id", None)
+    if tenant_id:
+        row = db.scalar(select(TenantSetting).where(
+            TenantSetting.tenant_id == tenant_id,
+            TenantSetting.key == "business_profile",
+        ))
+        return row.value if row and isinstance(row.value, dict) else {}
+    row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "business_profile"))
+    return row.value if row and isinstance(row.value, dict) else {}
 
 
 def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed"):
@@ -24,8 +36,7 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     if existing:
         return existing
 
-    profile_row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "business_profile"))
-    profile = profile_row.value if profile_row else {}
+    profile = order_business_profile(db, order)
     items = db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id == order.id)).all()
     item_lines = [f"{item.product_name} × {item.quantity}" for item in items]
     address = order.address_snapshot or {}
@@ -37,7 +48,7 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     if instructions:
         message += f" Customer instructions: {instructions}"
     email_ready = bool((profile.get("email") or "").strip() and settings.SMTP_HOST and settings.SMTP_FROM)
-    phone = (settings.RETAILER_WHATSAPP_NUMBER or profile.get("whatsapp") or profile.get("phone") or "").strip()
+    phone = (profile.get("whatsapp") or profile.get("phone") or (settings.RETAILER_WHATSAPP_NUMBER if not (order.tenant_id or order.retailer_id) else "") or "").strip()
     whatsapp_ready = bool(phone and settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
     row = OrderNotification(
         order_id=order.id,
@@ -55,6 +66,12 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     db.commit()
     db.refresh(row)
 
+    tenant_topic_id = order.tenant_id or order.retailer_id
+    if tenant_topic_id:
+        publish_event(f"retail:notifications:{tenant_topic_id}", "notification", {
+            "notification_id": row.id, "order_id": order.id, "event": event
+        })
+    # The global topic is reserved for authenticated Super Admin monitoring.
     publish_event("retail:notifications", "notification", {
         "notification_id": row.id, "order_id": order.id, "event": event
     })
@@ -92,8 +109,7 @@ def deliver_order_notification(notification_id: str):
         if not order:
             log.error("Order notification has no order id=%s", notification_id)
             return
-        profile_row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "business_profile"))
-        profile = profile_row.value if profile_row else {}
+        profile = order_business_profile(db, order)
         details = row.details or {}
         address = order.address_snapshot or {}
         item_lines = details.get("items") or []
@@ -125,7 +141,7 @@ def deliver_order_notification(notification_id: str):
                     row.details = {**(row.details or {}), "email_error": str(exc)[:300]}
 
         if row.whatsapp_status in ("queued", "failed", "queue_failed", "pending"):
-            phone = (settings.RETAILER_WHATSAPP_NUMBER or profile.get("whatsapp") or profile.get("phone") or "").strip()
+            phone = (profile.get("whatsapp") or profile.get("phone") or (settings.RETAILER_WHATSAPP_NUMBER if not (order.tenant_id or order.retailer_id) else "") or "").strip()
             if not (phone and settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID):
                 row.whatsapp_status = "not_configured"
             else:
@@ -164,6 +180,14 @@ def deliver_order_notification(notification_id: str):
                     row.details = {**(row.details or {}), "whatsapp_error": str(exc)[:300]}
 
         db.commit()
+        tenant_topic_id = order.tenant_id or order.retailer_id
+        if tenant_topic_id:
+            publish_event(f"retail:notifications:{tenant_topic_id}", "notification_delivery", {
+                "notification_id": row.id,
+                "email_status": row.email_status,
+                "whatsapp_status": row.whatsapp_status,
+            })
+        # The global topic is reserved for authenticated Super Admin monitoring.
         publish_event("retail:notifications", "notification_delivery", {
             "notification_id": row.id,
             "email_status": row.email_status,

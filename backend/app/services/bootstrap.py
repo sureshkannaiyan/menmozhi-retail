@@ -2,8 +2,9 @@ from sqlalchemy import select
 from app.core.database import SessionLocal
 from app.core.security import hash_password
 from app.core.config import settings
-from app.models import Role, User, Permission, RolePermission
+from app.models import Role, User, Permission, RolePermission, Tenant, Branch, Product, ProductVariant, RetailOrder
 from app.models.catalog import Category
+from app.services.tenancy import unique_tenant_slug
 ROLES=[('super_admin','Super Admin'),('admin','Admin'),('end_user','End User'),('customer','Customer')]
 PERMISSIONS = {
     'user.view':'View users and staff', 'user.create':'Create staff accounts', 'user.edit':'Edit staff accounts',
@@ -57,3 +58,43 @@ def bootstrap():
             if super_admin and super_admin_role and super_admin.role_id != super_admin_role.id:
                 super_admin.role_id = super_admin_role.id
                 db.commit()
+
+        # Create a tenant for every retailer account and repair tenant links for
+        # accounts created before the tenant registry was introduced.
+        retailers=db.scalars(select(User).join(Role,Role.id==User.role_id).where(Role.code=='admin')).all()
+        for retailer in retailers:
+            tenant=db.get(Tenant,retailer.id)
+            if not tenant:
+                tenant=Tenant(
+                    id=retailer.id,
+                    owner_user_id=retailer.id,
+                    slug=unique_tenant_slug(db,retailer.full_name or retailer.email.split('@',1)[0]),
+                    display_name=(retailer.full_name or retailer.email)[:160],
+                    status='active',
+                )
+                db.add(tenant)
+                db.flush()
+            if retailer.tenant_id != tenant.id:
+                retailer.tenant_id=tenant.id
+            db.query(User).filter(
+                User.tenant_id.is_(None),
+                User.role_id.in_(select(Role.id).where(Role.code.in_(['end_user','staff','manager']))),
+                (User.retailer_id==retailer.id) | (User.parent_user_id==retailer.id),
+            ).update({User.tenant_id:tenant.id},synchronize_session=False)
+            db.query(Branch).filter(
+                Branch.tenant_id.is_(None),
+                Branch.retailer_id==retailer.id,
+            ).update({Branch.tenant_id:tenant.id},synchronize_session=False)
+            db.query(Product).filter(
+                Product.tenant_id.is_(None),
+                Product.retailer_id==retailer.id,
+            ).update({Product.tenant_id:tenant.id},synchronize_session=False)
+            db.query(ProductVariant).filter(
+                ProductVariant.tenant_id.is_(None),
+                ProductVariant.product_id.in_(select(Product.id).where(Product.tenant_id==tenant.id)),
+            ).update({ProductVariant.tenant_id:tenant.id},synchronize_session=False)
+            db.query(RetailOrder).filter(
+                RetailOrder.tenant_id.is_(None),
+                RetailOrder.retailer_id==retailer.id,
+            ).update({RetailOrder.tenant_id:tenant.id},synchronize_session=False)
+        db.commit()

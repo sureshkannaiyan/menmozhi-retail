@@ -32,8 +32,11 @@ function readKioskCameraSize(){
  return null;
 }
 
-export default function KioskExperience(){
+export default function KioskExperience({tenantSlug=null}){
  const token=useAuth(s=>s.token);
+ const storefrontParams={tenant_slug:tenantSlug||undefined};
+ const kioskCartStorageKey='menmozhi_shop_cart:'+(tenantSlug||'default');
+ const kioskWishlistStorageKey='menmozhi_shop_wishlist:'+(tenantSlug||'default');
  const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
@@ -53,8 +56,8 @@ export default function KioskExperience(){
  const [outputMode,setOutputMode]=useState('single');
  const [captureTarget,setCaptureTarget]=useState('front');
  const [photos,setPhotos]=useState({});
- const [cartCount,setCartCount]=useState(()=>readLocalArray('menmozhi_shop_cart').reduce((n,x)=>n+Number(x.quantity||0),0));
- const [wishlist,setWishlist]=useState(()=>readLocalArray('menmozhi_shop_wishlist'));
+ const [cartCount,setCartCount]=useState(()=>readLocalArray(kioskCartStorageKey).reduce((n,x)=>n+Number(x.quantity||0),0));
+ const [wishlist,setWishlist]=useState(()=>readLocalArray(kioskWishlistStorageKey));
  const [loading,setLoading]=useState(true);
 
  // Try-On account/session, consent, credit and job state.
@@ -84,8 +87,8 @@ export default function KioskExperience(){
  useEffect(()=>{
   let active=true;
   Promise.all([
-   api.get('/storefront/config'),
-   api.get('/storefront/products',{params:{page:1,page_size:100,sort:'newest'}})
+   api.get('/storefront/config',{params:storefrontParams}),
+   api.get('/storefront/products',{params:{...storefrontParams,page:1,page_size:100,sort:'newest'}})
   ]).then(([cfg,items])=>{
    if(!active)return;
    const list=items.data.items||[];
@@ -282,26 +285,26 @@ export default function KioskExperience(){
   if(variant?.in_stock===false){setNotice('This product option is out of stock.');return}
   const key=`${product.id}:${variant?.id||'base'}`;
   const line={key,id:product.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:product.name,sku:variant?.sku||product.sku,price:variant?.selling_price||product.selling_price,image:variant?.image_url||product.images?.[0]?.image_url||'',quantity};
-  const old=readLocalArray('menmozhi_shop_cart');
+  const old=readLocalArray(kioskCartStorageKey);
   const found=old.find(item=>item.key===key);
   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
-  localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
+  localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
-  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
+  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
   setNotice(`${product.name} added to cart`);
  }
  function buyNow(){
   if(!selected||!available)return;
   if(needsVariant){setProductDetailsOpen(true);setNotice('Choose a product option before buying.');return}
   addToCart(selected,1);
-  window.setTimeout(()=>{window.location.href='/checkout'},80);
+  window.setTimeout(()=>{window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')},80);
  }
  function toggleWishlist(product=selected){
   if(!product)return;
   const saved=wishlist.includes(product.id);
   const next=saved?wishlist.filter(id=>id!==product.id):[...wishlist,product.id];
-  setWishlist(next);localStorage.setItem('menmozhi_shop_wishlist',JSON.stringify(next));
-  if(token)api.post(`/commerce/wishlist/${product.id}`).then(({data})=>{
+  setWishlist(next);localStorage.setItem(kioskWishlistStorageKey,JSON.stringify(next));
+  if(token)api.post(`/commerce/wishlist/${product.id}`,{tenant_slug:tenantSlug}).then(({data})=>{
    setWishlist(items=>data.saved?[...new Set([...items,product.id])]:items.filter(id=>id!==product.id));
   }).catch(()=>setNotice('Wishlist saved locally; sign in again to sync it.'));
   setNotice(saved?'Removed from wishlist':'Added to wishlist');
@@ -368,6 +371,7 @@ export default function KioskExperience(){
    if(missing.length)throw new Error(`Capture the following views first: ${missing.map(view=>VIEW_LABEL[view]).join(', ')}.`);
    const body=new FormData();
    if(source==='catalogue')body.append('product_id',selected.id);
+   if(tenantSlug)body.append('tenant_slug',tenantSlug);
    body.append('selected_views',JSON.stringify(views));
    views.forEach(view=>body.append('customer_images',photos[view]));
    const {data}=await api.post('/tryon/jobs',body,{headers:{'Idempotency-Key':idempotencyKey()}});
@@ -494,7 +498,7 @@ export default function KioskExperience(){
     </>:<div className="kiosk-physical-panel"><span><Camera size={23}/></span><small>IN-STORE CAPTURE</small><h2>Hold the garment in-frame</h2><p>Stand in front of the camera and hold the garment where it would be worn. The same camera photo captures you and the item.</p></div>}
     {notice&&<div className="kiosk-notice" onClick={()=>setNotice('')}>{notice} <b>×</b></div>}
     <div className="kiosk-allowance-mini"><span>{usage?.is_unlimited_daily?'Super Admin allowance':usage?.is_wallet_only?'Allocated AI credits':'Daily Try-On views'}</span><b>{usage?.is_unlimited_daily?'Unlimited':usage?.is_wallet_only?Number(usage?.available_views||0):usage?.remaining??'—'}</b><button type="button" onClick={()=>openTopup(source==='physical'?views.length:views.length*2,views.length)}><CreditCard size={13}/> Add credits</button></div>
-    <button type="button" className="kiosk-cart-shortcut" onClick={()=>window.location.href='/checkout'} disabled={cartCount===0}><ShoppingBag size={13}/><b>{cartCount} item{cartCount===1?'':'s'} in cart</b><span>Review cart →</span></button>
+    <button type="button" className="kiosk-cart-shortcut" onClick={()=>window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')} disabled={cartCount===0}><ShoppingBag size={13}/><b>{cartCount} item{cartCount===1?'':'s'} in cart</b><span>Review cart →</span></button>
     <div className="kiosk-history-mini"><div className="kiosk-history-heading"><b><History size={14}/> Recent Try-Ons</b><button type="button" onClick={loadHistory} disabled={historyBusy}><RefreshCw size={13}/></button></div>{historyItems.slice(0,3).map(item=><button type="button" key={item.job_id} onClick={()=>setJob(item)}><span>{item.product_name||'In-store garment'}</span><small>{item.status} · {new Date(item.created_at).toLocaleDateString('en-IN')}</small></button>)}{!historyItems.length&&<small>No recent Try-Ons</small>}</div>
    </aside>
   </div>

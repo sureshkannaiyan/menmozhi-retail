@@ -22,7 +22,7 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
     def test_registration_keeps_account_in_verification_flow_when_smtp_fails(
         self, _password_strength, _hash_password, _consents, _captcha, _issue_otp
     ):
-        retailer = SimpleNamespace(id="retailer-1", retailer_id="retailer-1")
+        retailer = SimpleNamespace(id="retailer-1", owner_user_id="retailer-1", slug="retailer-one", status="active", retailer_id="retailer-1")
         self.db.scalar.side_effect = [None, SimpleNamespace(id="customer-role"), retailer]
         request = SimpleNamespace(
             client=SimpleNamespace(host="127.0.0.1"),
@@ -30,6 +30,7 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         )
         payload = {
             "email": "customer@example.com",
+            "tenant_slug": "retailer-one",
             "full_name": "Customer Example",
             "password": "Strong1!a",
             "confirm_password": "Strong1!a",
@@ -46,6 +47,7 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         created_user = self.db.add.call_args_list[0].args[0]
         self.assertEqual(created_user.parent_user_id, "retailer-1")
         self.assertEqual(created_user.retailer_id, "retailer-1")
+        self.assertEqual(created_user.tenant_id, "retailer-1")
 
         self.assertEqual(result["verification"]["delivery_status"], "failed")
         self.assertEqual(result["verification"]["resend_after_seconds"], 0)

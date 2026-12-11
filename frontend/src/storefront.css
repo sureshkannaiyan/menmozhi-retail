@@ -863,3 +863,31 @@
 @media(prefers-reduced-motion:reduce){
  .shop-detail>.back-shop-floating{transition:none!important}
 }
+
+
+/* Multi-tenant retailer directory */
+.tenant-directory{min-height:100vh;background:linear-gradient(145deg,#eef5ff 0%,#f7faff 52%,#edf5ff 100%);color:#17365f;padding:0 5vw 28px}
+.tenant-directory-header{height:78px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(36,86,166,.12)}
+.tenant-directory-brand{display:flex;align-items:center;gap:12px;color:#17477f;letter-spacing:2px;font-size:13px}
+.tenant-directory-brand>span:last-child{display:grid;gap:2px}
+.tenant-directory-brand small{font-size:9px;letter-spacing:2px;color:#7c90ab}
+.tenant-directory-mark{width:42px;height:42px;display:grid;place-items:center;border-radius:13px;background:linear-gradient(135deg,#1e58ad,#248cda);color:white;font-size:23px;font-weight:800;box-shadow:0 7px 18px #1e58ad33}
+.tenant-directory-caption{color:#748aa7;font-size:13px;font-weight:600}
+.tenant-directory-intro{max-width:760px;margin:72px auto 38px;text-align:center}
+.tenant-directory-kicker{font-size:11px;letter-spacing:2.4px;font-weight:800;color:#287cc0}
+.tenant-directory-intro h1{font-size:clamp(30px,4vw,48px);font-weight:800;letter-spacing:-1.4px;margin:12px 0;color:#173d70}
+.tenant-directory-intro p{font-size:16px;color:#71849f;margin:0}
+.tenant-directory-grid{width:min(1100px,100%);margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px}
+.tenant-directory-card{display:flex;align-items:center;gap:16px;padding:18px;border-radius:19px;background:#fff;border:1px solid #dce8f7;box-shadow:0 10px 35px rgba(35,83,145,.07);text-decoration:none;color:#23476f;transition:transform .18s ease,box-shadow .18s ease}
+.tenant-directory-card:hover{transform:translateY(-3px);box-shadow:0 16px 38px rgba(35,83,145,.13);color:#1c5da3}
+.tenant-directory-logo{width:58px;height:58px;flex:0 0 58px;border-radius:15px;background:color-mix(in srgb,var(--store-primary) 10%,white);color:var(--store-primary);display:grid;place-items:center;overflow:hidden}
+.tenant-directory-logo img{width:100%;height:100%;object-fit:contain}
+.tenant-directory-card-copy{min-width:0;flex:1}
+.tenant-directory-card-copy h2{font-size:17px;font-weight:750;margin:0 0 5px;overflow-wrap:anywhere}
+.tenant-directory-card-copy small{font-size:12px;color:#8294ac}
+.tenant-directory-arrow{width:34px;height:34px;display:grid;place-items:center;border-radius:11px;background:#eff6ff;color:var(--store-primary)}
+.tenant-directory-empty{min-height:150px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:#71849f;text-align:center}
+.tenant-directory-alert{width:min(700px,100%);margin:0 auto 20px;padding:12px 16px;border-radius:12px;background:#fff1f0;color:#9c302e;display:flex;justify-content:space-between;align-items:center}
+.tenant-directory-alert button{border:0;background:transparent;color:#174f92;font-weight:700}
+.tenant-directory-footer{text-align:center;padding:50px 0 0;color:#93a3b7;font-size:11px}
+@media(max-width:640px){.tenant-directory{padding:0 18px 22px}.tenant-directory-header{height:66px}.tenant-directory-caption{font-size:11px}.tenant-directory-intro{margin:48px auto 28px}.tenant-directory-intro p{font-size:14px}.tenant-directory-grid{grid-template-columns:1fr}.tenant-directory-card{padding:15px}}

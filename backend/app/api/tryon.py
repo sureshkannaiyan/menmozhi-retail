@@ -13,12 +13,13 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
+from app.models import User, Role, Tenant, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
+from app.services.tenancy import tenant_for_user, resolve_public_tenant
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
@@ -177,9 +178,18 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         Product.is_published.is_(True),Product.status=="approved",
         Product.is_archived.is_(False),
     ))
-    if not product:
+    if not product or not product.tenant_id:
         raise HTTPException(404,"This product is not available for Virtual Try-On")
-    if user.role.code not in ("customer","admin","end_user","manager"):
+    tenant_slug=str(payload.get("tenant_slug") or "").strip() or None
+    if tenant_slug:
+        tenant=resolve_public_tenant(db,tenant_slug)
+        if product.tenant_id!=tenant.id:
+            raise HTTPException(404,"This product is not part of the selected retailer store")
+    elif user.role.code in ("admin","end_user","staff","manager"):
+        tenant=tenant_for_user(db,user)
+        if product.tenant_id!=tenant.id:
+            raise HTTPException(404,"This product is not part of your retailer store")
+    if user.role.code not in ("customer","admin","end_user","staff","manager"):
         raise HTTPException(403,"This account cannot use product Virtual Try-On")
     variant_id=str(payload.get("variant_id") or "").strip() or None
     variant=db.scalar(select(ProductVariant).where(
@@ -193,7 +203,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
            else product.selling_price)
     is_guest=bool(user.email and user.email.endswith("@guest.menmozhi.invalid"))
     db.add(CommerceActivityEvent(
-        user_id=user.id,event_type="tryon_clicked",product_id=product.id,
+        user_id=user.id,tenant_id=product.tenant_id,event_type="tryon_clicked",product_id=product.id,
         variant_id=variant.id if variant else None,product_name=product.name[:220],
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
@@ -266,6 +276,7 @@ def delete_my_tryon_data(user:User=Depends(tryon_actor),db:Session=Depends(get_d
 @router.post("/jobs")
 async def create_job(
     product_id:str=Form(""),
+    tenant_slug:str=Form(""),
     customer_images:list[UploadFile]=File(...),
     selected_views:str=Form("[\"front\"]"),
     garment_image:UploadFile|None=File(None),
@@ -289,10 +300,18 @@ async def create_job(
     if len(customer_images)!=len(views): raise HTTPException(400,"Capture one customer photo for each selected view")
     cfg=quota_config(db)
     if not cfg.enabled: raise HTTPException(503,"Virtual Try-On is temporarily unavailable")
+    selected_slug=(tenant_slug or "").strip() or None
+    selected_tenant=resolve_public_tenant(db,selected_slug) if selected_slug else None
+    if not selected_tenant and user.role.code in ("admin","end_user","staff","manager"):
+        selected_tenant=tenant_for_user(db,user)
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
-        if not product: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not product or not product.tenant_id: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not selected_tenant:
+            selected_tenant=db.get(Tenant,product.tenant_id)
+        if not selected_tenant or product.tenant_id!=selected_tenant.id:
+            raise HTTPException(404,"This product is not part of the selected retailer store")
     # A physical in-store garment is now shown in the same customer photo. The
     # optional garment_image field remains for compatibility with older clients.
     single_image_physical = product is None and garment_image is None
@@ -381,7 +400,7 @@ async def create_job(
             })
     first_path=uploads[views[0]]
     job=TryOnJob(
-        shopper_id=user.id,product_id=product.id if product else None,status="queued",idempotency_key=idempotency_key,
+        shopper_id=user.id,product_id=product.id if product else None,tenant_id=selected_tenant.id if selected_tenant else (product.tenant_id if product else None),status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
         photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
         legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_input_units,

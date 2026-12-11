@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 from app.api.commerce import build_admin_order_query, orders_view_access
 from app.core.database import Base
 from app.models import (
-    Role, User, Branch, Product, RetailOrder, RetailOrderItem,
+    Role, User, Tenant, Branch, Product, RetailOrder, RetailOrderItem,
     Inventory, OrderInventoryReservation, UserBranchAccess,
 )
 
@@ -47,6 +47,10 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
             password_hash="x", role=self.roles["customer"], retailer_id="retailer-b",
             parent_user_id="retailer-b",
         )
+        self.unassigned_customer = User(
+            id="customer-unassigned", email="customer-unassigned@example.test", full_name="Legacy Customer",
+            password_hash="x", role=self.roles["customer"],
+        )
         self.staff_a = User(
             id="staff-a", email="staff-a@example.test", full_name="Staff A",
             password_hash="x", role=self.roles["staff"], retailer_id="retailer-a",
@@ -79,11 +83,28 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
             tax_rate=Decimal("0"), status="approved", is_published=True,
             created_by="retailer-b", updated_by="retailer-b",
         )
+        self.unassigned_product = Product(
+            id="product-unassigned", sku="LEGACY-001", name="Legacy Unassigned Product",
+            selling_price=Decimal("90.00"), tax_rate=Decimal("0"),
+            status="approved", is_published=True,
+        )
         self.db.add_all([
             self.retailer_a, self.retailer_b, self.customer_a, self.customer_b,
-            self.staff_a, self.legacy_staff_a, self.super_admin,
-            self.branch_a, self.branch_b, self.product_a, self.product_b,
+            self.staff_a, self.legacy_staff_a, self.super_admin, self.unassigned_customer,
+            self.branch_a, self.branch_b, self.product_a, self.product_b, self.unassigned_product,
         ])
+        self.db.flush()
+        self.tenant_a=Tenant(id="retailer-a",owner_user_id="retailer-a",slug="retailer-a",display_name="Retailer A",status="active")
+        self.tenant_b=Tenant(id="retailer-b",owner_user_id="retailer-b",slug="retailer-b",display_name="Retailer B",status="active")
+        self.db.add_all([self.tenant_a,self.tenant_b])
+        for user in (self.retailer_a,self.staff_a,self.legacy_staff_a,self.customer_a):
+            user.tenant_id=self.tenant_a.id
+        for user in (self.retailer_b,self.customer_b):
+            user.tenant_id=self.tenant_b.id
+        self.branch_a.tenant_id=self.tenant_a.id
+        self.branch_b.tenant_id=self.tenant_b.id
+        self.product_a.tenant_id=self.tenant_a.id
+        self.product_b.tenant_id=self.tenant_b.id
         self.db.flush()
         self.db.add(UserBranchAccess(user_id="staff-a", branch_id="branch-a"))
 
@@ -96,16 +117,30 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
         # Multi-branch allocation can leave RetailOrder.branch_id NULL. Resolve that
         # legacy order from its inventory reservation's branch.
         self._add_order("legacy-reservation-a", self.customer_b, self.product_b, None, None)
+        # A legacy order with no retailer/buyer/product ownership metadata can
+        # be safely attributed using its sole tenant-owned fulfilment branch.
+        self._add_order("legacy-branch-only", self.unassigned_customer, self.unassigned_product, None, "branch-a")
+        self._add_order("legacy-reservation-only", self.unassigned_customer, self.unassigned_product, None, None)
         inventory = Inventory(
-            id="inventory-a", product_id="product-b", branch_id="branch-a",
+            id="inventory-b", product_id="product-b", branch_id="branch-a",
             quantity=4, reserved_quantity=1,
         )
-        self.db.add(inventory)
+        shared_inventory = Inventory(
+            id="inventory-shared-a", product_id="product-unassigned", branch_id="branch-a",
+            quantity=3, reserved_quantity=1,
+        )
+        self.db.add_all([inventory,shared_inventory])
         self.db.flush()
-        self.db.add(OrderInventoryReservation(
-            id="reservation-a", order_id="legacy-reservation-a",
-            inventory_id="inventory-a", quantity=1, status="reserved",
-        ))
+        self.db.add_all([
+            OrderInventoryReservation(
+                id="reservation-a", order_id="legacy-reservation-a",
+                inventory_id="inventory-b", quantity=1, status="reserved",
+            ),
+            OrderInventoryReservation(
+                id="reservation-shared-a", order_id="legacy-reservation-only",
+                inventory_id="inventory-shared-a", quantity=1, status="reserved",
+            ),
+        ])
         self.db.commit()
 
     def tearDown(self):
@@ -116,7 +151,7 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
     def _add_order(self, order_id, customer, product, retailer_id, branch_id):
         order = RetailOrder(
             id=order_id, order_number=f"MMZ-{order_id.upper()}",
-            user_id=customer.id, retailer_id=retailer_id, branch_id=branch_id,
+            user_id=customer.id, retailer_id=retailer_id, tenant_id=retailer_id, branch_id=branch_id,
             status="confirmed", payment_status="pending", payment_method="cod",
             address_snapshot={"recipient_name": customer.full_name, "phone": "9000000000"},
             subtotal=Decimal("100.00"), discount=Decimal("0.00"),
@@ -142,7 +177,7 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
         visible = self._visible_order_ids(self.retailer_a)
         self.assertEqual(
             visible,
-            {"order-a", "legacy-buyer-a", "legacy-branch-a", "legacy-reservation-a"},
+            {"order-a", "legacy-buyer-a", "legacy-branch-only", "legacy-reservation-only"},
         )
         self.assertNotIn("order-b", visible)
 
@@ -158,7 +193,8 @@ class DashboardCustomerOrderVisibilityTests(unittest.TestCase):
     def test_super_admin_remains_global(self):
         self.assertEqual(
             self._visible_order_ids(self.super_admin),
-            {"order-a", "order-b", "legacy-buyer-a", "legacy-branch-a", "legacy-reservation-a"},
+            {"order-a", "order-b", "legacy-buyer-a", "legacy-branch-a", "legacy-reservation-a",
+             "legacy-branch-only", "legacy-reservation-only"},
         )
 
     def test_current_and_legacy_staff_roles_can_read_orders_without_role_permission_rows(self):
