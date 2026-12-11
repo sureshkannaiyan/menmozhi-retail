@@ -55,6 +55,12 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     db.commit()
     db.refresh(row)
 
+    tenant_topic_id = order.tenant_id or order.retailer_id
+    if tenant_topic_id:
+        publish_event(f"retail:notifications:{tenant_topic_id}", "notification", {
+            "notification_id": row.id, "order_id": order.id, "event": event
+        })
+    # The global topic is reserved for authenticated Super Admin monitoring.
     publish_event("retail:notifications", "notification", {
         "notification_id": row.id, "order_id": order.id, "event": event
     })
@@ -164,6 +170,14 @@ def deliver_order_notification(notification_id: str):
                     row.details = {**(row.details or {}), "whatsapp_error": str(exc)[:300]}
 
         db.commit()
+        tenant_topic_id = order.tenant_id or order.retailer_id
+        if tenant_topic_id:
+            publish_event(f"retail:notifications:{tenant_topic_id}", "notification_delivery", {
+                "notification_id": row.id,
+                "email_status": row.email_status,
+                "whatsapp_status": row.whatsapp_status,
+            })
+        # The global topic is reserved for authenticated Super Admin monitoring.
         publish_event("retail:notifications", "notification_delivery", {
             "notification_id": row.id,
             "email_status": row.email_status,
