@@ -44,7 +44,9 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
 
  useEffect(()=>{
-  api.get('/storefront/products',{params:{page_size:100,tenant_slug:activeTenantSlug||undefined}}).then(r=>setProducts((r.data.items||[]).filter(p=>p.vto_eligible))).catch(e=>setError(e.response?.data?.detail||'Unable to load products. Please refresh and try again.'));
+  if(!activeTenantSlug){setProducts([]);return}
+  let alive=true;
+  api.get('/storefront/products',{params:{page_size:100,tenant_slug:activeTenantSlug}}).then(r=>{if(alive){setProducts((r.data.items||[]).filter(p=>p.vto_eligible));setError('')}}).catch(e=>{if(alive)setError(e.response?.data?.detail||'Unable to load products. Please refresh and try again.')});
   // Kiosk passes camera and physical-product images through session-only storage.
   try{
    const personSaved=sessionStorage.getItem('menmozhi_kiosk_person_front');
