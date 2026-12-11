@@ -2,7 +2,7 @@ from datetime import datetime, timezone, timedelta
 import hmac, hashlib, requests, uuid
 from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request, Header
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_, and_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import allow_roles, current_user, has_permission
@@ -11,6 +11,7 @@ from app.services.webhook_events import event_identity, begin_webhook, finish_we
 from app.models import BusinessSetting, User, UserSession, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, RetailerAICreditSubscription
 from app.services.device_analytics import DEVICE_TYPES, session_duration_seconds
 from app.core.config import settings
+from app.services.tenancy import tenant_for_user
 router=APIRouter(tags=['Analytics, GST & AI Billing'])
 STAFF=('admin','super_admin','manager','staff')
 def d(v): return float(v or 0)
@@ -19,6 +20,30 @@ def report_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role.code in STAFF or has_permission(db,user,"report.view"):
         return user
     raise HTTPException(403,"Missing permission: report.view")
+def tenant_order_filters(db,user):
+    if user.role.code == "super_admin":
+        return []
+    tenant=tenant_for_user(db,user)
+    return [or_(
+        RetailOrder.tenant_id==tenant.id,
+        and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
+    )]
+
+
+def tenant_tryon_filters(db,user,start,end):
+    filters=[TryOnJob.created_at>=start,TryOnJob.created_at<end]
+    if user.role.code == "super_admin":
+        return filters
+    tenant=tenant_for_user(db,user)
+    tenant_products=select(Product.id).where(Product.tenant_id==tenant.id)
+    tenant_users=select(User.id).where(User.tenant_id==tenant.id)
+    filters.append(or_(
+        and_(TryOnJob.product_id.is_not(None),TryOnJob.product_id.in_(tenant_products)),
+        and_(TryOnJob.product_id.is_(None),TryOnJob.shopper_id.in_(tenant_users)),
+    ))
+    return filters
+
+
 def bounds(start,end):
     try: a=datetime.fromisoformat(start).replace(tzinfo=timezone.utc) if start else datetime.now(timezone.utc)-timedelta(days=30); b=datetime.fromisoformat(end).replace(tzinfo=timezone.utc)+timedelta(days=1) if end else datetime.now(timezone.utc)+timedelta(seconds=1)
     except ValueError: raise HTTPException(400,'Dates must be ISO format YYYY-MM-DD')
@@ -27,46 +52,74 @@ def bounds(start,end):
 
 @router.get('/analytics/overview')
 def overview(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
-    a,b=bounds(start,end); paid=RetailOrder.payment_status=='paid'
-    orders=db.scalars(select(RetailOrder).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)).all()
+    a,b=bounds(start,end)
+    order_filters=tenant_order_filters(db,user)
+    time_filters=[RetailOrder.created_at>=a,RetailOrder.created_at<b,*order_filters]
+    orders=db.scalars(select(RetailOrder).where(*time_filters)).all()
     paid_orders=[o for o in orders if o.payment_status=='paid']
-    refunds=db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).join(RetailPayment,RetailRefund.payment_id==RetailPayment.id).join(RetailOrder,RetailPayment.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailRefund.status=='processed')) or 0
-    customers=db.scalar(select(func.count(func.distinct(RetailOrder.user_id))).where(RetailOrder.created_at>=a,RetailOrder.created_at<b)) or 0
-    return {'period':{'start':a.isoformat(),'end':b.isoformat()},'orders':len(orders),'paid_orders':len(paid_orders),'pending_orders':sum(1 for o in orders if o.payment_status!='paid'),'sales_gross':round(sum(d(o.total) for o in paid_orders),2),'refunds':round(d(refunds),2),'sales_net':round(sum(d(o.total) for o in paid_orders)-d(refunds),2),'customers':customers,'tryon_success':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='succeeded',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0,'tryon_failed':db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='failed',TryOnJob.created_at>=a,TryOnJob.created_at<b)) or 0}
+    refunds_query=select(func.coalesce(func.sum(RetailRefund.amount),0)).join(
+        RetailPayment,RetailRefund.payment_id==RetailPayment.id
+    ).join(RetailOrder,RetailPayment.order_id==RetailOrder.id).where(
+        RetailOrder.created_at>=a,RetailOrder.created_at<b,
+        RetailRefund.status=='processed',*order_filters
+    )
+    refunds=db.scalar(refunds_query) or 0
+    customer_count_query=select(func.count(func.distinct(RetailOrder.user_id))).where(*time_filters)
+    customers=db.scalar(customer_count_query) or 0
+    tryon_filters=tenant_tryon_filters(db,user,a,b)
+    tryon_success=db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='succeeded',*tryon_filters)) or 0
+    tryon_failed=db.scalar(select(func.count()).select_from(TryOnJob).where(TryOnJob.status=='failed',*tryon_filters)) or 0
+    return {
+        'period':{'start':a.isoformat(),'end':b.isoformat()},
+        'orders':len(orders),
+        'paid_orders':len(paid_orders),
+        'pending_orders':sum(1 for o in orders if o.payment_status!='paid'),
+        'sales_gross':round(sum(d(o.total) for o in paid_orders),2),
+        'refunds':round(d(refunds),2),
+        'sales_net':round(sum(d(o.total) for o in paid_orders)-d(refunds),2),
+        'customers':customers,
+        'tryon_success':tryon_success,
+        'tryon_failed':tryon_failed,
+    }
+
 
 @router.get('/analytics/visitors')
 def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=None,
                   page:int=1,page_size:int=25,
                   user:User=Depends(current_user),db:Session=Depends(get_db)):
-    """Session visitor trend and device/login details for Super Admin and retailer Admin."""
+    """Tenant-scoped session visitor trend and device/login details."""
     if user.role.code not in ("admin","super_admin"):
         raise HTTPException(403,"Visitor analytics is available to Super Admin and retailer Admin accounts only")
     a,b=bounds(start,end)
     page=max(1,page)
     page_size=min(100,max(1,page_size))
     filters=[UserSession.created_at>=a,UserSession.created_at<b]
+    if user.role.code!="super_admin":
+        tenant=tenant_for_user(db,user)
+        filters.append(User.tenant_id==tenant.id)
     normalized=None
     if device_type:
         normalized=device_type.strip().lower().replace("-","_")
         if normalized not in DEVICE_TYPES:
             raise HTTPException(400,"Device type must be desktop, mobile, tablet, smart_tv or kiosk")
         filters.append(UserSession.device_type==normalized)
+    session_query=select(UserSession).join(User,User.id==UserSession.user_id).where(*filters)
     query=select(UserSession,User).join(User,User.id==UserSession.user_id).where(*filters)
-    total=int(db.scalar(select(func.count(UserSession.id)).where(*filters)) or 0)
-    unique_users=int(db.scalar(select(func.count(func.distinct(UserSession.user_id))).where(*filters)) or 0)
+    total=int(db.scalar(select(func.count(UserSession.id)).join(User,User.id==UserSession.user_id).where(*filters)) or 0)
+    unique_users=int(db.scalar(select(func.count(func.distinct(UserSession.user_id))).join(User,User.id==UserSession.user_id).where(*filters)) or 0)
     now=datetime.now(timezone.utc)
     active_cutoff=now-timedelta(minutes=5)
     active_filters=filters+[UserSession.revoked_at.is_(None),UserSession.expires_at>now,UserSession.last_seen_at>active_cutoff]
-    active_count=int(db.scalar(select(func.count(UserSession.id)).where(*active_filters)) or 0)
+    active_count=int(db.scalar(select(func.count(UserSession.id)).join(User,User.id==UserSession.user_id).where(*active_filters)) or 0)
     trend_rows=db.execute(
         select(func.date(UserSession.created_at),func.count(UserSession.id))
-        .where(*filters)
+        .join(User,User.id==UserSession.user_id).where(*filters)
         .group_by(func.date(UserSession.created_at))
         .order_by(func.date(UserSession.created_at))
     ).all()
     device_rows=db.execute(
         select(UserSession.device_type,func.count(UserSession.id))
-        .where(*filters)
+        .join(User,User.id==UserSession.user_id).where(*filters)
         .group_by(UserSession.device_type)
     ).all()
     rows=db.execute(query.order_by(UserSession.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
@@ -104,18 +157,18 @@ def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=Non
         "page":page,
         "page_size":page_size,
         "pages":(total+page_size-1)//page_size,
-        "privacy_note":"IP addresses are visible only to Super Admin and retailer Admin users. This deployment contains one retailer's data store."
+        "privacy_note":"IP addresses are visible only to Super Admin and retailer Admin users.",
     }
 
 
 @router.get('/reports/gst-summary')
 def gst_summary(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
-    a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.tax_rate,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.tax_amount),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.tax_rate).order_by(RetailOrderItem.tax_rate)).all()
+    a,b=bounds(start,end); filters=tenant_order_filters(db,user); rows=db.execute(select(RetailOrderItem.tax_rate,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.tax_amount),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid',*filters).group_by(RetailOrderItem.tax_rate).order_by(RetailOrderItem.tax_rate)).all()
     return {'period':{'start':a.isoformat(),'end':b.isoformat()},'basis':'Paid orders; tax values are taken from stored order-item snapshots. Validate statutory GST reporting against GSTIN, place-of-supply and credit-note records.','slabs':[{'tax_rate':float(r[0]),'quantity':int(r[1] or 0),'tax_amount':round(d(r[2]),2),'line_total':round(d(r[3]),2)} for r in rows]}
 
 @router.get('/reports/products')
 def product_report(start:str|None=None,end:str|None=None,user:User=Depends(report_access),db:Session=Depends(get_db)):
-    a,b=bounds(start,end); rows=db.execute(select(RetailOrderItem.product_id,RetailOrderItem.product_name,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid').group_by(RetailOrderItem.product_id,RetailOrderItem.product_name).order_by(func.sum(RetailOrderItem.quantity).desc()).limit(100)).all()
+    a,b=bounds(start,end); filters=tenant_order_filters(db,user); rows=db.execute(select(RetailOrderItem.product_id,RetailOrderItem.product_name,func.sum(RetailOrderItem.quantity),func.sum(RetailOrderItem.line_total)).join(RetailOrder,RetailOrderItem.order_id==RetailOrder.id).where(RetailOrder.created_at>=a,RetailOrder.created_at<b,RetailOrder.payment_status=='paid',*filters).group_by(RetailOrderItem.product_id,RetailOrderItem.product_name).order_by(func.sum(RetailOrderItem.quantity).desc()).limit(100)).all()
     return {'items':[{'product_id':r[0],'name':r[1],'units':int(r[2] or 0),'sales':round(d(r[3]),2)} for r in rows]}
 
 @router.get('/billing/wallet')
