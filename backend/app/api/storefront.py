@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.catalog import Product, ProductImage, ProductVariant, Category, Inventory
 from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting
-from app.api.deps import current_user, has_permission
+from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
 from app.services.tenancy import (
