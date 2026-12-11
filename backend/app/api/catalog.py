@@ -21,7 +21,7 @@ def vto_category_allowed(category):
     if not category or getattr(category,"listing_type","products")!="products":
         return False
     name=(category.name or "").strip().lower()
-    return any(token in name for token in ("clothing","apparel","fashion","wear","beauty","makeup","cosmetic","skincare","skin care","haircare","fragrance","jewellery","jewelry","gold","silver","diamond","interior","home design","modular kitchen","wardrobe","furniture","room design"))
+    return any(token in name for token in ("clothing","apparel","fashion","wear","beauty","makeup","cosmetic","skincare","skin care","haircare","fragrance","jewellery","jewelry","gold","silver","diamond","interior","home design","modular kitchen","wardrobe","furniture","room design","saree"))
 
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
