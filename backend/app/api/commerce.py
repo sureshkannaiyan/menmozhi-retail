@@ -967,7 +967,7 @@ def order_scope_filters(db,user):
   ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
- filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
+ filters=[or_(RetailOrder.tenant_id==tenant_id,and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id),legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -1830,7 +1830,7 @@ def order_scope_filters(db,user):
   ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
- filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
+ filters=[or_(RetailOrder.tenant_id==tenant_id,and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id),legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -2622,7 +2622,7 @@ def order_scope_filters(db,user):
   ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
- filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
+ filters=[or_(RetailOrder.tenant_id==tenant_id,and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id),legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
@@ -3485,7 +3485,7 @@ def order_scope_filters(db,user):
   ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
- filters=[or_(RetailOrder.tenant_id==tenant_id,RetailOrder.retailer_id==owner_id,legacy_owned)]
+ filters=[or_(RetailOrder.tenant_id==tenant_id,and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id),legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
