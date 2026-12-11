@@ -423,23 +423,29 @@ def cart_add(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  db.commit(); return cart_get(user=user,db=db,tenant_slug=tenant.slug)
 
 @router.patch('/cart/items/{item_id}')
-def cart_update(item_id:str,data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.id==item_id,ShoppingCartItem.user_id==user.id))
+def cart_update(item_id:str,data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
+ filters=[ShoppingCartItem.id==item_id,ShoppingCartItem.user_id==user.id]
+ if tenant: filters.append(ShoppingCartItem.tenant_id==tenant.id)
+ row=db.scalar(select(ShoppingCartItem).where(*filters))
  if not row: raise HTTPException(404,'Cart item not found')
  qty=int(data.get('quantity',0))
  if qty<1 or qty>50: raise HTTPException(400,'Quantity must be between 1 and 50')
  row.quantity=qty
  product=db.get(Product,row.product_id); variant=db.get(ProductVariant,row.variant_id) if row.variant_id else None
  record_commerce_activity(db,user,'cart_quantity_updated',product,variant,row.quantity)
- db.commit(); return cart_get(user,db)
+ db.commit(); return cart_get(user,db,tenant.slug if tenant else None)
 
 @router.delete('/cart/items/{item_id}')
-def cart_remove(item_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.id==item_id,ShoppingCartItem.user_id==user.id))
+def cart_remove(item_id:str,user:User=Depends(shopper_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
+ filters=[ShoppingCartItem.id==item_id,ShoppingCartItem.user_id==user.id]
+ if tenant: filters.append(ShoppingCartItem.tenant_id==tenant.id)
+ row=db.scalar(select(ShoppingCartItem).where(*filters))
  if not row: raise HTTPException(404,'Cart item not found')
  product=db.get(Product,row.product_id); variant=db.get(ProductVariant,row.variant_id) if row.variant_id else None
  record_commerce_activity(db,user,'cart_removed',product,variant,row.quantity)
- db.delete(row); db.commit(); return cart_get(user,db)
+ db.delete(row); db.commit(); return cart_get(user,db,tenant.slug if tenant else None)
 
 @router.get('/wishlist')
 def wishlist_get(user:User=Depends(shopper_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
