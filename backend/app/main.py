@@ -84,7 +84,7 @@ app.include_router(crm_router, prefix=settings.API_V1_PREFIX)
 app.include_router(analytics_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reviews_router, prefix=settings.API_V1_PREFIX)
 app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
-app.include_router(webhooks_router, prefix=settings.API_V1_PREFIX)
+app.include_router(webhooks_router, prefix=settings.API_V1_PREFIX)\napp.include_router(marketplace_router, prefix=settings.API_V1_PREFIX)
 
 PRODUCT_UPLOADS.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads/products", StaticFiles(directory=str(PRODUCT_UPLOADS)), name="product-uploads")
