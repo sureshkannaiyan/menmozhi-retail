@@ -1,4 +1,4 @@
-from app.models.core import (User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, TryOnGuestSession)
+from app.models.core import (User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, TryOnGuestSession, Tenant, TenantSetting)
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
 from app.models.tryon import ClientServiceWallet, ClientCreditTransaction, TryOnQuotaSetting, TryOnJob, TryOnDailyUsage
 from app.models.commerce import CustomerAddress, ShoppingCartItem, WishlistItem, RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage
