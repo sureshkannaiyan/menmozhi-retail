@@ -13,6 +13,7 @@ from app.models.catalog import Category, Product, ProductVariant, ProductImage, 
 from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
 from app.core.storage import PRODUCT_UPLOADS
+from app.services.tenancy import tenant_for_user
 
 router=APIRouter()
 
@@ -24,24 +25,23 @@ def require_product_media(user, db):
     if user.role.code not in ('admin','super_admin') and not (has_permission(db,user,'product.edit') or has_permission(db,user,'product.create')):
         raise HTTPException(403, 'Missing permission: product.edit or product.create')
 
-def retailer_owner_id(user):
+def retailer_owner_id(user, db=None):
     if user.role.code == "super_admin":
         return None
-    return (
-        getattr(user,"retailer_id",None)
-        or (user.id if user.role.code=="admin" else None)
-        # Older staff accounts may have only the parent link to their retailer.
-        or getattr(user,"parent_user_id",None)
-    )
+    if db is not None:
+        tenant=tenant_for_user(db,user,required=False)
+        if tenant:
+            return tenant.owner_user_id
+    return getattr(user,"retailer_id",None) or (user.id if user.role.code=="admin" else None) or getattr(user,"parent_user_id",None)
 
-def require_product_owner(product,user,*,allow_shared_read=False):
-    """Allow shared catalogue access in this single-showroom deployment.
 
-    Route-level permission checks still control who may create, edit, approve,
-    archive, or manage product media. retailer_id remains attribution/commerce
-    metadata; it is not a product visibility boundary for this deployment.
-    """
-    return
+def require_product_owner(product,user,db,*,allow_shared_read=False):
+    """Enforce retailer ownership; platform-wide products remain Super Admin only."""
+    if user.role.code == "super_admin":
+        return
+    tenant=tenant_for_user(db,user)
+    if not product.tenant_id or product.tenant_id != tenant.id:
+        raise HTTPException(404,"Product not found")
 
 def initial_product_publication(user):
     """Admins publish showroom products immediately; staff submissions await approval."""
@@ -74,11 +74,13 @@ def check_branch_access(db, user, branch_id):
     branch=db.get(Branch, branch_id)
     if not branch or not branch.is_active:
         raise HTTPException(400, 'Selected branch is not active or does not exist')
-    scope=allowed_branch_ids(db,user)
-    if scope is not None and branch_id not in scope:
-        raise HTTPException(403, 'Branch access denied')
-    if user.role.code == "admin" and branch.retailer_id not in (retailer_owner_id(user), None):
-        raise HTTPException(403, "Branch belongs to another retailer")
+    if user.role.code != "super_admin":
+        tenant=tenant_for_user(db,user)
+        if branch.tenant_id != tenant.id:
+            raise HTTPException(403,"Branch belongs to another retailer")
+        scope=allowed_branch_ids(db,user)
+        if scope is not None and scope and branch_id not in scope:
+            raise HTTPException(403,"Branch access denied")
 
 def set_initial_stock(db, user, product, branch_id, quantity, *, reason):
     require(user,db,'inventory.update')
@@ -116,6 +118,9 @@ def product_dict(p, db):
 @router.get('/categories')
 def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
     query=select(Category)
+    if user.role.code != "super_admin":
+        tenant=tenant_for_user(db,user)
+        query=query.where(or_(Category.tenant_id==tenant.id,Category.tenant_id.is_(None)))
     if include_inactive:
         if user.role.code not in ('admin','super_admin') and not has_permission(db,user,'category.manage'):
             raise HTTPException(403,'Missing permission: category.manage')
@@ -127,17 +132,26 @@ def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Se
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'category.manage')
-    if db.scalar(select(Category).where(Category.slug==data.slug)): raise HTTPException(409,'Category slug already exists')
-    if data.parent_id and not db.get(Category,data.parent_id): raise HTTPException(400,'Parent category not found')
-    c=Category(**data.model_dump());db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
+    tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
+    category_tenant_id=tenant.id if tenant else None
+    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.tenant_id==category_tenant_id)):
+        raise HTTPException(409,'Category slug already exists in this store')
+    if data.parent_id:
+        parent=db.get(Category,data.parent_id)
+        if not parent or (user.role.code!="super_admin" and parent.tenant_id not in (None,category_tenant_id)):
+            raise HTTPException(400,'Parent category not found in this store')
+    c=Category(**data.model_dump(),tenant_id=category_tenant_id);db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id}
 
 @router.patch('/categories/{category_id}')
 def update_category(category_id:str,data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'category.manage');c=db.get(Category,category_id)
     if not c: raise HTTPException(404,'Category not found')
+    if user.role.code!="super_admin":
+        tenant=tenant_for_user(db,user)
+        if c.tenant_id != tenant.id: raise HTTPException(404,'Category not found')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
-    if db.scalar(select(Category).where(Category.slug==data.slug,Category.id!=category_id)): raise HTTPException(409,'Category slug already exists')
+    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.id!=category_id,Category.tenant_id==c.tenant_id)): raise HTTPException(409,'Category slug already exists in this store')
     before={'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
     for k,v in data.model_dump().items(): setattr(c,k,v)
     db.add(AuditLog(actor_user_id=user.id,action='category.update',resource_type='category',resource_id=c.id,before_data=before,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
@@ -146,9 +160,11 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
 @router.get('/products')
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
+    if user.role.code != "super_admin":
+        tenant=tenant_for_user(db,user)
+        query=query.where(Product.tenant_id==tenant.id)
     if user.role.code=='customer':
         query=query.where(Product.is_published.is_(True),Product.status=='approved')
-    # Single-showroom deployment: every authorized workspace user shares one catalogue.
     if q:
         term=q.strip()
         if term:
@@ -243,12 +259,18 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
     barcode=(data.barcode or '').strip() or None
     validate_unique_sku(db,sku)
     validate_unique_barcode(db,barcode)
-    if data.category_id and not db.get(Category,data.category_id): raise HTTPException(400,'Category not found')
+    if data.category_id:
+        category=db.get(Category,data.category_id)
+        tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
+        if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,tenant.id)):
+            raise HTTPException(400,'Category not found in this store')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
     values['sku']=sku; values['barcode']=barcode
-    values['retailer_id']=retailer_owner_id(user)
+    tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
+    values['retailer_id']=retailer_owner_id(user,db)
+    values['tenant_id']=tenant.id if tenant else None
     initial_status, is_published = initial_product_publication(user)
     p=Product(**values,status=initial_status,is_published=is_published,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
     if is_published:
@@ -286,14 +308,14 @@ def get_product(product_id:str,user:User=Depends(current_user),db:Session=Depend
     p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
     if user.role.code=='customer' and (not p.is_published or p.status!='approved'): raise HTTPException(404,'Product not found')
-    require_product_owner(p,user,allow_shared_read=True)
+    require_product_owner(p,user,db,allow_shared_read=True)
     return product_dict(p,db)
 
 @router.put('/products/{product_id}')
 def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
     validate_unique_sku(db,sku,product_id=p.id)
@@ -335,7 +357,7 @@ def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db
     barcode=(data.barcode or '').strip() or None
     validate_unique_barcode(db,barcode)
     values=data.model_dump(); values['sku']=sku; values['barcode']=barcode; values['name']=data.name.strip()
-    v=ProductVariant(product_id=product_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
+    v=ProductVariant(product_id=product_id,tenant_id=p.tenant_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
 
 @router.post('/products/{product_id}/images')
 def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -399,10 +421,14 @@ def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depe
 @router.get('/inventory')
 def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:int=50,user:User=Depends(current_user),db:Session=Depends(get_db)):
     scope=allowed_branch_ids(db,user);query=select(Inventory,Product).join(Product,Inventory.product_id==Product.id)
-    # Product inventory is shared across this single-showroom deployment.
-    if scope is not None: query=query.where(or_(Inventory.branch_id.in_(scope),Inventory.branch_id.is_(None)))
+    if user.role.code != "super_admin":
+        tenant=tenant_for_user(db,user)
+        query=query.where(Product.tenant_id==tenant.id)
+        if scope:
+            query=query.where(or_(Inventory.branch_id.in_(scope),Inventory.branch_id.is_(None)))
     if branch_id:
-        if scope is not None and branch_id not in scope: raise HTTPException(403,'Branch access denied')
+        if scope is not None and scope and branch_id not in scope: raise HTTPException(403,'Branch access denied')
+        if user.role.code != 'super_admin': check_branch_access(db,user,branch_id)
         query=query.where(Inventory.branch_id==branch_id)
     if q: query=query.where(or_(Product.name.ilike(f'%{q}%'),Product.sku.ilike(f'%{q}%')))
     total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
