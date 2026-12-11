@@ -287,6 +287,10 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    if data.category_id:
+        selected_category=db.get(Category,data.category_id)
+        if not selected_category or selected_category.listing_type != 'products':
+            raise HTTPException(400,'Choose a product category.')
     values['sku']=sku; values['barcode']=barcode
     values['retailer_id']=retailer_owner_id(user,db)
     values['tenant_id']=tenant.id if tenant else None
