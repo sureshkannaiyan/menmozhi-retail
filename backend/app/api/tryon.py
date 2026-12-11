@@ -550,6 +550,7 @@ def tryon_history(
     rows=db.execute(query.order_by(TryOnJob.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     items=[]
     for job,shopper,product in rows:
+        tenant=db.get(Tenant,job.tenant_id) if job.tenant_id else None
         result_urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
         if not result_urls and job.result_image_path:
             result_urls={"front":f"/tryon/jobs/{job.id}/result"}
@@ -558,7 +559,8 @@ def tryon_history(
             "job_id":job.id,
             "status":job.status,
             "product_name":product.name if product else "In-store garment",
-            "tenant_id":product.tenant_id if product else getattr(shopper,"tenant_id",None),
+            "tenant_id":job.tenant_id or (product.tenant_id if product else getattr(shopper,"tenant_id",None)),
+            "tenant_name":tenant.display_name if tenant else None,
             "selected_views":job.selected_views or ["front"],
             "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
             "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),
