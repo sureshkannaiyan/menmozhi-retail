@@ -24,7 +24,7 @@ class ShoppingCartItem(Base):
     __tablename__='shopping_cart_items'
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     user_id: Mapped[str]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
-    tenant_id: Mapped[str | None]=mapped_column(String(36),index=True)
+    tenant_id: Mapped[str | None]=mapped_column(ForeignKey('tenants.id',ondelete='SET NULL'),index=True)
     product_id: Mapped[str]=mapped_column(ForeignKey('products.id',ondelete='CASCADE'),index=True)
     variant_id: Mapped[str|None]=mapped_column(ForeignKey('product_variants.id',ondelete='SET NULL'))
     quantity: Mapped[int]=mapped_column(Integer,default=1)
