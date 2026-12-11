@@ -380,8 +380,8 @@ def storefront_admin_update_tenant(
     user: User = Depends(storefront_manage_access),
     db: Session = Depends(get_db),
 ):
-    if user.role.code != "admin":
-        raise HTTPException(403, "Only the retailer owner can change the store URL and domain.")
+    if user.role.code not in ("admin", "super_admin"):
+        raise HTTPException(403, "Only the retailer owner or Super Admin can change the store URL and domain.")
     tenant = managed_tenant(db, user, tenant_slug)
     if set(data) - {"slug", "display_name", "custom_domain"}:
         raise HTTPException(400, "Unsupported tenant setting.")
