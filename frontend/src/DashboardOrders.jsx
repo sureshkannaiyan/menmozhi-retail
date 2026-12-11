@@ -2,7 +2,7 @@ import {useCallback,useEffect,useState} from 'react';
 import {api} from './store/auth';
 import {RefreshCw,ShoppingBag,ArrowRight} from 'lucide-react';
 
-const pretty=value=>String(value||'—').replaceAll('_',' ').replace(/\\b\\w/g,c=>c.toUpperCase());
+const pretty=value=>String(value||'—').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 const money=value=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(Number(value||0));
 
 export default function DashboardOrders({onViewAll}){
