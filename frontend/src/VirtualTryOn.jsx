@@ -15,7 +15,7 @@ function readCameraSize(){
  return null;
 }
 
-export default function VirtualTryOn(){
+export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user);
  const initialProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
  const tryonClickTracked=useRef(false);
@@ -43,7 +43,7 @@ export default function VirtualTryOn(){
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
 
  useEffect(()=>{
-  api.get('/storefront/products?page_size=100').then(r=>setProducts((r.data.items||[]).filter(p=>p.vto_eligible))).catch(()=>setError('Unable to load products. Please refresh and try again.'));
+  api.get('/storefront/products',{params:{page_size:100,tenant_slug:activeTenantSlug||undefined}}).then(r=>setProducts((r.data.items||[]).filter(p=>p.vto_eligible))).catch(e=>setError(e.response?.data?.detail||'Unable to load products. Please refresh and try again.'));
   // Kiosk passes camera and physical-product images through session-only storage.
   try{
    const personSaved=sessionStorage.getItem('menmozhi_kiosk_person_front');
@@ -59,13 +59,21 @@ export default function VirtualTryOn(){
    sessionStorage.removeItem('menmozhi_kiosk_garment');
    sessionStorage.removeItem('menmozhi_kiosk_person_front');
   }
- },[]);
+ },[activeTenantSlug]);
+ useEffect(()=>{
+  if(initialTenantSlug){setActiveTenantSlug(initialTenantSlug);return}
+  if(currentUser&&currentUser.role!=='super_admin'){
+   api.get('/storefront/current-tenant')
+    .then(({data})=>setActiveTenantSlug(data.slug||''))
+    .catch(e=>setError(e.response?.data?.detail||'Unable to identify your retailer store.'));
+  }
+ },[initialTenantSlug,currentUser?.id]);
  useEffect(()=>{
   const id=initialProductId.current;
   if(!id||tryonClickTracked.current||(guestMode&&!guestSession))return;
   tryonClickTracked.current=true;
-  api.post('/tryon/track-click',{product_id:id,source:'product_detail_tryon'}).catch(()=>{});
- },[guestMode,guestSession]);
+  api.post('/tryon/track-click',{product_id:id,source:'product_detail_tryon',tenant_slug:activeTenantSlug||undefined}).catch(()=>{});
+ },[guestMode,guestSession,activeTenantSlug]);
  useEffect(()=>{
   let active=true;
   async function initialise(){
@@ -387,6 +395,7 @@ export default function VirtualTryOn(){
   if(!consent?.ai_photo_processing)throw new Error('Please accept the photo-processing permission before starting Virtual Try-On.');
   const body=new FormData();
   if(source==='catalogue')body.append('product_id',product);
+  if(activeTenantSlug)body.append('tenant_slug',activeTenantSlug);
   // In-store mode sends only the customer photo, which also contains the held garment.
   body.append('selected_views',JSON.stringify(views));
   views.forEach(v=>body.append('customer_images',photos[v]));
