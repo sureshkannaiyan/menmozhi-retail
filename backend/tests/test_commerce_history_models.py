@@ -204,8 +204,8 @@ class CommerceHistoryModelTests(unittest.TestCase):
         query = select(RetailOrder.id).where(*order_scope_filters(db, retailer))
         sql = str(query.compile(compile_kwargs={"literal_binds": True}))
         self.assertIn("retail_orders.retailer_id IS NULL", sql)
-        self.assertIn("users.retailer_id IN ('retailer-a')", sql)
-        self.assertIn("users.parent_user_id IN ('retailer-a')", sql)
+        self.assertIn("users_1.retailer_id IN ('retailer-a')", sql)
+        self.assertIn("users_1.parent_user_id IN ('retailer-a')", sql)
         self.assertIn("products.retailer_id IN ('retailer-a')", sql)
 
     def test_super_admin_order_scope_remains_global(self):
