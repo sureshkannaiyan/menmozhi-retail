@@ -47,14 +47,34 @@ def upgrade():
     )
     op.create_index("ix_tenant_settings_tenant_id", "tenant_settings", ["tenant_id"])
 
+    # Some original revisions create tables from the current ORM models rather
+    # than immutable DDL snapshots. On a fresh database those tables may already
+    # contain tenant_id (without a FK); existing installations will not. Make
+    # this revision safe for both upgrade paths.
+    bind = op.get_bind()
     for table in ("users", "branches", "categories", "products", "product_variants", "retail_orders",
                   "shopping_cart_items", "wishlist_items"):
-        op.add_column(table, sa.Column("tenant_id", sa.String(36), nullable=True))
-        op.create_foreign_key(
-            f"fk_{table}_tenant_id_tenants",
-            table, "tenants", ["tenant_id"], ["id"], ondelete="SET NULL"
-        )
-        op.create_index(f"ix_{table}_tenant_id", table, ["tenant_id"])
+        inspector = sa.inspect(bind)
+        columns = {column["name"] for column in inspector.get_columns(table)}
+        if "tenant_id" not in columns:
+            op.add_column(table, sa.Column("tenant_id", sa.String(36), nullable=True))
+        inspector = sa.inspect(bind)
+        foreign_keys = inspector.get_foreign_keys(table)
+        fk_name = f"fk_{table}_tenant_id_tenants"
+        if not any(
+            fk.get("name") == fk_name
+            or (fk.get("constrained_columns") == ["tenant_id"] and fk.get("referred_table") == "tenants")
+            for fk in foreign_keys
+        ):
+            op.create_foreign_key(
+                fk_name,
+                table, "tenants", ["tenant_id"], ["id"], ondelete="SET NULL"
+            )
+        inspector = sa.inspect(bind)
+        index_names = {index["name"] for index in inspector.get_indexes(table)}
+        index_name = f"ix_{table}_tenant_id"
+        if index_name not in index_names:
+            op.create_index(index_name, table, ["tenant_id"])
 
     bind = op.get_bind()
     retailers = bind.execute(sa.text("""
