@@ -32,8 +32,11 @@ function readKioskCameraSize(){
  return null;
 }
 
-export default function KioskExperience(){
+export default function KioskExperience({tenantSlug=null}){
  const token=useAuth(s=>s.token);
+ const storefrontParams={tenant_slug:tenantSlug||undefined};
+ const kioskCartStorageKey='menmozhi_shop_cart:'+(tenantSlug||'default');
+ const kioskWishlistStorageKey='menmozhi_shop_wishlist:'+(tenantSlug||'default');
  const video=useRef(null),cameraStage=useRef(null),cameraResizeDrag=useRef(null);
  const [config,setConfig]=useState({});
  const [products,setProducts]=useState([]);
@@ -53,8 +56,8 @@ export default function KioskExperience(){
  const [outputMode,setOutputMode]=useState('single');
  const [captureTarget,setCaptureTarget]=useState('front');
  const [photos,setPhotos]=useState({});
- const [cartCount,setCartCount]=useState(()=>readLocalArray('menmozhi_shop_cart').reduce((n,x)=>n+Number(x.quantity||0),0));
- const [wishlist,setWishlist]=useState(()=>readLocalArray('menmozhi_shop_wishlist'));
+ const [cartCount,setCartCount]=useState(()=>readLocalArray(kioskCartStorageKey).reduce((n,x)=>n+Number(x.quantity||0),0));
+ const [wishlist,setWishlist]=useState(()=>readLocalArray(kioskWishlistStorageKey));
  const [loading,setLoading]=useState(true);
 
  // Try-On account/session, consent, credit and job state.
@@ -84,8 +87,8 @@ export default function KioskExperience(){
  useEffect(()=>{
   let active=true;
   Promise.all([
-   api.get('/storefront/config'),
-   api.get('/storefront/products',{params:{page:1,page_size:100,sort:'newest'}})
+   api.get('/storefront/config',{params:storefrontParams}),
+   api.get('/storefront/products',{params:{...storefrontParams,page:1,page_size:100,sort:'newest'}})
   ]).then(([cfg,items])=>{
    if(!active)return;
    const list=items.data.items||[];
@@ -285,7 +288,7 @@ export default function KioskExperience(){
   const old=readLocalArray('menmozhi_shop_cart');
   const found=old.find(item=>item.key===key);
   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
-  localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
+  localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
   if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
   setNotice(`${product.name} added to cart`);
@@ -300,7 +303,7 @@ export default function KioskExperience(){
   if(!product)return;
   const saved=wishlist.includes(product.id);
   const next=saved?wishlist.filter(id=>id!==product.id):[...wishlist,product.id];
-  setWishlist(next);localStorage.setItem('menmozhi_shop_wishlist',JSON.stringify(next));
+  setWishlist(next);localStorage.setItem(kioskWishlistStorageKey,JSON.stringify(next));
   if(token)api.post(`/commerce/wishlist/${product.id}`).then(({data})=>{
    setWishlist(items=>data.saved?[...new Set([...items,product.id])]:items.filter(id=>id!==product.id));
   }).catch(()=>setNotice('Wishlist saved locally; sign in again to sync it.'));
