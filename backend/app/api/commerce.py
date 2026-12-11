@@ -129,17 +129,22 @@ def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferr
  effective_variant_id=variant_id
  if variant_id and not has_variant_inventory(db,product_id,variant_id):
   effective_variant_id=None
+ product=db.get(Product,product_id)
+ tenant_id=product.tenant_id if product else None
  query=select(Inventory).where(
   Inventory.product_id==product_id,
   Inventory.variant_id==effective_variant_id,
   Inventory.quantity>Inventory.reserved_quantity,
  )
+ if tenant_id:
+  valid_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id==tenant_id)
+ else:
+  valid_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id.is_(None))
  if preferred_branch_id:
   # Allow retailer-wide/unassigned stock as well as the selected branch.
   query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id==preferred_branch_id))
  else:
-  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
-  query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids)))
+  query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(valid_branch_ids)))
  # Lock inventory rows only; untracked variants share the same base-stock row.
  rows=db.scalars(query.order_by(Inventory.branch_id.asc(),Inventory.updated_at.desc()).with_for_update()).all()
  remaining=int(quantity)
