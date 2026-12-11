@@ -799,22 +799,21 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # Use every known identifier in the retailer/staff hierarchy. Older retailer
- # accounts can have both their own ID and a parent retailer ID populated.
+ # Retain the canonical tenant and legacy account links for retailer/staff access.
  tenant_ids={
-   value for value in (
-    user.id if user.role.code=='admin' else None,
-    getattr(user,'retailer_id',None),
-    getattr(user,'parent_user_id',None),
-   ) if value
-  }
-  # Older staff accounts may only reference their retailer through parent_user_id.
-  # Include the parent's canonical retailer ID as well as the parent account ID.
-  if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
-   parent_retailer=db.get(User,user.parent_user_id)
-   if parent_retailer and parent_retailer.role.code=='admin':
-    tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
-  tenant_ids=sorted(tenant_ids)
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ }
+ # Some legacy staff accounts only store parent_user_id. Resolve its retailer's
+ # canonical ID too, otherwise orders stamped with that ID are omitted.
+ if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
+  parent_retailer=db.get(User,user.parent_user_id)
+  if parent_retailer and parent_retailer.role.code=='admin':
+   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
+ tenant_ids=sorted(tenant_ids)
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
  # Match the retailer snapshot first. For older orders with a missing
@@ -849,7 +848,6 @@ def order_scope_filters(db,user):
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
@@ -1621,22 +1619,21 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # Use every known identifier in the retailer/staff hierarchy. Older retailer
- # accounts can have both their own ID and a parent retailer ID populated.
+ # Retain the canonical tenant and legacy account links for retailer/staff access.
  tenant_ids={
-   value for value in (
-    user.id if user.role.code=='admin' else None,
-    getattr(user,'retailer_id',None),
-    getattr(user,'parent_user_id',None),
-   ) if value
-  }
-  # Older staff accounts may only reference their retailer through parent_user_id.
-  # Include the parent's canonical retailer ID as well as the parent account ID.
-  if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
-   parent_retailer=db.get(User,user.parent_user_id)
-   if parent_retailer and parent_retailer.role.code=='admin':
-    tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
-  tenant_ids=sorted(tenant_ids)
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ }
+ # Some legacy staff accounts only store parent_user_id. Resolve its retailer's
+ # canonical ID too, otherwise orders stamped with that ID are omitted.
+ if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
+  parent_retailer=db.get(User,user.parent_user_id)
+  if parent_retailer and parent_retailer.role.code=='admin':
+   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
+ tenant_ids=sorted(tenant_ids)
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
  # Match the retailer snapshot first. For older orders with a missing
@@ -1671,7 +1668,6 @@ def order_scope_filters(db,user):
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
@@ -2372,22 +2368,21 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # Use every known identifier in the retailer/staff hierarchy. Older retailer
- # accounts can have both their own ID and a parent retailer ID populated.
+ # Retain the canonical tenant and legacy account links for retailer/staff access.
  tenant_ids={
-   value for value in (
-    user.id if user.role.code=='admin' else None,
-    getattr(user,'retailer_id',None),
-    getattr(user,'parent_user_id',None),
-   ) if value
-  }
-  # Older staff accounts may only reference their retailer through parent_user_id.
-  # Include the parent's canonical retailer ID as well as the parent account ID.
-  if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
-   parent_retailer=db.get(User,user.parent_user_id)
-   if parent_retailer and parent_retailer.role.code=='admin':
-    tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
-  tenant_ids=sorted(tenant_ids)
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ }
+ # Some legacy staff accounts only store parent_user_id. Resolve its retailer's
+ # canonical ID too, otherwise orders stamped with that ID are omitted.
+ if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
+  parent_retailer=db.get(User,user.parent_user_id)
+  if parent_retailer and parent_retailer.role.code=='admin':
+   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
+ tenant_ids=sorted(tenant_ids)
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
  # Match the retailer snapshot first. For older orders with a missing
@@ -2422,7 +2417,6 @@ def order_scope_filters(db,user):
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
@@ -3194,22 +3188,21 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # Use every known identifier in the retailer/staff hierarchy. Older retailer
- # accounts can have both their own ID and a parent retailer ID populated.
+ # Retain the canonical tenant and legacy account links for retailer/staff access.
  tenant_ids={
-   value for value in (
-    user.id if user.role.code=='admin' else None,
-    getattr(user,'retailer_id',None),
-    getattr(user,'parent_user_id',None),
-   ) if value
-  }
-  # Older staff accounts may only reference their retailer through parent_user_id.
-  # Include the parent's canonical retailer ID as well as the parent account ID.
-  if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
-   parent_retailer=db.get(User,user.parent_user_id)
-   if parent_retailer and parent_retailer.role.code=='admin':
-    tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
-  tenant_ids=sorted(tenant_ids)
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ }
+ # Some legacy staff accounts only store parent_user_id. Resolve its retailer's
+ # canonical ID too, otherwise orders stamped with that ID are omitted.
+ if user.role.code=='end_user' and getattr(user,'parent_user_id',None):
+  parent_retailer=db.get(User,user.parent_user_id)
+  if parent_retailer and parent_retailer.role.code=='admin':
+   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
+ tenant_ids=sorted(tenant_ids)
  if not tenant_ids:
   return [RetailOrder.id=='__no_matching_order__']
  # Match the retailer snapshot first. For older orders with a missing
@@ -3244,7 +3237,6 @@ def order_scope_filters(db,user):
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
