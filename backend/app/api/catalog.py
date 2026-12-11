@@ -134,8 +134,9 @@ def product_dict(p, db):
     return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
-def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    query=select(Category)
+def categories(include_inactive:bool=False,listing_type:str='products',user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if listing_type not in ('products','services'): raise HTTPException(400,'Invalid listing type.')
+    query=select(Category).where(Category.listing_type==listing_type)
     if user.role.code != "super_admin":
         tenant=tenant_for_user(db,user)
         query=query.where(or_(Category.tenant_id==tenant.id,Category.tenant_id.is_(None)))
