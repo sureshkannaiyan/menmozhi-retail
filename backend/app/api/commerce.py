@@ -9,7 +9,7 @@ import hashlib, hmac, json, re, requests
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, or_, and_, exists
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 from app.core.config import settings
 from app.core.database import get_db
 from app.api.deps import current_user, allow_roles, has_permission
@@ -819,12 +819,13 @@ def order_scope_filters(db,user):
 
  # Use the retailer snapshot for current orders. Only fall back to linked
  # customer/product/branch ownership when the order predates retailer snapshots.
+ buyer_account=aliased(User)
  buyer_belongs_to_tenant=exists(
-  select(User.id).where(
-   User.id==RetailOrder.user_id,
+  select(buyer_account.id).where(
+   buyer_account.id==RetailOrder.user_id,
    or_(
-    User.retailer_id.in_(tenant_ids),
-    User.parent_user_id.in_(tenant_ids),
+    buyer_account.retailer_id.in_(tenant_ids),
+    buyer_account.parent_user_id.in_(tenant_ids),
    ),
   )
  )
@@ -1659,12 +1660,13 @@ def order_scope_filters(db,user):
 
  # Use the retailer snapshot for current orders. Only fall back to linked
  # customer/product/branch ownership when the order predates retailer snapshots.
+ buyer_account=aliased(User)
  buyer_belongs_to_tenant=exists(
-  select(User.id).where(
-   User.id==RetailOrder.user_id,
+  select(buyer_account.id).where(
+   buyer_account.id==RetailOrder.user_id,
    or_(
-    User.retailer_id.in_(tenant_ids),
-    User.parent_user_id.in_(tenant_ids),
+    buyer_account.retailer_id.in_(tenant_ids),
+    buyer_account.parent_user_id.in_(tenant_ids),
    ),
   )
  )
@@ -2428,12 +2430,13 @@ def order_scope_filters(db,user):
 
  # Use the retailer snapshot for current orders. Only fall back to linked
  # customer/product/branch ownership when the order predates retailer snapshots.
+ buyer_account=aliased(User)
  buyer_belongs_to_tenant=exists(
-  select(User.id).where(
-   User.id==RetailOrder.user_id,
+  select(buyer_account.id).where(
+   buyer_account.id==RetailOrder.user_id,
    or_(
-    User.retailer_id.in_(tenant_ids),
-    User.parent_user_id.in_(tenant_ids),
+    buyer_account.retailer_id.in_(tenant_ids),
+    buyer_account.parent_user_id.in_(tenant_ids),
    ),
   )
  )
@@ -3268,12 +3271,13 @@ def order_scope_filters(db,user):
 
  # Use the retailer snapshot for current orders. Only fall back to linked
  # customer/product/branch ownership when the order predates retailer snapshots.
+ buyer_account=aliased(User)
  buyer_belongs_to_tenant=exists(
-  select(User.id).where(
-   User.id==RetailOrder.user_id,
+  select(buyer_account.id).where(
+   buyer_account.id==RetailOrder.user_id,
    or_(
-    User.retailer_id.in_(tenant_ids),
-    User.parent_user_id.in_(tenant_ids),
+    buyer_account.retailer_id.in_(tenant_ids),
+    buyer_account.parent_user_id.in_(tenant_ids),
    ),
   )
  )
