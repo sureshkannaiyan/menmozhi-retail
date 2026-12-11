@@ -13,6 +13,7 @@ depends_on = None
 
 CATALOGUE_INDEXES = {
     "categories": ("slug",),
+    "branches": ("code",),
     "products": ("sku", "barcode"),
     "product_variants": ("sku", "barcode"),
 }
