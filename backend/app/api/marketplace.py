@@ -1,0 +1,230 @@
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
+import re, uuid
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import select, or_, and_
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.models import User, Tenant, Category
+from app.models.services import ServiceListing, ServiceBooking
+from app.api.deps import current_user, has_permission
+from app.services.tenancy import tenant_for_user, resolve_public_tenant
+
+router=APIRouter(prefix="/marketplace",tags=["marketplace"])
+
+CATALOGUE = {
+"products": {
+"Clothing & Fashion":["Men's clothing","Women's clothing","Kids' clothing","Ethnic wear","Western wear","Footwear","Bags & accessories"],
+"Jewellery & Watches":["Gold jewellery","Silver jewellery","Diamond jewellery","Imitation jewellery","Gemstones","Watches"],
+"Beauty & Personal Care":["Skincare","Makeup","Haircare","Fragrances","Personal care"],
+"Electronics":["Mobiles","Computers & laptops","Accessories","Home appliances","Cameras"],
+"Furniture":["Sofas","Beds","Dining tables","Chairs","Storage","Office furniture"],
+"Building Materials":["Plywood","Doors","Windows","Laminates","Tiles","Sanitaryware","Paints","Hardware"],
+"Home & Interiors":["Lighting","Home decor","Curtains","Mattresses","Modular kitchens","Wardrobes"],
+"Food & Grocery":["Groceries","Fruits & vegetables","Bakery","Snacks","Packaged foods","Beverages"],
+"Sports & Fitness":["Sportswear","Fitness equipment","Outdoor equipment"],
+"Automotive":["Car parts","Bike parts","Tyres","Accessories","Tools"],
+"Books & Stationery":["Books","School supplies","Office stationery"],
+"Healthcare Products":["Medical equipment","Wellness products","Mobility aids"],
+"Baby & Kids":["Toys","Baby care","Kids accessories"],
+"Pets":["Pet food","Pet accessories","Pet care products"]
+},
+"services": {
+"Home Services":["Carpentry","Plumbing","Electrical work","Painting","Cleaning","Pest control","Appliance repair","AC service"],
+"Construction & Renovation":["Civil works","Masonry","Roofing","Waterproofing","Renovation","Building contractors"],
+"Interiors & Home Design":["Interior design","Architectural design","Modular kitchen design","Wardrobe design","3D home visualisation","Furniture planning"],
+"Beauty & Wellness":["Beauty salon","Hair styling","Makeup artist","Bridal makeup","Spa","Massage","Nail care"],
+"Travel & Transport":["Travel agents","Tour packages","Cab booking","Airport transfers","Vehicle rental","Guided tours"],
+"Hotels & Hospitality":["Hotels","Resorts","Homestays","Serviced apartments","Banquet halls","Event venues"],
+"Food Services":["Restaurants","Catering","Cloud kitchens","Bakery orders","Tiffin services","Food delivery"],
+"Software & IT":["Software development","Website development","Mobile apps","IT consulting","Cloud services","Cybersecurity","Technical support"],
+"Healthcare":["Doctors","Clinics","Dental care","Diagnostics","Physiotherapy","Teleconsultation","Home nursing"],
+"Insurance & Finance":["Life insurance","Health insurance","Vehicle insurance","Business insurance","Financial planning","Tax consulting"],
+"Education & Training":["Home tutors","Coaching centres","Online courses","Skill training","Language training"],
+"Professional Services":["Legal services","Accounting","Auditing","Business consulting","HR services","Digital marketing"],
+"Events & Media":["Event planning","Photography","Videography","Decorators","DJ & entertainment"],
+"Automotive Services":["Car repair","Bike repair","Vehicle servicing","Car wash","Roadside assistance"],
+"Logistics & Moving":["Packers & movers","Courier","Freight","Local delivery","Storage"],
+"Agriculture":["Farm equipment rental","Agronomy consulting","Irrigation services","Landscaping"]
+}}
+
+class ServiceIn(BaseModel):
+    name: str = Field(min_length=2,max_length=220)
+    category_id: str | None = None
+    description: str | None = None
+    service_type: str = Field(default="appointment",pattern="^(appointment|request|on_demand|reservation)$")
+    pricing_mode: str = Field(default="fixed",pattern="^(fixed|hourly|starting_at|quote)$")
+    price: Decimal | None = Field(default=None,ge=0)
+    currency: str = Field(default="INR",min_length=3,max_length=3)
+    duration_minutes: int | None = Field(default=None,ge=5,le=1440)
+    location_mode: str = Field(default="at_provider",pattern="^(at_provider|customer_location|online|flexible)$")
+    location_text: str | None = None
+    contact_phone: str | None = None
+    images: list[str] = Field(default_factory=list)
+    availability: dict = Field(default_factory=dict)
+    booking_enabled: bool = True
+    vto_eligible: bool = False
+    status: str = Field(default="draft",pattern="^(draft|published|paused)$")
+
+class BookingIn(BaseModel):
+    starts_at: datetime
+    customer_note: str | None = None
+    service_address: str | None = None
+
+def slugify(value):
+    return re.sub(r"[^a-z0-9]+","-",value.lower()).strip("-")[:220] or "service"
+
+def tenant_scope(db,user,tenant_slug=None):
+    if user.role.code=="super_admin":
+        if not tenant_slug: raise HTTPException(400,"Select a retailer tenant.")
+        tenant=db.scalar(select(Tenant).where(Tenant.slug==tenant_slug.lower()))
+        if not tenant: raise HTTPException(404,"Tenant not found.")
+        return tenant
+    return tenant_for_user(db,user)
+
+def can_manage(db,user):
+    return user.role.code in ("admin","super_admin") or has_permission(db,user,"service.manage")
+
+def service_out(row):
+    return {"id":row.id,"tenant_id":row.tenant_id,"category_id":row.category_id,"name":row.name,"slug":row.slug,
+      "description":row.description,"service_type":row.service_type,"pricing_mode":row.pricing_mode,
+      "price":str(row.price) if row.price is not None else None,"currency":row.currency,
+      "duration_minutes":row.duration_minutes,"location_mode":row.location_mode,"location_text":row.location_text,
+      "contact_phone":row.contact_phone,"images":row.images or [],"availability":row.availability or {},
+      "booking_enabled":row.booking_enabled,"vto_eligible":row.vto_eligible,"status":row.status,
+      "share_path":f"/services/{row.tenant_id}/{row.slug}"}
+
+@router.get("/category-catalogue")
+def category_catalogue(listing_type:str="products"):
+    key="services" if listing_type in ("services","service") else "products"
+    return {"listing_type":key,"categories":[{"name":name,"slug":slugify(name),"subcategories":[{"name":sub,"slug":slugify(sub)} for sub in subs]} for name,subs in CATALOGUE[key].items()]}
+
+@router.post("/categories/import")
+def import_category(payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if not can_manage(db,user): raise HTTPException(403,"Category management permission required.")
+    listing_type=payload.get("listing_type","products")
+    if listing_type not in ("products","services"): raise HTTPException(400,"Invalid listing type.")
+    name=str(payload.get("name") or "").strip()
+    slug=slugify(str(payload.get("slug") or name))
+    if not name: raise HTTPException(400,"Category name is required.")
+    tenant=tenant_scope(db,user,payload.get("tenant_slug"))
+    existing=db.scalar(select(Category).where(Category.tenant_id==tenant.id,Category.slug==slug))
+    if existing: return {"id":existing.id,"name":existing.name,"slug":existing.slug,"already_exists":True}
+    row=Category(tenant_id=tenant.id,name=name,slug=slug,description=payload.get("description"),listing_type=listing_type,is_active=True)
+    db.add(row);db.commit();db.refresh(row)
+    return {"id":row.id,"name":row.name,"slug":row.slug,"listing_type":listing_type}
+
+@router.get("/services")
+def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
+    tenant=tenant_scope(db,user,tenant_slug)
+    rows=db.scalars(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id).order_by(ServiceListing.created_at.desc())).all()
+    return {"items":[service_out(x) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
+
+@router.post("/services")
+def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+    if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
+    tenant=tenant_scope(db,user,tenant_slug)
+    if data.category_id:
+        cat=db.get(Category,data.category_id)
+        if not cat or cat.tenant_id not in (None,tenant.id) or getattr(cat,"listing_type","products")!="services":
+            raise HTTPException(400,"Choose a service category belonging to this tenant.")
+    base=slugify(data.name); slug=base; n=2
+    while db.scalar(select(ServiceListing.id).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==slug)):
+        suffix=f"-{n}";slug=base[:220-len(suffix)]+suffix;n+=1
+    eligible=bool(data.vto_eligible and data.category_id and db.scalar(select(Category.name).where(Category.id==data.category_id)).lower() in ("interiors & home design",))
+    row=ServiceListing(tenant_id=tenant.id,provider_user_id=user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
+    db.add(row);db.commit();db.refresh(row)
+    return service_out(row)
+
+@router.patch("/services/{service_id}")
+def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
+    tenant=tenant_for_user(db,user) if user.role.code!="super_admin" else None
+    row=db.get(ServiceListing,service_id)
+    if not row or (tenant and row.tenant_id!=tenant.id): raise HTTPException(404,"Service not found.")
+    if user.role.code=="super_admin" and not tenant: 
+        raise HTTPException(400,"Use the selected tenant's service workspace.")
+    if data.category_id:
+        cat=db.get(Category,data.category_id)
+        if not cat or cat.tenant_id not in (None,row.tenant_id) or getattr(cat,"listing_type","products")!="services":
+            raise HTTPException(400,"Choose a service category belonging to this tenant.")
+    for key,value in data.model_dump().items(): setattr(row,key,value)
+    row.vto_eligible=bool(data.vto_eligible and data.category_id and (db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower()=="interiors & home design")
+    db.commit();db.refresh(row);return service_out(row)
+
+@router.get("/storefront/services")
+def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,db:Session=Depends(get_db)):
+    tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
+    query=select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.status=="published")
+    if category_id: query=query.where(ServiceListing.category_id==category_id)
+    if q: query=query.where(ServiceListing.name.ilike(f"%{q.strip()}%"))
+    rows=db.scalars(query.order_by(ServiceListing.created_at.desc())).all()
+    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x) for x in rows]}
+
+@router.get("/storefront/services/{service_slug}")
+def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,db:Session=Depends(get_db)):
+    tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
+    row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
+    if not row: raise HTTPException(404,"Service not found.")
+    return service_out(row)
+
+@router.post("/storefront/services/{service_id}/book")
+def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="customer": raise HTTPException(403,"Sign in with a customer account to book a service.")
+    row=db.get(ServiceListing,service_id)
+    if not row or row.status!="published" or not row.booking_enabled: raise HTTPException(404,"This service is not available for booking.")
+    start=data.starts_at
+    if start.tzinfo is None: raise HTTPException(400,"Booking time must include a timezone.")
+    start=start.astimezone(timezone.utc)
+    if start<datetime.now(timezone.utc)-timedelta(minutes=1): raise HTTPException(400,"Choose a future booking time.")
+    end=start+timedelta(minutes=row.duration_minutes or 60)
+    overlap=db.scalar(select(ServiceBooking.id).where(ServiceBooking.service_id==row.id,ServiceBooking.status.in_(("requested","confirmed")),ServiceBooking.starts_at<end,ServiceBooking.ends_at>start).limit(1))
+    if overlap: raise HTTPException(409,"That time is no longer available. Please choose another time.")
+    booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id,starts_at=start,ends_at=end,quoted_price=row.price,currency=row.currency,customer_note=data.customer_note,service_address=data.service_address)
+    db.add(booking);db.commit();db.refresh(booking)
+    return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name}
+
+@router.get("/bookings")
+def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+    if user.role.code=="customer":
+        filters=[ServiceBooking.customer_id==user.id]
+    else:
+        if not can_manage(db,user): raise HTTPException(403,"Booking access denied.")
+        tenant=tenant_scope(db,user,tenant_slug)
+        filters=[ServiceBooking.tenant_id==tenant.id]
+    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).join(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
+    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name,"customer_email":u.email,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
+
+@router.patch("/bookings/{booking_id}")
+def update_booking(booking_id:str,payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if not can_manage(db,user): raise HTTPException(403,"Booking management permission required.")
+    tenant=tenant_for_user(db,user) if user.role.code!="super_admin" else None
+    row=db.get(ServiceBooking,booking_id)
+    if not row or (tenant and row.tenant_id!=tenant.id): raise HTTPException(404,"Booking not found.")
+    status=str(payload.get("status") or "")
+    if status not in ("confirmed","rejected","completed","cancelled"): raise HTTPException(400,"Invalid booking status.")
+    row.status=status;db.commit()
+    return {"id":row.id,"status":row.status}
+
+@router.get("/share/{listing_type}/{listing_id}")
+def share_listing(listing_type:str,listing_id:str,request:Request,db:Session=Depends(get_db)):
+    if listing_type=="service":
+        row=db.get(ServiceListing,listing_id)
+        if not row or row.status!="published": raise HTTPException(404,"Listing not found.")
+        tenant=db.get(Tenant,row.tenant_id)
+        path=f"/services/{tenant.slug}/{row.slug}"
+        title=row.name
+    elif listing_type=="product":
+        from app.models.catalog import Product
+        row=db.get(Product,listing_id)
+        if not row or not row.is_published: raise HTTPException(404,"Listing not found.")
+        tenant=db.get(Tenant,row.tenant_id)
+        if not tenant: raise HTTPException(404,"Listing not found.")
+        path=f"/shop/{tenant.slug}?product_id={row.id}"
+        title=row.name
+    else: raise HTTPException(400,"Unsupported listing type.")
+    host=tenant.custom_domain or request.headers.get("host","").split(":")[0]
+    scheme="https" if request.url.scheme=="https" or tenant.custom_domain else request.url.scheme
+    return {"title":title,"url":f"{scheme}://{host}{path}","path":path}
