@@ -383,7 +383,7 @@ def storefront_admin_update_tenant(
     if user.role.code not in ("admin", "super_admin"):
         raise HTTPException(403, "Only the retailer owner or Super Admin can change the store URL and domain.")
     tenant = managed_tenant(db, user, tenant_slug)
-    if set(data) - {"slug", "display_name", "custom_domain"}:
+    if set(data) - {"slug", "display_name", "custom_domain", "status"}:
         raise HTTPException(400, "Unsupported tenant setting.")
     if "slug" in data:
         proposed = str(data.get("slug") or "").strip().lower()
@@ -395,6 +395,13 @@ def storefront_admin_update_tenant(
         if not name or len(name) > 160:
             raise HTTPException(400, "Store name must contain 1 to 160 characters.")
         tenant.display_name = name
+    if "status" in data:
+        if user.role.code != "super_admin":
+            raise HTTPException(403, "Only Super Admin can change tenant activation status.")
+        status = str(data.get("status") or "").strip().lower()
+        if status not in ("active", "suspended"):
+            raise HTTPException(400, "Tenant status must be active or suspended.")
+        tenant.status = status
     if "custom_domain" in data:
         domain = str(data.get("custom_domain") or "").strip().lower().rstrip(".") or None
         if domain and (len(domain) > 255 or not re.fullmatch(r"(?=.{4,255}$)[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\.[a-z]{2,}", domain)):
