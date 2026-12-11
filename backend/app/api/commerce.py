@@ -84,8 +84,11 @@ def order_dict(o,db):
   'created_at':refund.created_at,'processed_at':refund.processed_at
  } for refund,actor in refund_rows]
  processed_refund_total=sum((money(row['amount']) for row in refunds if row['status']=='processed'),Decimal('0.00'))
+ tenant=db.get(Tenant,o.tenant_id) if getattr(o,'tenant_id',None) else None
  return {
-  'id':o.id,'order_number':o.order_number,'status':o.status,'payment_status':o.payment_status,
+  'id':o.id,'order_number':o.order_number,'tenant_id':getattr(o,'tenant_id',None),
+  'store':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,
+  'status':o.status,'payment_status':o.payment_status,
   'payment_method':o.payment_method,'notes':o.notes,
   'buyer_gst_requested':bool(o.buyer_gst_requested),'buyer_gstin':o.buyer_gstin,'buyer_gst_name':o.buyer_gst_name,
   'refunds':refunds,'refund_total':str(processed_refund_total),
@@ -229,6 +232,21 @@ def ensure_invoice(db, order):
  SimpleDocTemplate(str(path),pagesize=A4,rightMargin=15*mm,leftMargin=15*mm,topMargin=15*mm,bottomMargin=15*mm).build(story)
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
+def cart_items_for_tenant(cart_rows,products_by_id,tenant_id):
+ selected=[]
+ for row in cart_rows:
+  product=products_by_id.get(row.product_id)
+  if not product or product.tenant_id!=tenant_id:
+   continue
+  if row.tenant_id not in (None,tenant_id):
+   raise HTTPException(409,'Cart ownership does not match the selected retailer store.')
+  row.tenant_id=tenant_id
+  selected.append(row)
+ if not selected:
+  raise HTTPException(400,'Your cart is empty for this retailer store.')
+ return selected
+
+
 def get_cart(db,user_id,tenant_id=None):
  rows=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user_id)).all()
  out=[]
@@ -246,7 +264,7 @@ def get_cart(db,user_id,tenant_id=None):
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   variant_stock_managed=bool(row.variant_id) and has_variant_inventory(db,p.id,row.variant_id)
   stock_variant_id=row.variant_id if variant_stock_managed else None
-  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True))
+  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id==p.tenant_id)
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
    Inventory.product_id==p.id,
    Inventory.variant_id==stock_variant_id,
@@ -483,22 +501,19 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  requested_slug=str(data.get('tenant_slug') or '').strip() or None
  requested_tenant=resolve_public_tenant(db,requested_slug) if requested_slug else None
  product_tenant_ids={p.tenant_id for p in all_products.values() if p and p.tenant_id}
- if len(product_tenant_ids)>1 and not requested_tenant:
-  raise HTTPException(409,'Your cart contains products from multiple stores. Open one retailer storefront and checkout that store separately.')
- tenant_id=requested_tenant.id if requested_tenant else (next(iter(product_tenant_ids)) if len(product_tenant_ids)==1 else None)
+ if requested_tenant:
+  tenant_id=requested_tenant.id
+ else:
+  if len(product_tenant_ids)>1:
+   raise HTTPException(409,'Your cart contains products from multiple stores. Open one retailer storefront and checkout that store separately.')
+  tenant_id=next(iter(product_tenant_ids)) if len(product_tenant_ids)==1 else None
  if not tenant_id:
   raise HTTPException(409,'This cart is not linked to a retailer store. Please add products from a retailer storefront again.')
  tenant=db.get(Tenant,tenant_id)
  if not tenant or tenant.status!='active': raise HTTPException(404,'Retailer store is unavailable.')
- if product_tenant_ids and product_tenant_ids!={tenant.id}:
-  raise HTTPException(409,'Cart contains products from a different retailer store.')
- cart=[]
- for ci in all_cart:
-  product=all_products[ci.product_id]
-  if product.tenant_id==tenant.id:
-   if ci.tenant_id is None: ci.tenant_id=tenant.id
-   cart.append(ci)
- if not cart: raise HTTPException(400,'Your cart is empty for this retailer store.')
+ if tenant.id not in product_tenant_ids:
+  raise HTTPException(409,'Your cart has no products from the selected retailer store.')
+ cart=cart_items_for_tenant(all_cart,all_products,tenant.id)
  cart_products={ci.product_id:all_products[ci.product_id] for ci in cart}
  seller_id=tenant.owner_user_id
  commerce=tenant_setting(db,tenant.id,'commerce_settings',{})
