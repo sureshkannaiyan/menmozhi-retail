@@ -72,6 +72,7 @@ export default function Register(){
     email:form.email.trim().toLowerCase(),
     phone:form.phone.trim(),
     confirm_password:confirmPassword,
+    tenant_slug:tenantSlug||undefined,
     captcha_id:captcha.challenge_id,
     captcha_answer:captchaAnswer.trim()
    };
