@@ -1,16 +1,22 @@
 import unittest
 from decimal import Decimal
+from datetime import date
+from types import SimpleNamespace
 
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 from starlette.requests import Request
 
 from app.api.storefront import storefront_categories, storefront_product, storefront_products
+from app.api.commerce import cart_items_for_tenant
+from app.api.routes import account_in_retailer_scope, build_account_list_query
+from app.api.analytics import tenant_order_filters, tenant_tryon_filters
+from app.services.order_notifications import order_business_profile
 from app.core.database import Base
-from app.models import Role, User, Tenant, Branch
+from app.models import Role, User, Tenant, TenantSetting, BusinessSetting, Branch, RetailOrder, TryOnJob
 from app.models.catalog import Category, Product, ProductVariant
 
 
@@ -158,6 +164,127 @@ class MultiTenantStorefrontIsolationTests(unittest.TestCase):
         with self.assertRaises(IntegrityError):
             self.db.flush()
         self.db.rollback()
+
+
+    def _add_customer(self):
+        role = self.db.get(Role, "role-customer")
+        if not role:
+            role = Role(id="role-customer", code="customer", name="Customer")
+            self.db.add(role)
+            self.db.flush()
+        customer = self.db.get(User, "customer-shared")
+        if not customer:
+            customer = User(
+                id="customer-shared", email="customer@example.test", full_name="Shared Customer",
+                password_hash="x", role_id=role.id, tenant_id=self.tenant_a.id,
+                retailer_id=self.owner_a.id, parent_user_id=self.owner_a.id,
+            )
+            self.db.add(customer)
+            self.db.flush()
+        return customer
+
+    def _add_order(self, order_id, customer, tenant, retailer):
+        order = RetailOrder(
+            id=order_id, order_number=f"MMZ-{order_id.upper()}",
+            user_id=customer.id, retailer_id=retailer.id, tenant_id=tenant.id,
+            status="confirmed", payment_status="paid", payment_method="cod",
+            address_snapshot={"recipient_name": customer.full_name},
+            subtotal=Decimal("500.00"), discount=Decimal("0.00"),
+            tax_amount=Decimal("25.00"), shipping_amount=Decimal("0.00"),
+            total=Decimal("525.00"), currency="INR", idempotency_key=f"idem-{order_id}",
+        )
+        self.db.add(order)
+        return order
+
+    def test_shared_customer_appears_in_each_retailer_directory_only_after_a_purchase(self):
+        customer = self._add_customer()
+        self.db.flush()
+        rows_before = self.db.scalars(build_account_list_query(self.db, self.owner_b)).all()
+        self.assertNotIn("customer-shared", {row.id for row in rows_before})
+
+        self._add_order("order-b-customer", customer, self.tenant_b, self.owner_b)
+        self.db.commit()
+        rows_b = self.db.scalars(build_account_list_query(self.db, self.owner_b)).all()
+        rows_a = self.db.scalars(build_account_list_query(self.db, self.owner_a)).all()
+
+        self.assertIn("customer-shared", {row.id for row in rows_b})
+        self.assertIn("customer-shared", {row.id for row in rows_a})
+        self.assertTrue(account_in_retailer_scope(self.db, self.owner_b, customer))
+        self.assertTrue(account_in_retailer_scope(self.db, self.owner_a, customer))
+
+    def test_tenant_order_report_filters_keep_each_store_separate(self):
+        customer = self._add_customer()
+        self._add_order("order-a-report", customer, self.tenant_a, self.owner_a)
+        self._add_order("order-b-report", customer, self.tenant_b, self.owner_b)
+        self.db.commit()
+
+        ids_a = set(self.db.scalars(select(RetailOrder.id).where(*tenant_order_filters(self.db, self.owner_a))).all())
+        ids_b = set(self.db.scalars(select(RetailOrder.id).where(*tenant_order_filters(self.db, self.owner_b))).all())
+
+        self.assertEqual(ids_a, {"order-a-report"})
+        self.assertEqual(ids_b, {"order-b-report"})
+
+    def test_tryon_report_follows_product_tenant_for_cross_store_customers(self):
+        customer = self._add_customer()
+        self.db.add_all([
+            TryOnJob(
+                id="tryon-product-b", shopper_id=customer.id, product_id=self.product_b.id,
+                status="succeeded", idempotency_key="tryon-b", customer_image_path="customer.jpg",
+                quota_date=date.today(),
+            ),
+            TryOnJob(
+                id="tryon-no-product-a", shopper_id=customer.id, product_id=None,
+                status="succeeded", idempotency_key="tryon-a", customer_image_path="customer.jpg",
+                quota_date=date.today(),
+            ),
+        ])
+        self.db.commit()
+
+        count_a = self.db.scalar(select(func.count()).select_from(TryOnJob).where(
+            TryOnJob.status=="succeeded", *tenant_tryon_filters(self.db, self.owner_a, date.min, date.max)
+        ))
+        count_b = self.db.scalar(select(func.count()).select_from(TryOnJob).where(
+            TryOnJob.status=="succeeded", *tenant_tryon_filters(self.db, self.owner_b, date.min, date.max)
+        ))
+
+        self.assertEqual(count_a, 1)
+        self.assertEqual(count_b, 1)
+
+    def test_multi_store_cart_checkout_selects_only_requested_tenant_rows(self):
+        rows = [
+            SimpleNamespace(product_id="product-a", tenant_id=None),
+            SimpleNamespace(product_id="product-b", tenant_id="tenant-b"),
+        ]
+        selected = cart_items_for_tenant(
+            rows, {"product-a": self.product_a, "product-b": self.product_b}, self.tenant_a.id,
+        )
+        self.assertEqual(selected, [rows[0]])
+        self.assertEqual(rows[0].tenant_id, self.tenant_a.id)
+        self.assertEqual(rows[1].tenant_id, self.tenant_b.id)
+
+    def test_cart_rows_with_conflicting_tenant_ownership_are_rejected(self):
+        rows = [SimpleNamespace(product_id="product-a", tenant_id=self.tenant_b.id)]
+        with self.assertRaises(HTTPException) as raised:
+            cart_items_for_tenant(rows, {"product-a": self.product_a}, self.tenant_a.id)
+        self.assertEqual(raised.exception.status_code, 409)
+
+    def test_order_notifications_use_only_the_ordering_tenant_business_profile(self):
+        self.db.add_all([
+            TenantSetting(
+                id="tenant-setting-a", tenant_id=self.tenant_a.id,
+                key="business_profile", value={"display_name": "Store A", "email": "a@example.test"},
+            ),
+            BusinessSetting(
+                id="global-profile", key="business_profile",
+                value={"display_name": "Global Store", "email": "global@example.test"},
+            ),
+        ])
+        self.db.commit()
+        order_a = SimpleNamespace(tenant_id=self.tenant_a.id, retailer_id=self.owner_a.id)
+        order_b = SimpleNamespace(tenant_id=self.tenant_b.id, retailer_id=self.owner_b.id)
+
+        self.assertEqual(order_business_profile(self.db, order_a)["email"], "a@example.test")
+        self.assertEqual(order_business_profile(self.db, order_b), {})
 
 
 if __name__ == "__main__":
