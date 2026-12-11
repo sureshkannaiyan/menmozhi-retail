@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 from fastapi import HTTPException
 
-from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx, order_scope_filters, resolve_checkout_retailer_id
+from app.api.commerce import record_order_activity, allocate_inventory_across_branches, make_orders_xlsx, order_scope_filters, resolve_checkout_retailer_id, orders_view_access
 from sqlalchemy import select
 from app.models import RetailOrder
 
@@ -242,6 +242,37 @@ class CommerceHistoryModelTests(unittest.TestCase):
         self.assertIn("status", CustomerIssue.__table__.columns)
         self.assertIn("priority", CustomerIssue.__table__.columns)
         self.assertIn("is_internal", CustomerIssueMessage.__table__.columns)
+
+
+    def test_retailer_and_staff_can_read_orders_without_optional_permission_override(self):
+        db = Mock()
+        for role_code in ("admin", "end_user"):
+            user = SimpleNamespace(role=SimpleNamespace(code=role_code))
+            self.assertIs(orders_view_access(user, db), user)
+        db.scalar.assert_not_called()
+
+    def test_legacy_staff_scope_includes_parent_retailers_canonical_tenant_id(self):
+        db = Mock()
+        db.get.return_value = SimpleNamespace(
+            id="retailer-account-id",
+            retailer_id="retailer-root-id",
+            role=SimpleNamespace(code="admin"),
+        )
+        db.scalars.return_value.all.return_value = []
+        staff = SimpleNamespace(
+            id="legacy-staff",
+            retailer_id=None,
+            parent_user_id="retailer-account-id",
+            role=SimpleNamespace(code="end_user"),
+        )
+
+        query = select(RetailOrder.id).where(*order_scope_filters(db, staff))
+        sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+
+        self.assertIn("retailer-account-id", sql)
+        self.assertIn("retailer-root-id", sql)
+        self.assertIn("retail_orders.retailer_id IN", sql)
+        self.assertNotIn("unrelated-retailer", sql)
 
 
 if __name__ == "__main__":
