@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.catalog import Product, ProductImage, ProductVariant, Category, Inventory
-from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting
+from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting, Role, AuditLog
+from app.core.security import hash_password, validate_password_strength
 from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
@@ -149,6 +150,9 @@ def storefront_admin_tenants(
             "status":tenant.status,
             "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
+            "owner_email":(db.get(User,tenant.owner_user_id).email if db.get(User,tenant.owner_user_id) else None),
+            "owner_name":(db.get(User,tenant.owner_user_id).full_name if db.get(User,tenant.owner_user_id) else None),
+            "created_at":tenant.created_at.isoformat() if tenant.created_at else None,
         }
         for tenant in tenants
     ]}
@@ -530,4 +534,99 @@ def commerce_admin_update_settings(
         "saved": True,
         "cod_enabled": bool(cfg.get("cod_enabled", settings.COD_ENABLED)),
         "shipping_fee": str(money(cfg.get("shipping_fee", settings.DEFAULT_SHIPPING_FEE))),
+    }
+
+
+@router.post("/admin/tenants", status_code=201)
+def storefront_create_tenant(
+    data: dict,
+    request: Request,
+    user: User = Depends(allow_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    """Create an isolated retailer tenant and its first retailer administrator."""
+    display_name = str(data.get("display_name") or "").strip()
+    owner_name = str(data.get("owner_name") or "").strip()
+    email = str(data.get("admin_email") or "").strip().lower()
+    phone = str(data.get("phone") or "").strip() or None
+    password = str(data.get("temporary_password") or "")
+    requested_slug = str(data.get("slug") or display_name).strip().lower()
+    custom_domain = str(data.get("custom_domain") or "").strip().lower().rstrip(".") or None
+
+    if len(display_name) < 2 or len(display_name) > 160:
+        raise HTTPException(400, "Retailer name must contain 2 to 160 characters.")
+    if len(owner_name) < 3 or len(owner_name) > 160:
+        raise HTTPException(400, "Administrator name must contain 3 to 160 characters.")
+    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+        raise HTTPException(400, "Enter a valid administrator email address.")
+    if db.scalar(select(User.id).where(User.email == email)):
+        raise HTTPException(409, "An account with this email already exists.")
+    if not validate_password_strength(password):
+        raise HTTPException(400, "Use at least 10 characters with uppercase, lowercase, number and symbol.")
+    slug_base = re.sub(r"[^a-z0-9]+", "-", requested_slug).strip("-")[:80].strip("-")
+    if not slug_base:
+        raise HTTPException(400, "Enter a valid store URL slug.")
+    slug = unique_tenant_slug(db, slug_base)
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", custom_domain)):
+        raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
+    if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain)):
+        raise HTTPException(409, "This custom domain is already assigned to another tenant.")
+
+    admin_role = db.scalar(select(Role).where(Role.code == "admin"))
+    if not admin_role:
+        raise HTTPException(500, "Retailer administrator role is not configured.")
+
+    owner = User(
+        email=email,
+        full_name=owner_name,
+        password_hash=hash_password(password),
+        role_id=admin_role.id,
+        phone=phone,
+        is_active=True,
+        is_verified=False,
+    )
+    db.add(owner)
+    db.flush()
+    tenant = Tenant(
+        owner_user_id=owner.id,
+        slug=slug,
+        display_name=display_name,
+        custom_domain=custom_domain,
+        status="active",
+    )
+    db.add(tenant)
+    db.flush()
+    owner.tenant_id = tenant.id
+    owner.retailer_id = owner.id
+
+    save_tenant_setting(db, tenant.id, "business_profile", {
+        "display_name": display_name,
+        "legal_name": display_name,
+        "email": email,
+        "phone": phone or "",
+        "currency": "INR",
+        "timezone": "Asia/Kolkata",
+    })
+    save_tenant_setting(db, tenant.id, "business_branding", {"primary_color": "#2456a6"})
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        action="tenant.create",
+        resource_type="tenant",
+        resource_id=tenant.id,
+        after_data={"display_name": display_name, "slug": slug, "owner_email": email, "custom_domain": custom_domain},
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "id": tenant.id,
+        "slug": tenant.slug,
+        "name": tenant.display_name,
+        "display_name": tenant.display_name,
+        "custom_domain": tenant.custom_domain,
+        "status": tenant.status,
+        "owner_email": owner.email,
+        "owner_name": owner.full_name,
+        "created_at": tenant.created_at.isoformat() if tenant.created_at else None,
+        "admin_verification_required": True,
+        "store_url": f"/shop/{tenant.slug}",
     }
