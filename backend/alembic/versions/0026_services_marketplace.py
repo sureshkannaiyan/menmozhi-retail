@@ -37,7 +37,7 @@ def upgrade():
     op.create_index("ix_service_listings_tenant_status","service_listings",["tenant_id","status"])
     op.create_table(
         "service_bookings",
-        sa.Column("id",sa.String(36),primary_key=True), sa.Column("booking_number",sa.String(40),nullable=False,unique=True),
+        sa.Column("id",sa.String(36),primary_key=True), sa.Column("booking_number",sa.String(40),nullable=False),
         sa.Column("tenant_id",sa.String(36),sa.ForeignKey("tenants.id",ondelete="CASCADE"),nullable=False),
         sa.Column("service_id",sa.String(36),sa.ForeignKey("service_listings.id",ondelete="CASCADE"),nullable=False),
         sa.Column("customer_id",sa.String(36),sa.ForeignKey("users.id",ondelete="CASCADE"),nullable=False),
