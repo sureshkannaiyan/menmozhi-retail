@@ -290,14 +290,14 @@ export default function KioskExperience({tenantSlug=null}){
   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
   localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
-  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
+  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
   setNotice(`${product.name} added to cart`);
  }
  function buyNow(){
   if(!selected||!available)return;
   if(needsVariant){setProductDetailsOpen(true);setNotice('Choose a product option before buying.');return}
   addToCart(selected,1);
-  window.setTimeout(()=>{window.location.href='/checkout'},80);
+  window.setTimeout(()=>{window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')},80);
  }
  function toggleWishlist(product=selected){
   if(!product)return;
@@ -497,7 +497,7 @@ export default function KioskExperience({tenantSlug=null}){
     </>:<div className="kiosk-physical-panel"><span><Camera size={23}/></span><small>IN-STORE CAPTURE</small><h2>Hold the garment in-frame</h2><p>Stand in front of the camera and hold the garment where it would be worn. The same camera photo captures you and the item.</p></div>}
     {notice&&<div className="kiosk-notice" onClick={()=>setNotice('')}>{notice} <b>×</b></div>}
     <div className="kiosk-allowance-mini"><span>{usage?.is_unlimited_daily?'Super Admin allowance':usage?.is_wallet_only?'Allocated AI credits':'Daily Try-On views'}</span><b>{usage?.is_unlimited_daily?'Unlimited':usage?.is_wallet_only?Number(usage?.available_views||0):usage?.remaining??'—'}</b><button type="button" onClick={()=>openTopup(source==='physical'?views.length:views.length*2,views.length)}><CreditCard size={13}/> Add credits</button></div>
-    <button type="button" className="kiosk-cart-shortcut" onClick={()=>window.location.href='/checkout'} disabled={cartCount===0}><ShoppingBag size={13}/><b>{cartCount} item{cartCount===1?'':'s'} in cart</b><span>Review cart →</span></button>
+    <button type="button" className="kiosk-cart-shortcut" onClick={()=>window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')} disabled={cartCount===0}><ShoppingBag size={13}/><b>{cartCount} item{cartCount===1?'':'s'} in cart</b><span>Review cart →</span></button>
     <div className="kiosk-history-mini"><div className="kiosk-history-heading"><b><History size={14}/> Recent Try-Ons</b><button type="button" onClick={loadHistory} disabled={historyBusy}><RefreshCw size={13}/></button></div>{historyItems.slice(0,3).map(item=><button type="button" key={item.job_id} onClick={()=>setJob(item)}><span>{item.product_name||'In-store garment'}</span><small>{item.status} · {new Date(item.created_at).toLocaleDateString('en-IN')}</small></button>)}{!historyItems.length&&<small>No recent Try-Ons</small>}</div>
    </aside>
   </div>
