@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 import re, uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -180,6 +181,19 @@ def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),d
     start=start.astimezone(timezone.utc)
     if start<datetime.now(timezone.utc)-timedelta(minutes=1): raise HTTPException(400,"Choose a future booking time.")
     end=start+timedelta(minutes=row.duration_minutes or 60)
+    availability=row.availability or {}
+    try:
+        local_start=start.astimezone(ZoneInfo(str(availability.get("timezone") or "Asia/Kolkata")))
+    except Exception:
+        raise HTTPException(400,"Service availability has an invalid timezone.")
+    allowed_days=availability.get("days")
+    if allowed_days and local_start.isoweekday() not in allowed_days:
+        raise HTTPException(400,"This service is not available on the selected day.")
+    local_clock=local_start.strftime("%H:%M")
+    opens=str(availability.get("start") or "00:00")
+    closes=str(availability.get("end") or "23:59")
+    if not opens<=local_clock<closes:
+        raise HTTPException(400,"Choose a time within the provider's available hours.")
     overlap=db.scalar(select(ServiceBooking.id).where(ServiceBooking.service_id==row.id,ServiceBooking.status.in_(("requested","confirmed")),ServiceBooking.starts_at<end,ServiceBooking.ends_at>start).limit(1))
     if overlap: raise HTTPException(409,"That time is no longer available. Please choose another time.")
     booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id,starts_at=start,ends_at=end,quoted_price=row.price,currency=row.currency,customer_note=data.customer_note,service_address=data.service_address)
