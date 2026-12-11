@@ -135,7 +135,7 @@ export default function Storefront({tenantSlug=null}){
   const next=existing?current.map(x=>x.key===line.key?{...x,quantity:x.quantity+n}:x):[...current,line];
   localStorage.setItem(cartStorageKey,JSON.stringify(next));
   setCart(next);
-  if(token)api.post('/commerce/cart/items',{product_id:p.id,variant_id:variant?.id||null,quantity:n}).catch(()=>{});
+  if(token)api.post('/commerce/cart/items',{product_id:p.id,variant_id:variant?.id||null,quantity:n,tenant_slug:tenantSlug}).catch(()=>{});
   window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'');
  }
  const featured=products.slice(0,4);
