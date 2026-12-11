@@ -850,7 +850,50 @@ def require_order_management(db,user):
   raise HTTPException(403,'Missing permission: orders.manage')
 
 
+def legacy_order_scope_filters(db,user):
+ if user.role.code=='super_admin':
+  return []
+ tenant_ids={
+  value for value in (
+   user.id if user.role.code=='admin' else None,
+   getattr(user,'retailer_id',None),
+   getattr(user,'parent_user_id',None),
+  ) if value
+ }
+ if user.role.code in ('end_user','staff','manager') and getattr(user,'parent_user_id',None):
+  parent_retailer=db.get(User,user.parent_user_id)
+  if parent_retailer and parent_retailer.role.code=='admin':
+   tenant_ids.update(value for value in (parent_retailer.id,getattr(parent_retailer,'retailer_id',None)) if value)
+ tenant_ids=sorted(tenant_ids)
+ if not tenant_ids:
+  return [RetailOrder.id=='__no_matching_order__']
+ buyer_account=aliased(User)
+ buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(buyer_account.retailer_id.in_(tenant_ids),buyer_account.parent_user_id.in_(tenant_ids)),
+ ))
+ product_belongs_to_tenant=exists(select(RetailOrderItem.id).join(
+  Product,Product.id==RetailOrderItem.product_id
+ ).where(RetailOrderItem.order_id==RetailOrder.id,Product.retailer_id.in_(tenant_ids)))
+ branch_belongs_to_tenant=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,Branch.retailer_id.in_(tenant_ids)))
+ reservation_branch_belongs_to_tenant=exists(select(OrderInventoryReservation.id)
+  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id)
+  .where(OrderInventoryReservation.order_id==RetailOrder.id,Branch.retailer_id.in_(tenant_ids)))
+ legacy_owned=and_(RetailOrder.retailer_id.is_(None),or_(
+  buyer_belongs_to_tenant,product_belongs_to_tenant,branch_belongs_to_tenant,reservation_branch_belongs_to_tenant))
+ filters=[or_(RetailOrder.retailer_id.in_(tenant_ids),legacy_owned)]
+ if user.role.code not in ('admin','super_admin'):
+  branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+  if branch_ids:
+   filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+ return filters
+
+
 def order_scope_filters(db,user):
+ if not hasattr(user,"tenant_id"):
+  return legacy_order_scope_filters(db,user)
  if user.role.code=='super_admin':
   return []
  tenant=tenant_for_user(db,user)
@@ -1678,6 +1721,8 @@ def require_order_management(db,user):
 
 
 def order_scope_filters(db,user):
+ if not hasattr(user,"tenant_id"):
+  return legacy_order_scope_filters(db,user)
  if user.role.code=='super_admin':
   return []
  tenant=tenant_for_user(db,user)
@@ -2434,6 +2479,8 @@ def require_order_management(db,user):
 
 
 def order_scope_filters(db,user):
+ if not hasattr(user,"tenant_id"):
+  return legacy_order_scope_filters(db,user)
  if user.role.code=='super_admin':
   return []
  tenant=tenant_for_user(db,user)
@@ -3261,6 +3308,8 @@ def require_order_management(db,user):
 
 
 def order_scope_filters(db,user):
+ if not hasattr(user,"tenant_id"):
+  return legacy_order_scope_filters(db,user)
  if user.role.code=='super_admin':
   return []
  tenant=tenant_for_user(db,user)
