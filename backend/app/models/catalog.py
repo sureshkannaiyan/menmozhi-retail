@@ -11,7 +11,7 @@ class Category(Base):
     __tablename__ = 'categories'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     parent_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id', ondelete='SET NULL'), index=True)
-    tenant_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
     name: Mapped[str] = mapped_column(String(120), index=True)
     slug: Mapped[str] = mapped_column(String(140), index=True)
     description: Mapped[str | None] = mapped_column(Text)
