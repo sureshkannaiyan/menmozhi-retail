@@ -69,7 +69,7 @@ def upgrade():
     # this revision safe for both upgrade paths.
     bind = op.get_bind()
     for table in ("users", "branches", "categories", "products", "product_variants", "retail_orders",
-                  "shopping_cart_items", "wishlist_items"):
+                  "shopping_cart_items", "wishlist_items", "commerce_activity_events", "tryon_jobs"):
         inspector = sa.inspect(bind)
         columns = {column["name"] for column in inspector.get_columns(table)}
         if "tenant_id" not in columns:
@@ -269,6 +269,33 @@ def upgrade():
         SET tenant_id = p.tenant_id
         FROM products AS p
         WHERE wi.product_id = p.id AND wi.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+
+    op.execute("""
+        UPDATE commerce_activity_events AS e
+        SET tenant_id = p.tenant_id
+        FROM products AS p
+        WHERE e.product_id = p.id AND e.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE commerce_activity_events AS e
+        SET tenant_id = o.tenant_id
+        FROM retail_orders AS o
+        WHERE e.tenant_id IS NULL
+          AND e.extra_data->>'order_id' = o.id
+          AND o.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE tryon_jobs AS j
+        SET tenant_id = p.tenant_id
+        FROM products AS p
+        WHERE j.product_id = p.id AND j.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE tryon_jobs AS j
+        SET tenant_id = u.tenant_id
+        FROM users AS u
+        WHERE j.shopper_id = u.id AND j.tenant_id IS NULL AND u.tenant_id IS NOT NULL
     """)
 
     # Preserve legacy single-storefront settings only when one retailer owns the
