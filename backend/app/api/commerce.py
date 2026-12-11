@@ -19,8 +19,9 @@ from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
 from app.services.realtime import redis_event_stream
+from app.services.tenancy import tenant_for_user, tenant_setting
 from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
-from app.models import (User, Role, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
+from app.models import (User, Role, Tenant, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage, UserBranchAccess)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
@@ -731,7 +732,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','end_user','manager','staff') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
@@ -745,29 +746,46 @@ def orders_view_access(user:User=Depends(current_user),db:Session=Depends(get_db
 
 @router.get('/admin/notifications/events')
 def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ if user.role.code=='super_admin':
+  topic='retail:notifications'
+ else:
+  tenant=tenant_for_user(db,user)
+  topic=f'retail:notifications:{tenant.id}'
  initial={'connected':True,'user_id':user.id}
  db.close()
- return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+ return StreamingResponse(redis_event_stream(topic,initial),media_type='text/event-stream',
   headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 @router.get('/admin/notifications')
 def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- q=select(OrderNotification)
+ q=select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id)
+ filters=order_scope_filters(db,user)
+ if filters:
+  q=q.where(*filters)
  if unread_only: q=q.where(OrderNotification.is_read.is_(False))
  rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
- unread=db.scalar(select(func.count()).select_from(OrderNotification).where(OrderNotification.is_read.is_(False))) or 0
+ unread_query=select(func.count(OrderNotification.id)).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(OrderNotification.is_read.is_(False))
+ if filters:
+  unread_query=unread_query.where(*filters)
+ unread=db.scalar(unread_query) or 0
  return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
 def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- n=db.get(OrderNotification,notification_id)
+ n=db.scalar(select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(
+  OrderNotification.id==notification_id,*order_scope_filters(db,user)
+ ))
  if not n: raise HTTPException(404,'Notification not found')
  n.is_read=True; db.commit()
  return {'id':n.id,'is_read':True}
 
 @router.post('/admin/notifications/read-all')
 def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
- db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
+ scoped_order_ids=select(RetailOrder.id).where(*order_scope_filters(db,user))
+ db.query(OrderNotification).filter(
+  OrderNotification.is_read.is_(False),
+  OrderNotification.order_id.in_(scoped_order_ids),
+ ).update({OrderNotification.is_read:True},synchronize_session=False)
  db.commit(); return {'ok':True}
 
 @router.get('/orders')
@@ -799,75 +817,44 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # A tenant can be referenced by its retailer account ID or its canonical retailer_id.
- tenant_ids={
-  value for value in (
-   user.id if user.role.code=='admin' else None,
-   getattr(user,'retailer_id',None),
-   getattr(user,'parent_user_id',None),
-  ) if value
- }
- # Legacy staff/manager accounts sometimes retain only parent_user_id. Expand
- # that parent to include the retailer's canonical tenant identifier.
- if user.role.code in ('end_user','staff','manager') and getattr(user,'parent_user_id',None):
-  parent_retailer=db.get(User,user.parent_user_id)
-  if parent_retailer and parent_retailer.role.code=='admin':
-   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
- tenant_ids=sorted(tenant_ids)
- if not tenant_ids:
-  return [RetailOrder.id=='__no_matching_order__']
-
- # Use the retailer snapshot for current orders. Only fall back to linked
- # customer/product/branch ownership when the order predates retailer snapshots.
+ tenant=tenant_for_user(db,user)
+ owner_id=tenant.owner_user_id
+ tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(
-  select(buyer_account.id).where(
-   buyer_account.id==RetailOrder.user_id,
-   or_(
-    buyer_account.retailer_id.in_(tenant_ids),
-    buyer_account.parent_user_id.in_(tenant_ids),
-   ),
-  )
- )
+ buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+ ))
  product_belongs_to_tenant=exists(
-  select(RetailOrderItem.id)
-  .join(Product,Product.id==RetailOrderItem.product_id)
-  .where(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
-   Product.retailer_id.in_(tenant_ids),
+   or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(
-  select(Branch.id).where(
-   Branch.id==RetailOrder.branch_id,
-   Branch.retailer_id.in_(tenant_ids),
-  )
- )
+ branch_belongs_to_tenant=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
+ ))
  reservation_branch_belongs_to_tenant=exists(
-  select(OrderInventoryReservation.id)
-  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
-  .join(Branch,Branch.id==Inventory.branch_id)
-  .where(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
-   Branch.retailer_id.in_(tenant_ids),
+   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_order_owned_by_tenant=and_(
-  RetailOrder.retailer_id.is_(None),
-  or_(
-   buyer_belongs_to_tenant,
-   product_belongs_to_tenant,
-   branch_belongs_to_tenant,
-   reservation_branch_belongs_to_tenant,
-  ),
- )
- filters=[or_(RetailOrder.retailer_id.in_(tenant_ids),legacy_order_owned_by_tenant)]
+ legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
+  RetailOrder.retailer_id==owner_id,
+  buyer_belongs_to_tenant,
+  product_belongs_to_tenant,
+  branch_belongs_to_tenant,
+  reservation_branch_belongs_to_tenant,
+ ))
+ filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 
 def order_is_in_scope(db,user,order_id):
@@ -1580,35 +1567,52 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','end_user','manager','staff') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
 @router.get('/admin/notifications/events')
 def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ if user.role.code=='super_admin':
+  topic='retail:notifications'
+ else:
+  tenant=tenant_for_user(db,user)
+  topic=f'retail:notifications:{tenant.id}'
  initial={'connected':True,'user_id':user.id}
  db.close()
- return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+ return StreamingResponse(redis_event_stream(topic,initial),media_type='text/event-stream',
   headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 @router.get('/admin/notifications')
 def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- q=select(OrderNotification)
+ q=select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id)
+ filters=order_scope_filters(db,user)
+ if filters:
+  q=q.where(*filters)
  if unread_only: q=q.where(OrderNotification.is_read.is_(False))
  rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
- unread=db.scalar(select(func.count()).select_from(OrderNotification).where(OrderNotification.is_read.is_(False))) or 0
+ unread_query=select(func.count(OrderNotification.id)).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(OrderNotification.is_read.is_(False))
+ if filters:
+  unread_query=unread_query.where(*filters)
+ unread=db.scalar(unread_query) or 0
  return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
 def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- n=db.get(OrderNotification,notification_id)
+ n=db.scalar(select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(
+  OrderNotification.id==notification_id,*order_scope_filters(db,user)
+ ))
  if not n: raise HTTPException(404,'Notification not found')
  n.is_read=True; db.commit()
  return {'id':n.id,'is_read':True}
 
 @router.post('/admin/notifications/read-all')
 def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
- db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
+ scoped_order_ids=select(RetailOrder.id).where(*order_scope_filters(db,user))
+ db.query(OrderNotification).filter(
+  OrderNotification.is_read.is_(False),
+  OrderNotification.order_id.in_(scoped_order_ids),
+ ).update({OrderNotification.is_read:True},synchronize_session=False)
  db.commit(); return {'ok':True}
 
 @router.get('/orders')
@@ -1640,75 +1644,44 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # A tenant can be referenced by its retailer account ID or its canonical retailer_id.
- tenant_ids={
-  value for value in (
-   user.id if user.role.code=='admin' else None,
-   getattr(user,'retailer_id',None),
-   getattr(user,'parent_user_id',None),
-  ) if value
- }
- # Legacy staff/manager accounts sometimes retain only parent_user_id. Expand
- # that parent to include the retailer's canonical tenant identifier.
- if user.role.code in ('end_user','staff','manager') and getattr(user,'parent_user_id',None):
-  parent_retailer=db.get(User,user.parent_user_id)
-  if parent_retailer and parent_retailer.role.code=='admin':
-   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
- tenant_ids=sorted(tenant_ids)
- if not tenant_ids:
-  return [RetailOrder.id=='__no_matching_order__']
-
- # Use the retailer snapshot for current orders. Only fall back to linked
- # customer/product/branch ownership when the order predates retailer snapshots.
+ tenant=tenant_for_user(db,user)
+ owner_id=tenant.owner_user_id
+ tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(
-  select(buyer_account.id).where(
-   buyer_account.id==RetailOrder.user_id,
-   or_(
-    buyer_account.retailer_id.in_(tenant_ids),
-    buyer_account.parent_user_id.in_(tenant_ids),
-   ),
-  )
- )
+ buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+ ))
  product_belongs_to_tenant=exists(
-  select(RetailOrderItem.id)
-  .join(Product,Product.id==RetailOrderItem.product_id)
-  .where(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
-   Product.retailer_id.in_(tenant_ids),
+   or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(
-  select(Branch.id).where(
-   Branch.id==RetailOrder.branch_id,
-   Branch.retailer_id.in_(tenant_ids),
-  )
- )
+ branch_belongs_to_tenant=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
+ ))
  reservation_branch_belongs_to_tenant=exists(
-  select(OrderInventoryReservation.id)
-  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
-  .join(Branch,Branch.id==Inventory.branch_id)
-  .where(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
-   Branch.retailer_id.in_(tenant_ids),
+   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_order_owned_by_tenant=and_(
-  RetailOrder.retailer_id.is_(None),
-  or_(
-   buyer_belongs_to_tenant,
-   product_belongs_to_tenant,
-   branch_belongs_to_tenant,
-   reservation_branch_belongs_to_tenant,
-  ),
- )
- filters=[or_(RetailOrder.retailer_id.in_(tenant_ids),legacy_order_owned_by_tenant)]
+ legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
+  RetailOrder.retailer_id==owner_id,
+  buyer_belongs_to_tenant,
+  product_belongs_to_tenant,
+  branch_belongs_to_tenant,
+  reservation_branch_belongs_to_tenant,
+ ))
+ filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 
 def order_is_in_scope(db,user,order_id):
@@ -2350,35 +2323,52 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','end_user','manager','staff') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
 @router.get('/admin/notifications/events')
 def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ if user.role.code=='super_admin':
+  topic='retail:notifications'
+ else:
+  tenant=tenant_for_user(db,user)
+  topic=f'retail:notifications:{tenant.id}'
  initial={'connected':True,'user_id':user.id}
  db.close()
- return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+ return StreamingResponse(redis_event_stream(topic,initial),media_type='text/event-stream',
   headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 @router.get('/admin/notifications')
 def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- q=select(OrderNotification)
+ q=select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id)
+ filters=order_scope_filters(db,user)
+ if filters:
+  q=q.where(*filters)
  if unread_only: q=q.where(OrderNotification.is_read.is_(False))
  rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
- unread=db.scalar(select(func.count()).select_from(OrderNotification).where(OrderNotification.is_read.is_(False))) or 0
+ unread_query=select(func.count(OrderNotification.id)).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(OrderNotification.is_read.is_(False))
+ if filters:
+  unread_query=unread_query.where(*filters)
+ unread=db.scalar(unread_query) or 0
  return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
 def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- n=db.get(OrderNotification,notification_id)
+ n=db.scalar(select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(
+  OrderNotification.id==notification_id,*order_scope_filters(db,user)
+ ))
  if not n: raise HTTPException(404,'Notification not found')
  n.is_read=True; db.commit()
  return {'id':n.id,'is_read':True}
 
 @router.post('/admin/notifications/read-all')
 def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
- db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
+ scoped_order_ids=select(RetailOrder.id).where(*order_scope_filters(db,user))
+ db.query(OrderNotification).filter(
+  OrderNotification.is_read.is_(False),
+  OrderNotification.order_id.in_(scoped_order_ids),
+ ).update({OrderNotification.is_read:True},synchronize_session=False)
  db.commit(); return {'ok':True}
 
 @router.get('/orders')
@@ -2410,75 +2400,44 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # A tenant can be referenced by its retailer account ID or its canonical retailer_id.
- tenant_ids={
-  value for value in (
-   user.id if user.role.code=='admin' else None,
-   getattr(user,'retailer_id',None),
-   getattr(user,'parent_user_id',None),
-  ) if value
- }
- # Legacy staff/manager accounts sometimes retain only parent_user_id. Expand
- # that parent to include the retailer's canonical tenant identifier.
- if user.role.code in ('end_user','staff','manager') and getattr(user,'parent_user_id',None):
-  parent_retailer=db.get(User,user.parent_user_id)
-  if parent_retailer and parent_retailer.role.code=='admin':
-   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
- tenant_ids=sorted(tenant_ids)
- if not tenant_ids:
-  return [RetailOrder.id=='__no_matching_order__']
-
- # Use the retailer snapshot for current orders. Only fall back to linked
- # customer/product/branch ownership when the order predates retailer snapshots.
+ tenant=tenant_for_user(db,user)
+ owner_id=tenant.owner_user_id
+ tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(
-  select(buyer_account.id).where(
-   buyer_account.id==RetailOrder.user_id,
-   or_(
-    buyer_account.retailer_id.in_(tenant_ids),
-    buyer_account.parent_user_id.in_(tenant_ids),
-   ),
-  )
- )
+ buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+ ))
  product_belongs_to_tenant=exists(
-  select(RetailOrderItem.id)
-  .join(Product,Product.id==RetailOrderItem.product_id)
-  .where(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
-   Product.retailer_id.in_(tenant_ids),
+   or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(
-  select(Branch.id).where(
-   Branch.id==RetailOrder.branch_id,
-   Branch.retailer_id.in_(tenant_ids),
-  )
- )
+ branch_belongs_to_tenant=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
+ ))
  reservation_branch_belongs_to_tenant=exists(
-  select(OrderInventoryReservation.id)
-  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
-  .join(Branch,Branch.id==Inventory.branch_id)
-  .where(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
-   Branch.retailer_id.in_(tenant_ids),
+   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_order_owned_by_tenant=and_(
-  RetailOrder.retailer_id.is_(None),
-  or_(
-   buyer_belongs_to_tenant,
-   product_belongs_to_tenant,
-   branch_belongs_to_tenant,
-   reservation_branch_belongs_to_tenant,
-  ),
- )
- filters=[or_(RetailOrder.retailer_id.in_(tenant_ids),legacy_order_owned_by_tenant)]
+ legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
+  RetailOrder.retailer_id==owner_id,
+  buyer_belongs_to_tenant,
+  product_belongs_to_tenant,
+  branch_belongs_to_tenant,
+  reservation_branch_belongs_to_tenant,
+ ))
+ filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 
 def order_is_in_scope(db,user,order_id):
@@ -3191,35 +3150,52 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  return {'received':True,'ignored':True,'event':event_type}
 
 def notification_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
- if user.role.code in ('admin','super_admin','manager','staff') or has_permission(db,user,'orders.view'):
+ if user.role.code in ('admin','super_admin','end_user','manager','staff') or has_permission(db,user,'orders.view'):
   return user
  raise HTTPException(403,'Missing permission: orders.view')
 
 @router.get('/admin/notifications/events')
 def notification_events(user:User=Depends(notification_access),db:Session=Depends(get_db)):
+ if user.role.code=='super_admin':
+  topic='retail:notifications'
+ else:
+  tenant=tenant_for_user(db,user)
+  topic=f'retail:notifications:{tenant.id}'
  initial={'connected':True,'user_id':user.id}
  db.close()
- return StreamingResponse(redis_event_stream('retail:notifications',initial),media_type='text/event-stream',
+ return StreamingResponse(redis_event_stream(topic,initial),media_type='text/event-stream',
   headers={'Cache-Control':'no-cache, no-transform','X-Accel-Buffering':'no','Connection':'keep-alive'})
 
 @router.get('/admin/notifications')
 def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- q=select(OrderNotification)
+ q=select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id)
+ filters=order_scope_filters(db,user)
+ if filters:
+  q=q.where(*filters)
  if unread_only: q=q.where(OrderNotification.is_read.is_(False))
  rows=db.scalars(q.order_by(OrderNotification.created_at.desc()).limit(min(max(limit,1),100))).all()
- unread=db.scalar(select(func.count()).select_from(OrderNotification).where(OrderNotification.is_read.is_(False))) or 0
+ unread_query=select(func.count(OrderNotification.id)).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(OrderNotification.is_read.is_(False))
+ if filters:
+  unread_query=unread_query.where(*filters)
+ unread=db.scalar(unread_query) or 0
  return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
 def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
- n=db.get(OrderNotification,notification_id)
+ n=db.scalar(select(OrderNotification).join(RetailOrder,RetailOrder.id==OrderNotification.order_id).where(
+  OrderNotification.id==notification_id,*order_scope_filters(db,user)
+ ))
  if not n: raise HTTPException(404,'Notification not found')
  n.is_read=True; db.commit()
  return {'id':n.id,'is_read':True}
 
 @router.post('/admin/notifications/read-all')
 def mark_all_notifications_read(user:User=Depends(notification_access),db:Session=Depends(get_db)):
- db.query(OrderNotification).filter(OrderNotification.is_read.is_(False)).update({OrderNotification.is_read:True},synchronize_session=False)
+ scoped_order_ids=select(RetailOrder.id).where(*order_scope_filters(db,user))
+ db.query(OrderNotification).filter(
+  OrderNotification.is_read.is_(False),
+  OrderNotification.order_id.in_(scoped_order_ids),
+ ).update({OrderNotification.is_read:True},synchronize_session=False)
  db.commit(); return {'ok':True}
 
 @router.get('/orders')
@@ -3251,75 +3227,44 @@ def require_order_management(db,user):
 def order_scope_filters(db,user):
  if user.role.code=='super_admin':
   return []
- # A tenant can be referenced by its retailer account ID or its canonical retailer_id.
- tenant_ids={
-  value for value in (
-   user.id if user.role.code=='admin' else None,
-   getattr(user,'retailer_id',None),
-   getattr(user,'parent_user_id',None),
-  ) if value
- }
- # Legacy staff/manager accounts sometimes retain only parent_user_id. Expand
- # that parent to include the retailer's canonical tenant identifier.
- if user.role.code in ('end_user','staff','manager') and getattr(user,'parent_user_id',None):
-  parent_retailer=db.get(User,user.parent_user_id)
-  if parent_retailer and parent_retailer.role.code=='admin':
-   tenant_ids.update(value for value in (parent_retailer.id,parent_retailer.retailer_id) if value)
- tenant_ids=sorted(tenant_ids)
- if not tenant_ids:
-  return [RetailOrder.id=='__no_matching_order__']
-
- # Use the retailer snapshot for current orders. Only fall back to linked
- # customer/product/branch ownership when the order predates retailer snapshots.
+ tenant=tenant_for_user(db,user)
+ owner_id=tenant.owner_user_id
+ tenant_id=tenant.id
  buyer_account=aliased(User)
- buyer_belongs_to_tenant=exists(
-  select(buyer_account.id).where(
-   buyer_account.id==RetailOrder.user_id,
-   or_(
-    buyer_account.retailer_id.in_(tenant_ids),
-    buyer_account.parent_user_id.in_(tenant_ids),
-   ),
-  )
- )
+ buyer_belongs_to_tenant=exists(select(buyer_account.id).where(
+  buyer_account.id==RetailOrder.user_id,
+  or_(buyer_account.retailer_id==owner_id,buyer_account.parent_user_id==owner_id),
+ ))
  product_belongs_to_tenant=exists(
-  select(RetailOrderItem.id)
-  .join(Product,Product.id==RetailOrderItem.product_id)
-  .where(
+  select(RetailOrderItem.id).join(Product,Product.id==RetailOrderItem.product_id).where(
    RetailOrderItem.order_id==RetailOrder.id,
-   Product.retailer_id.in_(tenant_ids),
+   or_(Product.tenant_id==tenant_id,Product.retailer_id==owner_id),
   )
  )
- branch_belongs_to_tenant=exists(
-  select(Branch.id).where(
-   Branch.id==RetailOrder.branch_id,
-   Branch.retailer_id.in_(tenant_ids),
-  )
- )
+ branch_belongs_to_tenant=exists(select(Branch.id).where(
+  Branch.id==RetailOrder.branch_id,
+  or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
+ ))
  reservation_branch_belongs_to_tenant=exists(
-  select(OrderInventoryReservation.id)
-  .join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
-  .join(Branch,Branch.id==Inventory.branch_id)
-  .where(
+  select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+  .join(Branch,Branch.id==Inventory.branch_id).where(
    OrderInventoryReservation.order_id==RetailOrder.id,
-   Branch.retailer_id.in_(tenant_ids),
+   or_(Branch.tenant_id==tenant_id,Branch.retailer_id==owner_id),
   )
  )
- legacy_order_owned_by_tenant=and_(
-  RetailOrder.retailer_id.is_(None),
-  or_(
-   buyer_belongs_to_tenant,
-   product_belongs_to_tenant,
-   branch_belongs_to_tenant,
-   reservation_branch_belongs_to_tenant,
-  ),
- )
- filters=[or_(RetailOrder.retailer_id.in_(tenant_ids),legacy_order_owned_by_tenant)]
+ legacy_owned=and_(RetailOrder.tenant_id.is_(None),or_(
+  RetailOrder.retailer_id==owner_id,
+  buyer_belongs_to_tenant,
+  product_belongs_to_tenant,
+  branch_belongs_to_tenant,
+  reservation_branch_belongs_to_tenant,
+ ))
+ filters=[or_(RetailOrder.tenant_id==tenant_id,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
    filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
  return filters
-
 
 
 def order_is_in_scope(db,user,order_id):
