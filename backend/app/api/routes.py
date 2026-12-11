@@ -563,12 +563,15 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     elif parent_tenant:
         new.retailer_id=parent_tenant.owner_user_id
         new.tenant_id=parent_tenant.id
-    elif user.role.code == "super_admin" and branches:
-        branch_tenants={row.tenant_id for row in branches if row.tenant_id}
-        if len(branch_tenants)==1:
-            new.tenant_id=next(iter(branch_tenants))
-            tenant=db.get(Tenant,new.tenant_id)
-            if tenant: new.retailer_id=tenant.owner_user_id
+    elif user.role.code == "super_admin" and data.role_code == "end_user":
+        branch_tenants={row.tenant_id for row in branches}
+        if len(branch_tenants)!=1 or None in branch_tenants:
+            raise HTTPException(400,"Staff branches must belong to exactly one retailer tenant.")
+        new.tenant_id=next(iter(branch_tenants))
+        tenant=db.get(Tenant,new.tenant_id)
+        if not tenant or tenant.status!="active":
+            raise HTTPException(400,"Select branches from an active retailer tenant.")
+        new.retailer_id=tenant.owner_user_id
     for b in branches: db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
     valid_permissions=set(db.scalars(select(Permission.code).where(Permission.code.in_(data.permission_codes))).all()) if data.permission_codes else set()
     if valid_permissions != set(data.permission_codes): raise HTTPException(400,'One or more permissions are invalid')
@@ -743,17 +746,10 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         role=db.scalar(select(Role).where(Role.code==next_role))
         if not role:
             raise HTTPException(400,'Invalid account type')
+        if db.get(Tenant,target.id) and next_role!='admin':
+            raise HTTPException(409,'This account owns a retailer tenant. Suspend or transfer the tenant before changing its role.')
         if next_role=='admin' and target.role.code!='admin':
-            if db.get(Tenant,target.id):
-                raise HTTPException(409,'This account already owns a retailer tenant')
-            tenant=Tenant(
-                id=target.id,owner_user_id=target.id,
-                slug=unique_tenant_slug(db,target.full_name or target.email.split('@',1)[0]),
-                display_name=(target.full_name or target.email)[:160],status='active'
-            )
-            db.add(tenant)
-            target.retailer_id=target.id
-            target.tenant_id=tenant.id
+            raise HTTPException(409,'Create a new retailer account instead of converting an existing account.')
         target.role=role
     for key in ('address_line1','address_line2','city','state','pincode','country'):
         if key in payload:
@@ -778,6 +774,19 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
             for branch in found:
                 if branch.tenant_id is None:
                     branch.tenant_id=tenant.id
+        elif target.role.code in ('end_user','staff','manager') and target.tenant_id:
+            found=[branch for branch in found if branch.tenant_id==target.tenant_id]
+            if len(found)!=len(set(ids)):
+                raise HTTPException(400,'Staff branch assignments must stay within their retailer tenant')
+        elif target.role.code in ('end_user','staff','manager') and found:
+            branch_tenants={branch.tenant_id for branch in found}
+            if len(branch_tenants)!=1 or None in branch_tenants:
+                raise HTTPException(400,'Staff must be assigned to branches from exactly one retailer tenant')
+            target.tenant_id=next(iter(branch_tenants))
+            tenant=db.get(Tenant,target.tenant_id)
+            if not tenant or tenant.status!='active':
+                raise HTTPException(400,'Staff must be assigned to an active retailer tenant')
+            target.retailer_id=tenant.owner_user_id
         if len(found)!=len(set(ids)):
             raise HTTPException(400,'One or more branches are invalid')
         for old in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all():
