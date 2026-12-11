@@ -8,16 +8,16 @@ import HomePage from './HomePage';
 import ProductReviews, {ProductReviewSummary} from './ProductReviews';
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
 const image=productImageUrl;
-export default function Storefront(){
+export default function Storefront({tenantSlug=null}){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user); const customerView=!currentUser||currentUser?.role==='customer';
  const [config,setConfig]=useState({}),[categories,setCategories]=useState([]),[branches,setBranches]=useState([]),[products,setProducts]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[sort,setSort]=useState('newest'),[branch,setBranch]=useState(''),[stock,setStock]=useState(''),[selected,setSelected]=useState(null),[selectedVariant,setSelectedVariant]=useState(null),[activeImage,setActiveImage]=useState(0),[qty,setQty]=useState(1),[quantityConfirm,setQuantityConfirm]=useState(null),[confirmedQuantity,setConfirmedQuantity]=useState(null),[zoom,setZoom]=useState(1),[cart,setCart]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')),[wishlist,setWishlist]=useState(()=>JSON.parse(localStorage.getItem('menmozhi_shop_wishlist')||'[]')),[cartOpen,setCartOpen]=useState(false),[loading,setLoading]=useState(true),[loadingMore,setLoadingMore]=useState(false),[notice,setNotice]=useState(''); const loadMoreRef=useRef(null),detailHistoryActiveRef=useRef(false),productListScrollRef=useRef(0),closeListAtTopRef=useRef(false),loadSequenceRef=useRef(0);
- useEffect(()=>{Promise.all([api.get('/storefront/config'),api.get('/storefront/categories'),api.get('/storefront/branches')]).then(([a,b,c])=>{setConfig(a.data);setCategories(b.data);setBranches(c.data)}).catch(()=>{});if(token){api.get('/commerce/wishlist').then(r=>setWishlist(r.data.product_ids)).catch(()=>{});}},[token]);
+ useEffect(()=>{Promise.all([api.get('/storefront/config',{params:storefrontParams}),api.get('/storefront/categories',{params:storefrontParams}),api.get('/storefront/branches',{params:storefrontParams})]).then(([a,b,c])=>{setConfig(a.data);setCategories(b.data);setBranches(c.data)}).catch(()=>{});if(token){api.get('/commerce/wishlist').then(r=>setWishlist(r.data.product_ids)).catch(()=>{});}},[token,tenantSlug]);
  async function load(){
   const requestId=++loadSequenceRef.current;
   if(page===1)setLoading(true);else setLoadingMore(true);
   try{
    const {data}=await api.get('/storefront/products',{params:{
-    q:query||undefined,category_id:category||undefined,sort,branch_id:branch||undefined,
+    tenant_slug:tenantSlug||undefined,q:query||undefined,category_id:category||undefined,sort,branch_id:branch||undefined,
     stock:stock||undefined,page,page_size:pageSize
    }});
    if(requestId!==loadSequenceRef.current)return;
@@ -115,7 +115,7 @@ export default function Storefront(){
   }
   setQty(1);setZoom(1);setActiveImage(0);setSelectedVariant(null);setSelected(p);
   try{
-   const {data}=await api.get(`/storefront/products/${p.id}`,{params:{branch_id:branch||undefined}});
+   const {data}=await api.get(`/storefront/products/${p.id}`,{params:{tenant_slug:tenantSlug||undefined,branch_id:branch||undefined}});
    setSelected(data);
    const variants=data.variants||[];
    const hasSizes=variants.some(v=>v.attributes?.size||v.attributes?.size_label);
