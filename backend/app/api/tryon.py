@@ -6,7 +6,7 @@ import uuid, hashlib, secrets, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, or_
 from sqlalchemy.orm import Session
 from redis import Redis
 from rq import Queue
@@ -525,12 +525,16 @@ def tryon_history(
     is_retail_admin=user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"orders.view")
     filters=list(date_filters)
     if user.role.code=="super_admin":
-        # Super Admin sees only their own fittings; their history is never exposed
-        # through a shared retailer history listing.
-        filters.append(TryOnJob.shopper_id==user.id)
+        # Platform administrators can review all tenant histories.
+        pass
     elif is_retail_admin:
-        super_admin_ids=select(User.id).join(Role,User.role_id==Role.id).where(Role.code=="super_admin")
-        filters.append(TryOnJob.shopper_id.notin_(super_admin_ids))
+        tenant=tenant_for_user(db,user)
+        tenant_user_ids=select(User.id).where(User.tenant_id==tenant.id)
+        tenant_product_ids=select(Product.id).where(Product.tenant_id==tenant.id)
+        filters.append(or_(
+            TryOnJob.shopper_id.in_(tenant_user_ids),
+            TryOnJob.product_id.in_(tenant_product_ids),
+        ))
     else:
         filters.append(TryOnJob.shopper_id==user.id)
     count_query=select(func.count(TryOnJob.id)).where(*filters)
@@ -546,7 +550,7 @@ def tryon_history(
         item={
             "job_id":job.id,
             "status":job.status,
-            "product_name":product.name if product else "In-store garment",
+            "product_name":product.name if product else "In-store garment",\n            "tenant_id":product.tenant_id if product else getattr(shopper,"tenant_id",None),
             "selected_views":job.selected_views or ["front"],
             "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
             "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),
