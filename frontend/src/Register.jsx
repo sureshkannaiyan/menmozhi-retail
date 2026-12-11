@@ -11,6 +11,7 @@ const passwordRules=[
 ];
 
 export default function Register(){
+ const tenantSlug=new URLSearchParams(window.location.search).get('tenant')||'';
  const [form,setForm]=useState({full_name:'',email:'',phone:'',password:'',ai_photo_processing_consent:true,photo_server_storage_consent:true});
  const [confirmPassword,setConfirmPassword]=useState('');
  const [code,setCode]=useState('');
