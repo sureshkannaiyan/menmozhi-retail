@@ -11,7 +11,7 @@ from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting
 from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
-from app.api.catalog import vto_category_allowed
+from app.services.vto_eligibility import vto_category_allowed
 from app.services.tenancy import (
     tenant_for_user,
     resolve_public_tenant,
