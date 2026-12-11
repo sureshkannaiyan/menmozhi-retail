@@ -92,6 +92,56 @@ def upgrade():
         if index_name not in index_names:
             op.create_index(index_name, table, ["tenant_id"])
 
+    # Replace installation-wide unique indexes with tenant-scoped indexes.
+    # The migration preserves a separate global namespace for rows with tenant_id NULL.
+    index_specs = (
+        ("categories", "slug", "ix_categories_slug", (
+            ("uq_categories_tenant_slug", ["tenant_id", "slug"], "tenant_id IS NOT NULL"),
+            ("uq_categories_global_slug", ["slug"], "tenant_id IS NULL"),
+        )),
+        ("products", "sku", "ix_products_sku", (
+            ("uq_products_tenant_sku", ["tenant_id", "sku"], "tenant_id IS NOT NULL"),
+            ("uq_products_global_sku", ["sku"], "tenant_id IS NULL"),
+        )),
+        ("products", "barcode", "ix_products_barcode", (
+            ("uq_products_tenant_barcode", ["tenant_id", "barcode"], "tenant_id IS NOT NULL AND barcode IS NOT NULL"),
+            ("uq_products_global_barcode", ["barcode"], "tenant_id IS NULL AND barcode IS NOT NULL"),
+        )),
+        ("product_variants", "sku", "ix_product_variants_sku", (
+            ("uq_product_variants_tenant_sku", ["tenant_id", "sku"], "tenant_id IS NOT NULL"),
+            ("uq_product_variants_global_sku", ["sku"], "tenant_id IS NULL"),
+        )),
+        ("product_variants", "barcode", "ix_product_variants_barcode", (
+            ("uq_product_variants_tenant_barcode", ["tenant_id", "barcode"], "tenant_id IS NOT NULL AND barcode IS NOT NULL"),
+            ("uq_product_variants_global_barcode", ["barcode"], "tenant_id IS NULL AND barcode IS NOT NULL"),
+        )),
+        ("branches", "code", "ix_branches_code", (
+            ("uq_branches_tenant_code", ["tenant_id", "code"], "tenant_id IS NOT NULL"),
+            ("uq_branches_global_code", ["code"], "tenant_id IS NULL"),
+        )),
+    )
+    for table, column, legacy_index, scoped_indexes in index_specs:
+        inspector = sa.inspect(bind)
+        indexes = {item["name"]: item for item in inspector.get_indexes(table)}
+        legacy = indexes.get(legacy_index)
+        if legacy and legacy.get("unique"):
+            op.drop_index(legacy_index, table_name=table)
+            indexes.pop(legacy_index, None)
+        if legacy_index not in indexes:
+            op.create_index(legacy_index, table, [column], unique=False)
+        for index_name, columns, predicate in scoped_indexes:
+            inspector = sa.inspect(bind)
+            present = {item["name"] for item in inspector.get_indexes(table)}
+            if index_name not in present:
+                op.create_index(
+                    index_name,
+                    table,
+                    columns,
+                    unique=True,
+                    postgresql_where=sa.text(predicate),
+                    sqlite_where=sa.text(predicate),
+                )
+
     bind = op.get_bind()
     retailers = bind.execute(sa.text("""
         SELECT u.id, u.full_name, u.email
