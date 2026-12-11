@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, JSON, Numeric, Integer, UniqueConstraint, Index
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, JSON, Numeric, Integer, UniqueConstraint, Index, text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -13,17 +13,23 @@ class Category(Base):
     parent_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id', ondelete='SET NULL'), index=True)
     tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
     name: Mapped[str] = mapped_column(String(120), index=True)
-    slug: Mapped[str] = mapped_column(String(140), unique=True, index=True)
+    slug: Mapped[str] = mapped_column(String(140), index=True)
     description: Mapped[str | None] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("uq_categories_tenant_slug", "tenant_id", "slug", unique=True,
+              postgresql_where=text("tenant_id IS NOT NULL"), sqlite_where=text("tenant_id IS NOT NULL")),
+        Index("uq_categories_global_slug", "slug", unique=True,
+              postgresql_where=text("tenant_id IS NULL"), sqlite_where=text("tenant_id IS NULL")),
+    )
 
 class Product(Base):
     __tablename__ = 'products'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    sku: Mapped[str] = mapped_column(String(80), unique=True, index=True)
-    barcode: Mapped[str | None] = mapped_column(String(100), unique=True, index=True)
+    sku: Mapped[str] = mapped_column(String(80), index=True)
+    barcode: Mapped[str | None] = mapped_column(String(100), index=True)
     name: Mapped[str] = mapped_column(String(220), index=True)
     retailer_id: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'), index=True)
     tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
@@ -47,6 +53,18 @@ class Product(Base):
     updated_by: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("uq_products_tenant_sku", "tenant_id", "sku", unique=True,
+              postgresql_where=text("tenant_id IS NOT NULL"), sqlite_where=text("tenant_id IS NOT NULL")),
+        Index("uq_products_global_sku", "sku", unique=True,
+              postgresql_where=text("tenant_id IS NULL"), sqlite_where=text("tenant_id IS NULL")),
+        Index("uq_products_tenant_barcode", "tenant_id", "barcode", unique=True,
+              postgresql_where=text("tenant_id IS NOT NULL AND barcode IS NOT NULL"),
+              sqlite_where=text("tenant_id IS NOT NULL AND barcode IS NOT NULL")),
+        Index("uq_products_global_barcode", "barcode", unique=True,
+              postgresql_where=text("tenant_id IS NULL AND barcode IS NOT NULL"),
+              sqlite_where=text("tenant_id IS NULL AND barcode IS NOT NULL")),
+    )
 
 class ProductVariant(Base):
     __tablename__ = 'product_variants'
@@ -61,6 +79,18 @@ class ProductVariant(Base):
     image_url: Mapped[str | None] = mapped_column(String(1000))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("uq_product_variants_tenant_sku", "tenant_id", "sku", unique=True,
+              postgresql_where=text("tenant_id IS NOT NULL"), sqlite_where=text("tenant_id IS NOT NULL")),
+        Index("uq_product_variants_global_sku", "sku", unique=True,
+              postgresql_where=text("tenant_id IS NULL"), sqlite_where=text("tenant_id IS NULL")),
+        Index("uq_product_variants_tenant_barcode", "tenant_id", "barcode", unique=True,
+              postgresql_where=text("tenant_id IS NOT NULL AND barcode IS NOT NULL"),
+              sqlite_where=text("tenant_id IS NOT NULL AND barcode IS NOT NULL")),
+        Index("uq_product_variants_global_barcode", "barcode", unique=True,
+              postgresql_where=text("tenant_id IS NULL AND barcode IS NOT NULL"),
+              sqlite_where=text("tenant_id IS NULL AND barcode IS NOT NULL")),
+    )
 
 class ProductImage(Base):
     __tablename__ = 'product_images'
