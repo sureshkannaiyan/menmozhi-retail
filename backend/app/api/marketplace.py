@@ -133,7 +133,7 @@ def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user
     base=slugify(data.name); slug=base; n=2
     while db.scalar(select(ServiceListing.id).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==slug)):
         suffix=f"-{n}";slug=base[:220-len(suffix)]+suffix;n+=1
-    eligible=bool(data.vto_eligible and data.category_id and db.scalar(select(Category.name).where(Category.id==data.category_id)).lower() in ("interiors & home design",))
+    eligible=bool(data.vto_eligible and data.category_id and (db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower()=="interiors & home design")
     row=ServiceListing(tenant_id=tenant.id,provider_user_id=user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
     db.add(row);db.commit();db.refresh(row)
     return service_out(row)
