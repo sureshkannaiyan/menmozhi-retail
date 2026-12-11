@@ -174,6 +174,22 @@ def storefront_tenants(db: Session = Depends(get_db)):
     return {"items": items}
 
 
+@router.get("/current-tenant")
+def storefront_current_tenant(
+    tenant_slug: str | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    tenant = managed_tenant(db, user, tenant_slug)
+    return {
+        "id": tenant.id,
+        "slug": tenant.slug,
+        "name": tenant.display_name,
+        "custom_domain": tenant.custom_domain,
+        "status": tenant.status,
+    }
+
+
 @router.get("/config")
 def storefront_config(request: Request, tenant_slug: str | None = None, db: Session = Depends(get_db)):
     tenant = public_tenant(db, request, tenant_slug)
