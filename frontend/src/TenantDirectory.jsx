@@ -10,10 +10,30 @@ export default function TenantDirectory(){
  const [error,setError]=useState('');
  useEffect(()=>{
   let active=true;
-  api.get('/storefront/tenants')
-   .then(({data})=>{if(active)setStores(Array.isArray(data.items)?data.items:[])})
-   .catch(err=>{if(active)setError(err.response?.data?.detail||'Unable to load retailer stores.')})
-   .finally(()=>{if(active)setLoading(false)});
+  async function load(){
+   try{
+    // When this page is opened through a retailer's custom domain, the host
+    // resolves directly to that tenant. Shared marketplace hosts instead
+    // receive a 400 here and continue to the public directory.
+    const config=await api.get('/storefront/config');
+    const slug=config.data?.tenant?.slug;
+    if(active&&slug){
+     window.location.replace('/shop/'+encodeURIComponent(slug));
+     return;
+    }
+   }catch{
+    // No custom-domain tenant on this host; show the shared directory below.
+   }
+   try{
+    const {data}=await api.get('/storefront/tenants');
+    if(active)setStores(Array.isArray(data.items)?data.items:[]);
+   }catch(err){
+    if(active)setError(err.response?.data?.detail||'Unable to load retailer stores.');
+   }finally{
+    if(active)setLoading(false);
+   }
+  }
+  load();
   return()=>{active=false};
  },[]);
  return <main className="tenant-directory">
