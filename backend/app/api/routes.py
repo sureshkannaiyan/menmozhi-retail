@@ -406,13 +406,17 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
     if getattr(target,"tenant_id",None)==tenant.id:
         return True
     if target.role.code == "customer":
-        return bool(db.scalar(select(exists(select(RetailOrder.id).where(
+        order_filters=[
             RetailOrder.user_id==target.id,
             or_(
                 RetailOrder.tenant_id==tenant.id,
                 and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
             ),
-        )))))
+        ]
+        branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==retailer.id)).all())
+        if retailer.role.code not in ('admin','super_admin') and branch_ids:
+            order_filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+        return bool(db.scalar(select(exists(select(RetailOrder.id).where(*order_filters)))))
     return getattr(target,"tenant_id",None) is None and (
         getattr(target,"retailer_id",None)==tenant.owner_user_id
         or getattr(target,"parent_user_id",None)==tenant.owner_user_id
@@ -427,13 +431,17 @@ def build_account_list_query(db:Session,user:User):
         if not hasattr(user,"tenant_id"):
             return user_query.where(User.role.has(Role.code!='super_admin'))
         tenant=tenant_for_user(db,user)
-        customer_has_tenant_order=exists(select(RetailOrder.id).where(
+        customer_order_filters=[
             RetailOrder.user_id==User.id,
             or_(
                 RetailOrder.tenant_id==tenant.id,
                 and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==tenant.owner_user_id),
             ),
-        ))
+        ]
+        viewer_branches=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
+        if user.role.code not in ('admin','super_admin') and viewer_branches:
+            customer_order_filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(viewer_branches)))
+        customer_has_tenant_order=exists(select(RetailOrder.id).where(*customer_order_filters))
         return user_query.where(or_(
             User.tenant_id==tenant.id,
             and_(
