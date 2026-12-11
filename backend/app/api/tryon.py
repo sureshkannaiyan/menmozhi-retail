@@ -6,20 +6,21 @@ import uuid, hashlib, secrets, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Header, Request, Response
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse, StreamingResponse
-from sqlalchemy import select, func, and_
+from sqlalchemy import select, func, and_, or_
 from sqlalchemy.orm import Session
 from redis import Redis
 from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, Tenant, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
+from app.models import User, Role, Tenant, Category, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
 from app.services.tenancy import tenant_for_user, resolve_public_tenant
+from app.services.vto_eligibility import vto_category_allowed
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
@@ -178,7 +179,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         Product.is_published.is_(True),Product.status=="approved",
         Product.is_archived.is_(False),
     ))
-    if not product or not product.tenant_id:
+    if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None):
         raise HTTPException(404,"This product is not available for Virtual Try-On")
     tenant_slug=str(payload.get("tenant_slug") or "").strip() or None
     if tenant_slug:
@@ -307,7 +308,7 @@ async def create_job(
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
-        if not product or not product.tenant_id: raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None): raise HTTPException(404,"Product is not available for Virtual Try-On")
         if not selected_tenant:
             selected_tenant=db.get(Tenant,product.tenant_id)
         if not selected_tenant or product.tenant_id!=selected_tenant.id:
@@ -440,11 +441,17 @@ async def create_job(
 def can_read_tryon_job(job:TryOnJob,user:User,db:Session)->bool:
     if job.shopper_id==user.id:
         return True
-    if not (user.role.code in ("admin","super_admin") or has_permission(db,user,"orders.view")):
+    if user.role.code=="super_admin":
+        owner=db.get(User,job.shopper_id)
+        return bool(owner and owner.role.code!="super_admin")
+    if not (user.role.code in ("admin","manager","staff","end_user") or has_permission(db,user,"orders.view")):
         return False
+    tenant=tenant_for_user(db,user)
+    if job.tenant_id:
+        return job.tenant_id==tenant.id
     owner=db.get(User,job.shopper_id)
-    # A super administrator's own fitting history is private to that account.
-    return bool(owner and owner.role.code!="super_admin")
+    product=db.get(Product,job.product_id) if job.product_id else None
+    return bool((owner and owner.tenant_id==tenant.id) or (product and product.tenant_id==tenant.id))
 
 
 @router.get("/jobs/{job_id}")
@@ -525,12 +532,17 @@ def tryon_history(
     is_retail_admin=user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"orders.view")
     filters=list(date_filters)
     if user.role.code=="super_admin":
-        # Super Admin sees only their own fittings; their history is never exposed
-        # through a shared retailer history listing.
-        filters.append(TryOnJob.shopper_id==user.id)
+        # Platform administrators can review all tenant histories.
+        pass
     elif is_retail_admin:
-        super_admin_ids=select(User.id).join(Role,User.role_id==Role.id).where(Role.code=="super_admin")
-        filters.append(TryOnJob.shopper_id.notin_(super_admin_ids))
+        tenant=tenant_for_user(db,user)
+        tenant_user_ids=select(User.id).where(User.tenant_id==tenant.id)
+        tenant_product_ids=select(Product.id).where(Product.tenant_id==tenant.id)
+        filters.append(or_(
+            TryOnJob.tenant_id==tenant.id,
+            TryOnJob.shopper_id.in_(tenant_user_ids),
+            TryOnJob.product_id.in_(tenant_product_ids),
+        ))
     else:
         filters.append(TryOnJob.shopper_id==user.id)
     count_query=select(func.count(TryOnJob.id)).where(*filters)
@@ -539,6 +551,7 @@ def tryon_history(
     rows=db.execute(query.order_by(TryOnJob.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
     items=[]
     for job,shopper,product in rows:
+        tenant=db.get(Tenant,job.tenant_id) if job.tenant_id else None
         result_urls={view:f"/tryon/jobs/{job.id}/results/{view}" for view in (job.result_images or {})}
         if not result_urls and job.result_image_path:
             result_urls={"front":f"/tryon/jobs/{job.id}/result"}
@@ -547,6 +560,8 @@ def tryon_history(
             "job_id":job.id,
             "status":job.status,
             "product_name":product.name if product else "In-store garment",
+            "tenant_id":job.tenant_id or (product.tenant_id if product else getattr(shopper,"tenant_id",None)),
+            "tenant_name":tenant.display_name if tenant else None,
             "selected_views":job.selected_views or ["front"],
             "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
             "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),

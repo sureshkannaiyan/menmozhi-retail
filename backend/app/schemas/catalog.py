@@ -10,6 +10,7 @@ class CategoryIn(BaseModel):
     description: str | None = None
     sort_order: int = 0
     is_active: bool = True
+    listing_type: str = Field(default="products", pattern="^(products|services)$")
 
 
 class ProductIn(BaseModel):
@@ -26,7 +27,7 @@ class ProductIn(BaseModel):
     currency: str = Field(default="INR", min_length=3, max_length=3)
     hsn_sac: str | None = Field(default=None, max_length=20)
     tax_rate: Decimal = Field(default=0, ge=0, le=100)
-    vto_eligible: bool = True
+    vto_eligible: bool = False
     cod_enabled: bool = True
     low_stock_threshold: int = Field(default=5, ge=0)
     initial_stock: int = Field(default=0, ge=0)

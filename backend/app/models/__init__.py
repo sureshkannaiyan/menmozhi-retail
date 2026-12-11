@@ -12,3 +12,5 @@ from app.models.notifications import OrderNotification
 from app.models.webhooks import WebhookEvent
 from app.models.reviews import ProductReview
 from app.models.privacy import UserPrivacyConsent
+
+from app.models.services import ServiceListing, ServiceBooking

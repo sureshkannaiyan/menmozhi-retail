@@ -8,12 +8,13 @@ from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Branch, UserBranchAccess, AuditLog
+from app.models import User, Branch, UserBranchAccess, AuditLog, Tenant
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
 from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
 from app.core.storage import PRODUCT_UPLOADS
 from app.services.tenancy import tenant_for_user
+from app.services.vto_eligibility import vto_category_allowed
 
 router=APIRouter()
 
@@ -131,12 +132,17 @@ def product_dict(p, db):
     category=db.get(Category,p.category_id) if p.category_id else None
     stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
     stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':p.vto_eligible,'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':bool(p.vto_eligible and vto_category_allowed(category)),'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
-def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    query=select(Category)
-    if user.role.code != "super_admin":
+def categories(include_inactive:bool=False,listing_type:str='products',tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if listing_type not in ('products','services'): raise HTTPException(400,'Invalid listing type.')
+    query=select(Category).where(Category.listing_type==listing_type)
+    if user.role.code == "super_admin" and tenant_slug:
+        selected=db.scalar(select(Tenant).where(Tenant.slug==tenant_slug.strip().lower()))
+        if not selected: raise HTTPException(404,"Retailer tenant not found.")
+        query=query.where(or_(Category.tenant_id==selected.id,Category.tenant_id.is_(None)))
+    elif user.role.code != "super_admin":
         tenant=tenant_for_user(db,user)
         query=query.where(or_(Category.tenant_id==tenant.id,Category.tenant_id.is_(None)))
     if include_inactive:
@@ -145,7 +151,7 @@ def categories(include_inactive:bool=False,user:User=Depends(current_user),db:Se
     else:
         query=query.where(Category.is_active.is_(True))
     rows=db.scalars(query.order_by(Category.sort_order,Category.name)).all()
-    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active} for c in rows]
+    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active,'listing_type':c.listing_type or 'products'} for c in rows]
 
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -284,9 +290,15 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
         tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
         if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,tenant.id)):
             raise HTTPException(400,'Category not found in this store')
+    if data.vto_eligible and not vto_category_allowed(category if data.category_id else None):
+        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    if data.category_id:
+        selected_category=db.get(Category,data.category_id)
+        if not selected_category or selected_category.listing_type != 'products':
+            raise HTTPException(400,'Choose a product category.')
     values['sku']=sku; values['barcode']=barcode
     values['retailer_id']=retailer_owner_id(user,db)
     values['tenant_id']=tenant.id if tenant else None
@@ -343,10 +355,11 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
     barcode=(data.barcode or '').strip() or None
     validate_unique_sku(db,sku,tenant_id=p.tenant_id,product_id=p.id)
     validate_unique_barcode(db,barcode,tenant_id=p.tenant_id,product_id=p.id)
-    if data.category_id:
-        category=db.get(Category,data.category_id)
-        if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id)):
-            raise HTTPException(400,'Category not found in this store')
+    category=db.get(Category,data.category_id) if data.category_id else None
+    if data.category_id and (not category or category.listing_type!='products' or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id))):
+        raise HTTPException(400,'Category not found in this store')
+    if data.vto_eligible and not vto_category_allowed(category):
+        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
