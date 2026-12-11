@@ -3,7 +3,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "0026_services_marketplace"
-down_revision = "0025_tenant_catalogue_unique_keys"
+down_revision = "0025_tenant_cat_keys"
 branch_labels = None
 depends_on = None
 
