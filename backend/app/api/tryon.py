@@ -13,7 +13,7 @@ from rq import Queue
 from PIL import Image, UnidentifiedImageError
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Role, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
+from app.models import User, Role, Tenant, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
@@ -189,7 +189,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         tenant=tenant_for_user(db,user)
         if product.tenant_id!=tenant.id:
             raise HTTPException(404,"This product is not part of your retailer store")
-    if user.role.code not in ("customer","admin","end_user","manager"):
+    if user.role.code not in ("customer","admin","end_user","staff","manager"):
         raise HTTPException(403,"This account cannot use product Virtual Try-On")
     variant_id=str(payload.get("variant_id") or "").strip() or None
     variant=db.scalar(select(ProductVariant).where(
@@ -203,7 +203,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
            else product.selling_price)
     is_guest=bool(user.email and user.email.endswith("@guest.menmozhi.invalid"))
     db.add(CommerceActivityEvent(
-        user_id=user.id,event_type="tryon_clicked",product_id=product.id,
+        user_id=user.id,tenant_id=product.tenant_id,event_type="tryon_clicked",product_id=product.id,
         variant_id=variant.id if variant else None,product_name=product.name[:220],
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
@@ -301,19 +301,18 @@ async def create_job(
     if len(customer_images)!=len(views): raise HTTPException(400,"Capture one customer photo for each selected view")
     cfg=quota_config(db)
     if not cfg.enabled: raise HTTPException(503,"Virtual Try-On is temporarily unavailable")
+    selected_slug=(tenant_slug or "").strip() or None
+    selected_tenant=resolve_public_tenant(db,selected_slug) if selected_slug else None
+    if not selected_tenant and user.role.code in ("admin","end_user","staff","manager"):
+        selected_tenant=tenant_for_user(db,user)
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
         if not product or not product.tenant_id: raise HTTPException(404,"Product is not available for Virtual Try-On")
-        selected_slug=(tenant_slug or "").strip() or None
-        if selected_slug:
-            selected_tenant=resolve_public_tenant(db,selected_slug)
-            if product.tenant_id!=selected_tenant.id:
-                raise HTTPException(404,"This product is not part of the selected retailer store")
-        elif user.role.code in ("admin","end_user","staff","manager"):
-            selected_tenant=tenant_for_user(db,user)
-            if product.tenant_id!=selected_tenant.id:
-                raise HTTPException(404,"This product is not part of your retailer store")
+        if not selected_tenant:
+            selected_tenant=db.get(Tenant,product.tenant_id)
+        if not selected_tenant or product.tenant_id!=selected_tenant.id:
+            raise HTTPException(404,"This product is not part of the selected retailer store")
     # A physical in-store garment is now shown in the same customer photo. The
     # optional garment_image field remains for compatibility with older clients.
     single_image_physical = product is None and garment_image is None
@@ -402,7 +401,7 @@ async def create_job(
             })
     first_path=uploads[views[0]]
     job=TryOnJob(
-        shopper_id=user.id,product_id=product.id if product else None,tenant_id=product.tenant_id if product else None,status="queued",idempotency_key=idempotency_key,
+        shopper_id=user.id,product_id=product.id if product else None,tenant_id=selected_tenant.id if selected_tenant else (product.tenant_id if product else None),status="queued",idempotency_key=idempotency_key,
         customer_image_path=first_path,customer_images=uploads,garment_image_path=garment_path,selected_views=views,
         photo_storage_consent=bool(consent.photo_server_storage),charge_amount=charge,credit_units=paid_units,
         legacy_credit_units=legacy_paid_units,purchased_input_units=purchased_input_units,
