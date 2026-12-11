@@ -371,6 +371,7 @@ export default function KioskExperience({tenantSlug=null}){
    if(missing.length)throw new Error(`Capture the following views first: ${missing.map(view=>VIEW_LABEL[view]).join(', ')}.`);
    const body=new FormData();
    if(source==='catalogue')body.append('product_id',selected.id);
+   if(tenantSlug)body.append('tenant_slug',tenantSlug);
    body.append('selected_views',JSON.stringify(views));
    views.forEach(view=>body.append('customer_images',photos[view]));
    const {data}=await api.post('/tryon/jobs',body,{headers:{'Idempotency-Key':idempotencyKey()}});
