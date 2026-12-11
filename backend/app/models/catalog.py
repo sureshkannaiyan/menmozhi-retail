@@ -11,6 +11,7 @@ class Category(Base):
     __tablename__ = 'categories'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     parent_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id', ondelete='SET NULL'), index=True)
+    tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
     name: Mapped[str] = mapped_column(String(120), index=True)
     slug: Mapped[str] = mapped_column(String(140), unique=True, index=True)
     description: Mapped[str | None] = mapped_column(Text)
@@ -25,6 +26,7 @@ class Product(Base):
     barcode: Mapped[str | None] = mapped_column(String(100), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(220), index=True)
     retailer_id: Mapped[str | None] = mapped_column(ForeignKey('users.id', ondelete='SET NULL'), index=True)
+    tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
     category_id: Mapped[str | None] = mapped_column(ForeignKey('categories.id', ondelete='SET NULL'), index=True)
     brand: Mapped[str | None] = mapped_column(String(120), index=True)
     description: Mapped[str | None] = mapped_column(Text)
@@ -50,6 +52,7 @@ class ProductVariant(Base):
     __tablename__ = 'product_variants'
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     product_id: Mapped[str] = mapped_column(ForeignKey('products.id', ondelete='CASCADE'), index=True)
+    tenant_id: Mapped[str | None] = mapped_column(ForeignKey('tenants.id', ondelete='SET NULL'), index=True)
     sku: Mapped[str] = mapped_column(String(80), unique=True, index=True)
     barcode: Mapped[str | None] = mapped_column(String(100), unique=True)
     name: Mapped[str] = mapped_column(String(160))
