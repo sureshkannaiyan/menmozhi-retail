@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from 'react';
-import {Building2,Plus,RefreshCw,Store,Globe,Users,CheckCircle2,AlertCircle,Copy} from 'lucide-react';
+import {Building2,Plus,RefreshCw,Store,CheckCircle2,AlertCircle,Copy} from 'lucide-react';
 import {api} from './store/auth';
 
 const emptyForm={display_name:'',slug:'',owner_name:'',admin_email:'',phone:'',temporary_password:'',custom_domain:''};

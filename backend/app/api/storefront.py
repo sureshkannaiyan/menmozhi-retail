@@ -557,7 +557,7 @@ def storefront_create_tenant(
         raise HTTPException(400, "Retailer name must contain 2 to 160 characters.")
     if len(owner_name) < 3 or len(owner_name) > 160:
         raise HTTPException(400, "Administrator name must contain 3 to 160 characters.")
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
         raise HTTPException(400, "Enter a valid administrator email address.")
     if db.scalar(select(User.id).where(User.email == email)):
         raise HTTPException(409, "An account with this email already exists.")
@@ -567,7 +567,7 @@ def storefront_create_tenant(
     if not slug_base:
         raise HTTPException(400, "Enter a valid store URL slug.")
     slug = unique_tenant_slug(db, slug_base)
-    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", custom_domain)):
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", custom_domain)):
         raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
     if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain)):
         raise HTTPException(409, "This custom domain is already assigned to another tenant.")
