@@ -110,11 +110,24 @@ def import_category(payload:dict,user:User=Depends(current_user),db:Session=Depe
     slug=slugify(str(payload.get("slug") or name))
     if not name: raise HTTPException(400,"Category name is required.")
     tenant=tenant_scope(db,user,payload.get("tenant_slug"))
+    parent_id=None
+    parent_name=str(payload.get("parent_name") or "").strip()
+    if parent_name:
+        parent_slug=slugify(parent_name)
+        parent=db.scalar(select(Category).where(Category.tenant_id==tenant.id,Category.slug==parent_slug,Category.listing_type==listing_type))
+        if not parent:
+            parent=Category(tenant_id=tenant.id,name=parent_name,slug=parent_slug,listing_type=listing_type,is_active=True)
+            db.add(parent);db.flush()
+        parent_id=parent.id
     existing=db.scalar(select(Category).where(Category.tenant_id==tenant.id,Category.slug==slug))
-    if existing: return {"id":existing.id,"name":existing.name,"slug":existing.slug,"already_exists":True}
-    row=Category(tenant_id=tenant.id,name=name,slug=slug,description=payload.get("description"),listing_type=listing_type,is_active=True)
+    if existing:
+        if parent_id and not existing.parent_id:
+            existing.parent_id=parent_id
+            db.commit()
+        return {"id":existing.id,"name":existing.name,"slug":existing.slug,"already_exists":True}
+    row=Category(tenant_id=tenant.id,name=name,slug=slug,parent_id=parent_id,description=payload.get("description"),listing_type=listing_type,is_active=True)
     db.add(row);db.commit();db.refresh(row)
-    return {"id":row.id,"name":row.name,"slug":row.slug,"listing_type":listing_type}
+    return {"id":row.id,"name":row.name,"slug":row.slug,"parent_id":row.parent_id,"listing_type":listing_type}
 
 @router.get("/services")
 def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
