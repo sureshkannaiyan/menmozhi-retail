@@ -285,7 +285,7 @@ export default function KioskExperience({tenantSlug=null}){
   if(variant?.in_stock===false){setNotice('This product option is out of stock.');return}
   const key=`${product.id}:${variant?.id||'base'}`;
   const line={key,id:product.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:product.name,sku:variant?.sku||product.sku,price:variant?.selling_price||product.selling_price,image:variant?.image_url||product.images?.[0]?.image_url||'',quantity};
-  const old=readLocalArray('menmozhi_shop_cart');
+  const old=readLocalArray(kioskCartStorageKey);
   const found=old.find(item=>item.key===key);
   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
   localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
