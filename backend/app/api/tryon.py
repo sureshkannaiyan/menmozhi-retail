@@ -550,7 +550,8 @@ def tryon_history(
         item={
             "job_id":job.id,
             "status":job.status,
-            "product_name":product.name if product else "In-store garment",\n            "tenant_id":product.tenant_id if product else getattr(shopper,"tenant_id",None),
+            "product_name":product.name if product else "In-store garment",
+            "tenant_id":product.tenant_id if product else getattr(shopper,"tenant_id",None),
             "selected_views":job.selected_views or ["front"],
             "input_image_count":int(job.input_image_count or len(job.selected_views or ["front"])),
             "output_image_count":int(job.output_image_count or len(job.selected_views or ["front"])),
