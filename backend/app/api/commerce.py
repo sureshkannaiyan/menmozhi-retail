@@ -184,7 +184,7 @@ def record_order_activity(db,order,event_type,extra_data=None):
  }
  if extra_data: payload.update(extra_data)
  db.add(CommerceActivityEvent(
-  user_id=order.user_id,event_type=event_type,product_name=f"Order {order.order_number}",
+  user_id=order.user_id,tenant_id=getattr(order,'tenant_id',None),event_type=event_type,product_name=f"Order {order.order_number}",
   quantity=max(1,total_units),unit_price=money(order.total),currency=order.currency or 'INR',
   extra_data=payload,
  ))
@@ -988,13 +988,31 @@ def order_scope_filters(db,user):
   ~buyer_conflicts,~product_conflicts,~branch_conflicts,~reservation_conflicts,
   or_(buyer_matches,product_matches,branch_matches,reservation_matches),
  )
- filters=[or_(RetailOrder.tenant_id==tenant_id,and_(RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id),legacy_owned)]
+ current_owned=and_(
+  RetailOrder.tenant_id==tenant_id,
+  ~product_conflicts,~branch_conflicts,~reservation_conflicts,
+ )
+ legacy_retailer_owned=and_(
+  RetailOrder.tenant_id.is_(None),RetailOrder.retailer_id==owner_id,
+  ~product_conflicts,~branch_conflicts,~reservation_conflicts,
+ )
+ filters=[or_(current_owned,legacy_retailer_owned,legacy_owned)]
  if user.role.code not in ('admin','super_admin'):
   branch_ids=list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id==user.id)).all())
   if branch_ids:
-   filters.append(or_(RetailOrder.branch_id.is_(None),RetailOrder.branch_id.in_(branch_ids)))
+   out_of_branch_reservation=exists(
+    select(OrderInventoryReservation.id).join(Inventory,Inventory.id==OrderInventoryReservation.inventory_id)
+    .where(
+     OrderInventoryReservation.order_id==RetailOrder.id,
+     Inventory.branch_id.is_not(None),
+     Inventory.branch_id.notin_(branch_ids),
+    )
+   )
+   filters.append(or_(
+    RetailOrder.branch_id.in_(branch_ids),
+    and_(RetailOrder.branch_id.is_(None),~out_of_branch_reservation),
+   ))
  return filters
-
 
 def order_is_in_scope(db,user,order_id):
  return bool(db.scalar(select(RetailOrder.id).where(
