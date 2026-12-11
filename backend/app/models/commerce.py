@@ -24,6 +24,7 @@ class ShoppingCartItem(Base):
     __tablename__='shopping_cart_items'
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     user_id: Mapped[str]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
+    tenant_id: Mapped[str | None]=mapped_column(ForeignKey('tenants.id',ondelete='SET NULL'),index=True)
     product_id: Mapped[str]=mapped_column(ForeignKey('products.id',ondelete='CASCADE'),index=True)
     variant_id: Mapped[str|None]=mapped_column(ForeignKey('product_variants.id',ondelete='SET NULL'))
     quantity: Mapped[int]=mapped_column(Integer,default=1)
@@ -44,6 +45,7 @@ class RetailOrder(Base):
     order_number: Mapped[str]=mapped_column(String(40),unique=True,index=True)
     user_id: Mapped[str]=mapped_column(ForeignKey('users.id'),index=True)
     retailer_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),index=True)
+    tenant_id: Mapped[str|None]=mapped_column(ForeignKey('tenants.id',ondelete='SET NULL'),index=True)
     branch_id: Mapped[str|None]=mapped_column(ForeignKey('branches.id'))
     status: Mapped[str]=mapped_column(String(30),default='pending_payment',index=True)
     payment_status: Mapped[str]=mapped_column(String(30),default='pending',index=True)
