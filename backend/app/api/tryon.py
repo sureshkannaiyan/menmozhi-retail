@@ -208,7 +208,6 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
         unit_price=price,currency=product.currency or "INR",
-        tenant_id=product.tenant_id,
         extra_data={"source":str(payload.get("source") or "product_tryon_entry")[:60],
                     "guest_session":is_guest},
     ))
