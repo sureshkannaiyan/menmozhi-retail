@@ -1,12 +1,12 @@
 """Allow retailer-scoped category slugs, branch codes, product SKUs and barcodes.
 
-Revision ID: 0025_tenant_catalogue_unique_keys
+Revision ID: 0025_tenant_cat_keys
 Revises: 0024_multi_tenant_foundation
 """
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0025_tenant_catalogue_unique_keys"
+revision = "0025_tenant_cat_keys"
 down_revision = "0024_multi_tenant_foundation"
 branch_labels = None
 depends_on = None
