@@ -11,6 +11,7 @@ from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting
 from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
+from app.api.catalog import vto_category_allowed
 from app.services.tenancy import (
     tenant_for_user,
     resolve_public_tenant,
@@ -120,7 +121,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
         "mrp": str(p.selling_price),
         "currency": p.currency,
         "tax_rate": str(p.tax_rate),
-        "vto_eligible": p.vto_eligible,
+        "vto_eligible": bool(p.vto_eligible and vto_category_allowed(db.get(Category,p.category_id) if p.category_id else None)),
         "stock": stock,
         "in_stock": stock > 0,
         "stock_status": "in_stock" if stock > 0 else "out_of_stock",
