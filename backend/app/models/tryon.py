@@ -39,6 +39,7 @@ class TryOnJob(Base):
     __tablename__="tryon_jobs"
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     shopper_id: Mapped[str]=mapped_column(ForeignKey("users.id"),index=True)
+    tenant_id: Mapped[str|None]=mapped_column(ForeignKey("tenants.id",ondelete="SET NULL"),index=True,nullable=True)
     product_id: Mapped[str|None]=mapped_column(ForeignKey("products.id"),index=True,nullable=True)
     status: Mapped[str]=mapped_column(String(20),default="queued",index=True)
     idempotency_key: Mapped[str]=mapped_column(String(100),unique=True)
