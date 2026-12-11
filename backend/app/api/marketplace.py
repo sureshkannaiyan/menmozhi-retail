@@ -253,5 +253,5 @@ def share_listing(listing_type:str,listing_id:str,request:Request,db:Session=Dep
         title=row.name
     else: raise HTTPException(400,"Unsupported listing type.")
     host=tenant.custom_domain or request.headers.get("host","").split(":")[0]
-    scheme="https" if request.url.scheme=="https" or tenant.custom_domain else request.url.scheme
+    scheme="http" if host.startswith(("localhost","127.0.0.1")) else "https"
     return {"title":title,"url":f"{scheme}://{host}{path}","path":path}
