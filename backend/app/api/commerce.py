@@ -374,7 +374,7 @@ def delete_address(address_id:str,user:User=Depends(shopper_user),db:Session=Dep
  db.delete(a); db.commit(); return {'deleted':True}
 
 @router.get('/cart')
-def cart_get(tenant_slug:str|None=None,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+def cart_get(user:User=Depends(shopper_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
  tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
  items=get_cart(db,user.id,tenant.id if tenant else None)
  subtotal=sum((money(x['price'])*x['quantity'] for x in items),Decimal('0.00'))
@@ -446,10 +446,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   return result
  method=str(data.get('payment_method','razorpay')).lower()
  if method not in ('razorpay','cod'): raise HTTPException(400,'Unsupported payment method')
- settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
- commerce=settings_row.value if settings_row and isinstance(settings_row.value,dict) else {}
- cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
- if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled')
+ commerce={}
  notes=str(data.get('notes') or '').strip() or None
  if notes and len(notes)>1000: raise HTTPException(400,'Customer instructions must be 1,000 characters or fewer')
  buyer_gst_requested=bool(data.get('buyer_gst_requested'))
@@ -468,21 +465,44 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
  if not a:
   raise HTTPException(400,'Select a valid delivery address')
- cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
- if not cart: raise HTTPException(400,'Your cart is empty')
- cart_products={ci.product_id:db.get(Product,ci.product_id) for ci in cart}
- if any(not p or p.is_archived for p in cart_products.values()): raise HTTPException(409,'A cart product is no longer available')
- seller_id=resolve_checkout_retailer_id(
-  db,user,(product.retailer_id for product in cart_products.values() if product)
- )
+ all_cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
+ if not all_cart: raise HTTPException(400,'Your cart is empty')
+ all_products={ci.product_id:db.get(Product,ci.product_id) for ci in all_cart}
+ if any(not p or p.is_archived for p in all_products.values()): raise HTTPException(409,'A cart product is no longer available')
+ requested_slug=str(data.get('tenant_slug') or '').strip() or None
+ requested_tenant=resolve_public_tenant(db,requested_slug) if requested_slug else None
+ product_tenant_ids={p.tenant_id for p in all_products.values() if p and p.tenant_id}
+ if len(product_tenant_ids)>1 and not requested_tenant:
+  raise HTTPException(409,'Your cart contains products from multiple stores. Open one retailer storefront and checkout that store separately.')
+ tenant_id=requested_tenant.id if requested_tenant else (next(iter(product_tenant_ids)) if len(product_tenant_ids)==1 else None)
+ if not tenant_id:
+  raise HTTPException(409,'This cart is not linked to a retailer store. Please add products from a retailer storefront again.')
+ tenant=db.get(Tenant,tenant_id)
+ if not tenant or tenant.status!='active': raise HTTPException(404,'Retailer store is unavailable.')
+ if product_tenant_ids and product_tenant_ids!={tenant.id}:
+  raise HTTPException(409,'Cart contains products from a different retailer store.')
+ cart=[]
+ for ci in all_cart:
+  product=all_products[ci.product_id]
+  if product.tenant_id==tenant.id:
+   if ci.tenant_id is None: ci.tenant_id=tenant.id
+   cart.append(ci)
+ if not cart: raise HTTPException(400,'Your cart is empty for this retailer store.')
+ cart_products={ci.product_id:all_products[ci.product_id] for ci in cart}
+ seller_id=tenant.owner_user_id
+ commerce=tenant_setting(db,tenant.id,'commerce_settings',{})
+ cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
+ if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled for this store.')
  db.flush(); subtotal=Decimal('0.00'); tax_total=Decimal('0.00'); lines=[]; preferred_branch_id=data.get('branch_id')
- if preferred_branch_id and not db.scalar(select(Branch.id).where(Branch.id==preferred_branch_id,Branch.is_active.is_(True))):
-  raise HTTPException(400,'Select an active delivery branch')
+ if preferred_branch_id and not db.scalar(select(Branch.id).where(
+  Branch.id==preferred_branch_id,Branch.is_active.is_(True),Branch.tenant_id==tenant.id
+ )):
+  raise HTTPException(400,'Select an active branch in this retailer store.')
  for ci in cart:
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
   if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
-  if seller_id and p.retailer_id not in (seller_id,None): raise HTTPException(409,'Cart products must belong to one retailer')
+  if p.tenant_id != tenant.id: raise HTTPException(409,'Cart products must belong to this retailer store')
   if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   try:
@@ -497,7 +517,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
  order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,tenant_id=tenant.id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
  db.add(order); db.flush()
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
  if buyer_gst_requested:
