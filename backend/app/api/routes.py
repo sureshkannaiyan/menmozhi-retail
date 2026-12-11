@@ -528,16 +528,31 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     email=data.email.lower()
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
     if not validate_password_strength(data.password): raise HTTPException(400,'Use at least 10 characters with uppercase, lowercase, number and symbol')
-    allowed_roles = ('admin','end_user','customer') if user.role.code == 'super_admin' else ('admin','end_user','customer')
-    if data.role_code not in allowed_roles: raise HTTPException(400,'You cannot create an account with this role')
+    allowed_roles=('admin','end_user','customer') if user.role.code=='super_admin' else ('end_user','customer')
+    if data.role_code not in allowed_roles:
+        raise HTTPException(400,'Retailer accounts can create staff and customer accounts only. Only Super Admin can create another retailer.')
     role=db.scalar(select(Role).where(Role.code==data.role_code))
     if not role: raise HTTPException(400,'Invalid role')
     branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
     parent_tenant=tenant_for_user(db,user,required=False) if user.role.code!='super_admin' else None
     if parent_tenant:
-        branches=[b for b in branches if b.tenant_id==parent_tenant.id]
-        if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer tenant')
-    if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
+        branches=[
+            b for b in branches
+            if b.tenant_id==parent_tenant.id or (b.tenant_id is None and b.retailer_id==parent_tenant.owner_user_id)
+        ]
+        if len(branches)!=len(set(data.branch_ids)):
+            raise HTTPException(400,'One or more branches are outside your retailer tenant')
+        for branch in branches:
+            if branch.tenant_id is None:
+                branch.tenant_id=parent_tenant.id
+    if len(branches)!=len(set(data.branch_ids)):
+        raise HTTPException(400,'One or more branches are invalid')
+    branch_tenants={b.tenant_id for b in branches if b.tenant_id}
+    if user.role.code=='super_admin' and data.role_code=='end_user':
+        if not branches or len(branch_tenants)!=1:
+            raise HTTPException(400,'Assign staff to branches from exactly one retailer tenant.')
+    if user.role.code=='super_admin' and data.role_code=='admin' and branches:
+        raise HTTPException(400,'Create a new retailer without assigning branches owned by another tenant.')
     new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=user.id if user.role.code!='super_admin' else None)
     db.add(new); db.flush()
     if data.role_code == "admin":
@@ -721,15 +736,24 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         allowed=('end_user','customer') if user.role.code=='admin' else ('admin','end_user','customer')
         if next_role not in allowed:
             raise HTTPException(400,'You cannot assign that account type')
+        if next_role=='admin' and user.role.code!='super_admin':
+            raise HTTPException(403,'Only Super Admin can create retailer accounts')
         if user.role.code=='admin' and target.role.code=='admin':
             raise HTTPException(403,'Retailer accounts cannot change another retailer account type')
         role=db.scalar(select(Role).where(Role.code==next_role))
         if not role:
             raise HTTPException(400,'Invalid account type')
         if next_role=='admin' and target.role.code!='admin':
-            if user.role.code!='super_admin':
-                raise HTTPException(403,'Only Super Admin can create retailer accounts')
+            if db.get(Tenant,target.id):
+                raise HTTPException(409,'This account already owns a retailer tenant')
+            tenant=Tenant(
+                id=target.id,owner_user_id=target.id,
+                slug=unique_tenant_slug(db,target.full_name or target.email.split('@',1)[0]),
+                display_name=(target.full_name or target.email)[:160],status='active'
+            )
+            db.add(tenant)
             target.retailer_id=target.id
+            target.tenant_id=tenant.id
         target.role=role
     for key in ('address_line1','address_line2','city','state','pincode','country'):
         if key in payload:
@@ -747,10 +771,13 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         ids=payload['branch_ids'] or []
         found=db.scalars(select(Branch).where(Branch.id.in_(ids))).all() if ids else []
         if user.role.code=='admin':
-            tenant_id=user.retailer_id or user.id
-            found=[branch for branch in found if branch.retailer_id in (tenant_id,None)]
+            tenant=tenant_for_user(db,user)
+            found=[branch for branch in found if branch.tenant_id==tenant.id or (branch.tenant_id is None and branch.retailer_id==tenant.owner_user_id)]
             if len(found)!=len(set(ids)):
-                raise HTTPException(400,'One or more branches are outside your retailer account')
+                raise HTTPException(400,'One or more branches are outside your retailer tenant')
+            for branch in found:
+                if branch.tenant_id is None:
+                    branch.tenant_id=tenant.id
         if len(found)!=len(set(ids)):
             raise HTTPException(400,'One or more branches are invalid')
         for old in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all():
