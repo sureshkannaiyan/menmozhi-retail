@@ -13,11 +13,12 @@ from rq import Queue
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
-from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress
+from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress, Tenant
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
 from app.services.device_analytics import classify_device_type
+from app.services.tenancy import tenant_for_user, unique_tenant_slug
 router=APIRouter()
 logger=logging.getLogger(__name__)
 def user_out(u):
@@ -272,16 +273,18 @@ def put_business(data:BusinessIn,request:Request,user:User=Depends(allow_roles('
     return s.value
 @router.get('/branches')
 def list_branches(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    # Super Admin sees all branches. A retailer sees its own branches and shared
-    # legacy/global branches; assigned staff remain restricted to their scope.
-    scope=allowed_branch_ids(db,user)
-    query=select(Branch).order_by(Branch.name)
-    if user.role.code == "admin":
-        tenant_id=user.retailer_id or user.id
-        query=query.where(or_(Branch.retailer_id==tenant_id,Branch.retailer_id.is_(None)))
-    elif user.role.code != "super_admin" and scope is not None:
-        query=query.where(Branch.id.in_(scope))
+    if user.role.code == "super_admin":
+        query=select(Branch).order_by(Branch.name)
+    else:
+        tenant=tenant_for_user(db,user)
+        query=select(Branch).where(Branch.tenant_id==tenant.id).order_by(Branch.name)
+        scope=allowed_branch_ids(db,user)
+        # No explicit branch assignment means tenant-wide staff access. Once
+        # branches are assigned, restrict staff to those assigned branches.
+        if scope is not None and scope:
+            query=query.where(Branch.id.in_(scope))
     return [{"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active} for b in db.scalars(query).all()]
+
 
 @router.post('/branches')
 def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -291,14 +294,18 @@ def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),
     name=data.name.strip()
     if not code or not name:
         raise HTTPException(400,'Branch code and name are required')
-    if db.scalar(select(Branch).where(Branch.code==code)):
+    if db.scalar(select(Branch.id).where(Branch.code==code)):
         raise HTTPException(409,'Branch code already exists')
     values=data.model_dump()
     values.update(code=code,name=name,email=str(data.email).strip() if data.email else None)
-    if user.role.code == "admin": values["retailer_id"]=user.retailer_id or user.id
+    if user.role.code != "super_admin":
+        tenant=tenant_for_user(db,user)
+        values["tenant_id"]=tenant.id
+        values["retailer_id"]=tenant.owner_user_id
     b=Branch(**values); db.add(b); db.flush()
     audit(db,user,'branch.create','branch',b.id,after=values,request=request); db.commit()
     return {"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active}
+
 
 @router.get('/my/permissions')
 def my_permissions(user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -456,10 +463,23 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
         branches=[b for b in branches if b.retailer_id in (tenant_id,None)]
         if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
     if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
+    parent_tenant=tenant_for_user(db,user,required=False) if user.role.code!='super_admin' else None
     new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=user.id if user.role.code!='super_admin' else None)
     db.add(new); db.flush()
-    if data.role_code == "admin": new.retailer_id=new.id
-    elif user.role.code == "admin": new.retailer_id=user.retailer_id or user.id
+    if data.role_code == "admin":
+        new.retailer_id=new.id
+        tenant=Tenant(id=new.id,owner_user_id=new.id,slug=unique_tenant_slug(db,new.full_name or new.email.split('@',1)[0]),display_name=(new.full_name or new.email)[:160],status='active')
+        db.add(tenant); db.flush()
+        new.tenant_id=tenant.id
+    elif parent_tenant:
+        new.retailer_id=parent_tenant.owner_user_id
+        new.tenant_id=parent_tenant.id
+    elif user.role.code == "super_admin" and branches:
+        branch_tenants={row.tenant_id for row in branches if row.tenant_id}
+        if len(branch_tenants)==1:
+            new.tenant_id=next(iter(branch_tenants))
+            tenant=db.get(Tenant,new.tenant_id)
+            if tenant: new.retailer_id=tenant.owner_user_id
     for b in branches: db.add(UserBranchAccess(user_id=new.id,branch_id=b.id))
     valid_permissions=set(db.scalars(select(Permission.code).where(Permission.code.in_(data.permission_codes))).all()) if data.permission_codes else set()
     if valid_permissions != set(data.permission_codes): raise HTTPException(400,'One or more permissions are invalid')
