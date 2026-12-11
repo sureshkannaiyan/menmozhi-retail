@@ -1,0 +1,229 @@
+"""Introduce retailer tenants and backfill safely attributable business data.
+
+Revision ID: 0024_multi_tenant_foundation
+Revises: 0023_buyer_gst_refund_audit
+"""
+import re
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0024_multi_tenant_foundation"
+down_revision = "0023_buyer_gst_refund_audit"
+branch_labels = None
+depends_on = None
+
+
+def _slug(value):
+    value = re.sub(r"[^a-z0-9]+", "-", (value or "").strip().lower()).strip("-")
+    return value[:80].strip("-") or "store"
+
+
+def upgrade():
+    op.create_table(
+        "tenants",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("owner_user_id", sa.String(36), sa.ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True),
+        sa.Column("slug", sa.String(80), nullable=False, unique=True),
+        sa.Column("display_name", sa.String(160), nullable=False),
+        sa.Column("custom_domain", sa.String(255), nullable=True, unique=True),
+        sa.Column("status", sa.String(20), nullable=False, server_default="active"),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.create_index("ix_tenants_owner_user_id", "tenants", ["owner_user_id"])
+    op.create_index("ix_tenants_slug", "tenants", ["slug"])
+    op.create_index("ix_tenants_custom_domain", "tenants", ["custom_domain"])
+    op.create_index("ix_tenants_status", "tenants", ["status"])
+
+    op.create_table(
+        "tenant_settings",
+        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("tenant_id", sa.String(36), sa.ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False),
+        sa.Column("key", sa.String(100), nullable=False),
+        sa.Column("value", sa.JSON(), nullable=False),
+        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.UniqueConstraint("tenant_id", "key", name="uq_tenant_settings_tenant_key"),
+    )
+    op.create_index("ix_tenant_settings_tenant_id", "tenant_settings", ["tenant_id"])
+
+    for table in ("users", "branches", "categories", "products", "product_variants", "retail_orders",
+                  "shopping_cart_items", "wishlist_items"):
+        op.add_column(table, sa.Column("tenant_id", sa.String(36), nullable=True))
+        op.create_foreign_key(
+            f"fk_{table}_tenant_id_tenants",
+            table, "tenants", ["tenant_id"], ["id"], ondelete="SET NULL"
+        )
+        op.create_index(f"ix_{table}_tenant_id", table, ["tenant_id"])
+
+    bind = op.get_bind()
+    retailers = bind.execute(sa.text("""
+        SELECT u.id, u.full_name, u.email
+        FROM users AS u
+        JOIN roles AS r ON r.id = u.role_id
+        WHERE r.code = 'admin'
+        ORDER BY u.created_at, u.id
+    """)).mappings().all()
+
+    shared_profile = {}
+    if len(retailers) == 1:
+        row = bind.execute(sa.text("""
+            SELECT value FROM business_settings
+            WHERE key IN ('business_profile', 'profile')
+            ORDER BY CASE WHEN key = 'business_profile' THEN 0 ELSE 1 END
+            LIMIT 1
+        """)).first()
+        if row and isinstance(row[0], dict):
+            shared_profile = row[0]
+
+    used_slugs = set()
+    for retailer in retailers:
+        owner_id = retailer["id"]
+        display_name = (
+            (shared_profile.get("display_name") or shared_profile.get("legal_name"))
+            if len(retailers) == 1 else None
+        ) or retailer["full_name"] or retailer["email"].split("@", 1)[0]
+        base = _slug(display_name)
+        slug = base
+        suffix = 2
+        while slug in used_slugs:
+            tail = f"-{suffix}"
+            slug = f"{base[:80-len(tail)]}{tail}"
+            suffix += 1
+        used_slugs.add(slug)
+        bind.execute(sa.text("""
+            INSERT INTO tenants (id, owner_user_id, slug, display_name, custom_domain, status, created_at, updated_at)
+            VALUES (:id, :owner_user_id, :slug, :display_name, NULL, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+        """), {
+            "id": owner_id,
+            "owner_user_id": owner_id,
+            "slug": slug,
+            "display_name": display_name[:160],
+        })
+
+    # Retailer and staff accounts receive a tenant only when an existing retailer
+    # owner link resolves to a tenant. Customer accounts remain platform identities;
+    # a customer may shop with more than one retailer.
+    op.execute("""
+        UPDATE users
+        SET tenant_id = id
+        WHERE id IN (SELECT owner_user_id FROM tenants)
+    """)
+    op.execute("""
+        UPDATE users AS staff
+        SET tenant_id = COALESCE(
+            (SELECT id FROM tenants WHERE owner_user_id = staff.retailer_id),
+            (SELECT id FROM tenants WHERE owner_user_id = staff.parent_user_id)
+        )
+        WHERE staff.tenant_id IS NULL
+          AND staff.role_id IN (SELECT id FROM roles WHERE code IN ('end_user', 'staff', 'manager'))
+    """)
+
+    op.execute("""
+        UPDATE branches AS b
+        SET tenant_id = t.id
+        FROM tenants AS t
+        WHERE b.tenant_id IS NULL AND t.owner_user_id = b.retailer_id
+    """)
+    op.execute("""
+        UPDATE products AS p
+        SET tenant_id = t.id
+        FROM tenants AS t
+        WHERE p.tenant_id IS NULL AND t.owner_user_id = p.retailer_id
+    """)
+    op.execute("""
+        UPDATE products AS p
+        SET tenant_id = u.tenant_id
+        FROM users AS u
+        WHERE p.tenant_id IS NULL AND p.created_by = u.id AND u.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE product_variants AS v
+        SET tenant_id = p.tenant_id
+        FROM products AS p
+        WHERE v.product_id = p.id AND v.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE categories AS c
+        SET tenant_id = (
+            SELECT MIN(p.tenant_id)
+            FROM products AS p
+            WHERE p.category_id = c.id AND p.tenant_id IS NOT NULL
+            GROUP BY p.category_id
+            HAVING COUNT(DISTINCT p.tenant_id) = 1
+        )
+        WHERE c.tenant_id IS NULL
+    """)
+    op.execute("""
+        UPDATE retail_orders AS o
+        SET tenant_id = t.id
+        FROM tenants AS t
+        WHERE o.tenant_id IS NULL AND t.owner_user_id = o.retailer_id
+    """)
+    op.execute("""
+        UPDATE retail_orders AS o
+        SET tenant_id = (
+            SELECT MIN(p.tenant_id)
+            FROM retail_order_items AS oi
+            JOIN products AS p ON p.id = oi.product_id
+            WHERE oi.order_id = o.id AND p.tenant_id IS NOT NULL
+            GROUP BY oi.order_id
+            HAVING COUNT(DISTINCT p.tenant_id) = 1
+        )
+        WHERE o.tenant_id IS NULL
+    """)
+    op.execute("""
+        UPDATE shopping_cart_items AS ci
+        SET tenant_id = p.tenant_id
+        FROM products AS p
+        WHERE ci.product_id = p.id AND ci.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+    op.execute("""
+        UPDATE wishlist_items AS wi
+        SET tenant_id = p.tenant_id
+        FROM products AS p
+        WHERE wi.product_id = p.id AND wi.tenant_id IS NULL AND p.tenant_id IS NOT NULL
+    """)
+
+    # Preserve legacy single-storefront settings only when one retailer owns the
+    # installation. With multiple retailers, global settings are not copied into
+    # every tenant because doing so could disclose another shop's business identity.
+    if len(retailers) == 1:
+        tenant_id = retailers[0]["id"]
+        settings = bind.execute(sa.text("""
+            SELECT key, value FROM business_settings
+            WHERE key IN ('business_profile', 'profile', 'business_branding', 'homepage_settings', 'commerce_settings')
+        """)).mappings().all()
+        copied = set()
+        for row in settings:
+            key = row["key"]
+            if key == "profile":
+                key = "business_profile"
+            if key in copied:
+                continue
+            copied.add(key)
+            bind.execute(sa.text("""
+                INSERT INTO tenant_settings (id, tenant_id, key, value, created_at, updated_at)
+                VALUES (:id, :tenant_id, :key, :value, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+                ON CONFLICT (tenant_id, key) DO NOTHING
+            """), {
+                "id": f"{tenant_id}:{key}",
+                "tenant_id": tenant_id,
+                "key": key,
+                "value": row["value"],
+            })
+
+
+def downgrade():
+    for table in ("wishlist_items", "shopping_cart_items", "retail_orders", "product_variants",
+                  "products", "categories", "branches", "users"):
+        op.drop_index(f"ix_{table}_tenant_id", table_name=table)
+        op.drop_constraint(f"fk_{table}_tenant_id_tenants", table, type_="foreignkey")
+        op.drop_column(table, "tenant_id")
+    op.drop_index("ix_tenant_settings_tenant_id", table_name="tenant_settings")
+    op.drop_table("tenant_settings")
+    op.drop_index("ix_tenants_status", table_name="tenants")
+    op.drop_index("ix_tenants_custom_domain", table_name="tenants")
+    op.drop_index("ix_tenants_slug", table_name="tenants")
+    op.drop_index("ix_tenants_owner_user_id", table_name="tenants")
+    op.drop_table("tenants")
