@@ -170,9 +170,9 @@ export default function Register(){
     <input className="form-control register-field" type="text" value={code} onChange={event=>setCode(event.target.value.replace(/\D/g,'').slice(0,6))} maxLength={6} inputMode="numeric" autoComplete="one-time-code" aria-label="Email verification code" placeholder="6-digit email verification code" required/>
     {!alreadyVerified&&<button className="btn btn-primary w-100 register-submit" type="submit" disabled={code.length!==6}><ShieldCheck size={17}/> Verify email</button>}
     {!alreadyVerified&&<div className="register-resend-row"><button type="button" className="btn btn-link" onClick={resendOtp} disabled={resending||resendSeconds>0}>{resending?'Sending OTP…':resendSeconds>0?'Resend OTP in '+resendSeconds+'s':'Resend OTP'}</button><small>{resendSeconds>0?'A new code can be requested when the timer finishes.':'Didn’t receive the email? Check spam, then request a new code.'}</small></div>}
-    {alreadyVerified&&<button type="button" className="btn btn-primary w-100 register-submit" onClick={()=>location.href='/login'}>Continue to sign in</button>}
+    {alreadyVerified&&<button type="button" className="btn btn-primary w-100 register-submit" onClick={()=>location.href=tenantSlug?'/login?tenant='+encodeURIComponent(tenantSlug):'/login'}>Continue to sign in</button>}
    </form>}
-   <button type="button" className="btn btn-link w-100 register-back" onClick={()=>location.href='/login'}><ArrowLeft size={14}/> Back to sign in</button>
+   <button type="button" className="btn btn-link w-100 register-back" onClick={()=>location.href=tenantSlug?'/login?tenant='+encodeURIComponent(tenantSlug):'/login'}><ArrowLeft size={14}/> Back to sign in</button>
   </section>
  </main>;
 }
