@@ -311,26 +311,28 @@ def list_branches(user:User=Depends(current_user),db:Session=Depends(get_db)):
 
 
 @router.post('/branches')
-def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,'branch.manage'):
         raise HTTPException(403,'Missing permission: branch.manage')
     code=data.code.strip().upper()
     name=data.name.strip()
     if not code or not name:
         raise HTTPException(400,'Branch code and name are required')
-    tenant=tenant_for_user(db,user) if user.role.code != "super_admin" else None
-    code_query=select(Branch.id).where(Branch.code==code)
-    if tenant:
-        code_query=code_query.where(Branch.tenant_id==tenant.id)
+    if user.role.code=="super_admin":
+        if not tenant_slug:
+            raise HTTPException(400,"Select a retailer tenant before creating a branch.")
+        tenant=db.scalar(select(Tenant).where(Tenant.slug==tenant_slug.strip().lower(),Tenant.status=="active"))
+        if not tenant:
+            raise HTTPException(404,"Active retailer tenant not found.")
     else:
-        code_query=code_query.where(Branch.tenant_id.is_(None))
+        tenant=tenant_for_user(db,user)
+    code_query=select(Branch.id).where(Branch.code==code,Branch.tenant_id==tenant.id)
     if db.scalar(code_query):
         raise HTTPException(409,'Branch code already exists in this store')
     values=data.model_dump()
     values.update(code=code,name=name,email=str(data.email).strip() if data.email else None)
-    if tenant:
-        values["tenant_id"]=tenant.id
-        values["retailer_id"]=tenant.owner_user_id
+    values["tenant_id"]=tenant.id
+    values["retailer_id"]=tenant.owner_user_id
     b=Branch(**values); db.add(b); db.flush()
     audit(db,user,'branch.create','branch',b.id,after=values,request=request); db.commit()
     return {"id":b.id,"code":b.code,"name":b.name,"city":b.city,"state":b.state,"is_active":b.is_active}
