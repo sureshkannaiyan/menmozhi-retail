@@ -370,7 +370,7 @@ def archive_product(product_id:str,request:Request,user:User=Depends(current_use
 def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
     if not p or p.is_archived: raise HTTPException(404,'Active product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     sku=data.sku.strip()
     if not sku: raise HTTPException(400,'Variant SKU is required')
     validate_unique_sku(db,sku,tenant_id=p.tenant_id)
@@ -383,7 +383,7 @@ def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db
 def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     if data.is_primary:
         for img in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)).all(): img.is_primary=False
     img=ProductImage(product_id=p.id,**data.model_dump());db.add(img);db.commit();db.refresh(img);return {'id':img.id,'image_url':img.image_url,'is_primary':img.is_primary}
@@ -429,7 +429,7 @@ async def upload_product_image(file:UploadFile=File(...),user:User=Depends(curre
 def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.approve');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     if data.decision=='reject' and not (data.reason or '').strip(): raise HTTPException(400,'Rejection reason is required')
     if data.decision=='approve' and data.initial_stock is not None and data.initial_stock>0:
         set_initial_stock(db,user,p,data.branch_id,data.initial_stock,reason='Stock confirmed during product approval')
@@ -463,7 +463,7 @@ def adjust_stock(data:StockAdjustmentIn,request:Request,user:User=Depends(curren
         check_branch_access(db,user,data.branch_id)
     p=db.get(Product,data.product_id)
     if not p or p.is_archived: raise HTTPException(404,'Product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     if data.variant_id:
         v=db.get(ProductVariant,data.variant_id)
         if not v or v.product_id!=p.id: raise HTTPException(400,'Variant does not belong to product')
