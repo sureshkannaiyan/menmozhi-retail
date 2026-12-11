@@ -204,7 +204,7 @@ def ensure_invoice(db, order):
  from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
  from xml.sax.saxutils import escape
  supplier=tenant_setting(db,order.tenant_id or order.retailer_id,"business_profile",{})
- if not supplier and order.tenant_id is None:
+ if not supplier and order.tenant_id is None and order.retailer_id is None:
   settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
   supplier=settings_row.value if settings_row else {}
  now=datetime.now(timezone.utc)
