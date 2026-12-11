@@ -298,33 +298,6 @@ def upgrade():
         WHERE j.shopper_id = u.id AND j.tenant_id IS NULL AND u.tenant_id IS NOT NULL
     """)
 
-    op.execute("""
-        UPDATE commerce_activity_events AS e
-        SET tenant_id = p.tenant_id
-        FROM products AS p
-        WHERE e.product_id = p.id AND e.tenant_id IS NULL AND p.tenant_id IS NOT NULL
-    """)
-    op.execute("""
-        UPDATE commerce_activity_events AS e
-        SET tenant_id = o.tenant_id
-        FROM retail_orders AS o
-        WHERE e.tenant_id IS NULL
-          AND e.extra_data->>'order_id' = o.id
-          AND o.tenant_id IS NOT NULL
-    """)
-    op.execute("""
-        UPDATE tryon_jobs AS j
-        SET tenant_id = p.tenant_id
-        FROM products AS p
-        WHERE j.product_id = p.id AND j.tenant_id IS NULL AND p.tenant_id IS NOT NULL
-    """)
-    op.execute("""
-        UPDATE tryon_jobs AS j
-        SET tenant_id = u.tenant_id
-        FROM users AS u
-        WHERE j.shopper_id = u.id AND j.tenant_id IS NULL AND u.tenant_id IS NOT NULL
-    """)
-
     # Preserve legacy single-storefront settings only when one retailer owns the
     # installation. With multiple retailers, global settings are not copied into
     # every tenant because doing so could disclose another shop's business identity.
