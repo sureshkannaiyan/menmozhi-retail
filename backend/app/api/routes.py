@@ -18,7 +18,7 @@ from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, Bu
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
 from app.services.device_analytics import classify_device_type
-from app.services.tenancy import tenant_for_user, unique_tenant_slug
+from app.services.tenancy import tenant_for_user, unique_tenant_slug, tenant_setting, save_tenant_setting
 router=APIRouter()
 logger=logging.getLogger(__name__)
 def user_out(u):
@@ -254,23 +254,47 @@ def logout(user:User=Depends(current_user),db:Session=Depends(get_db),request:Re
     return {"ok":True}
 @router.get('/dashboard/summary')
 def summary(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    active=db.scalar(select(func.count(UserSession.id)).where(UserSession.revoked_at.is_(None),UserSession.expires_at>datetime.now(timezone.utc),UserSession.last_seen_at>datetime.now(timezone.utc)-timedelta(minutes=5))) or 0
-    branches=db.scalar(select(func.count(Branch.id)).where(Branch.is_active.is_(True))) or 0
-    users=db.scalar(select(func.count(User.id)).where(User.is_active.is_(True))) or 0
+    now=datetime.now(timezone.utc)
+    sessions=select(func.count(UserSession.id)).join(User,User.id==UserSession.user_id).where(
+        UserSession.revoked_at.is_(None),UserSession.expires_at>now,UserSession.last_seen_at>now-timedelta(minutes=5)
+    )
+    branch_query=select(func.count(Branch.id)).where(Branch.is_active.is_(True))
+    user_query=select(func.count(User.id)).where(User.is_active.is_(True))
+    if user.role.code!='super_admin':
+        tenant=tenant_for_user(db,user)
+        sessions=sessions.where(User.tenant_id==tenant.id)
+        branch_query=branch_query.where(Branch.tenant_id==tenant.id)
+        user_query=user_query.where(User.tenant_id==tenant.id)
+    active=db.scalar(sessions) or 0
+    branches=db.scalar(branch_query) or 0
+    users=db.scalar(user_query) or 0
     return {"active_sessions":active,"active_branches":branches,"active_users":users,"role":user.role.code}
+
+
 @router.get('/business')
 def get_business(user:User=Depends(current_user),db:Session=Depends(get_db)):
-    s=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
-    return s.value if s else {}
+    if user.role.code=='super_admin':
+        row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
+        return row.value if row else {}
+    tenant=tenant_for_user(db,user)
+    return tenant_setting(db,tenant.id,'business_profile',{})
+
+
 @router.put('/business')
-def put_business(data:BusinessIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db)):
+def put_business(data:BusinessIn,request:Request,user:User=Depends(allow_roles('admin','super_admin')),db:Session=Depends(get_db),tenant_slug:str|None=None):
     if not has_permission(db,user,'business.manage'): raise HTTPException(403,'Missing permission: business.manage')
-    s=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
-    before=s.value if s else None
-    if not s: s=BusinessSetting(key='profile',value=data.model_dump()); db.add(s)
-    else: s.value=data.model_dump()
-    audit(db,user,'business.profile.update','business_setting',s.id,before,data.model_dump(),request); db.commit()
-    return s.value
+    if user.role.code=='super_admin':
+        if not tenant_slug: raise HTTPException(400,'Select a retailer tenant before editing its business profile.')
+        tenant=db.scalar(select(Tenant).where(Tenant.slug==tenant_slug.strip().lower()))
+        if not tenant: raise HTTPException(404,'Retailer tenant not found.')
+    else:
+        tenant=tenant_for_user(db,user)
+    before=tenant_setting(db,tenant.id,'business_profile',{})
+    save_tenant_setting(db,tenant.id,'business_profile',data.model_dump())
+    db.flush()
+    audit(db,user,'business.profile.update','tenant_setting',tenant.id,before,data.model_dump(),request)
+    db.commit()
+    return data.model_dump()
 @router.get('/branches')
 def list_branches(user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role.code == "super_admin":
@@ -294,12 +318,17 @@ def create_branch(data:BranchIn,request:Request,user:User=Depends(current_user),
     name=data.name.strip()
     if not code or not name:
         raise HTTPException(400,'Branch code and name are required')
-    if db.scalar(select(Branch.id).where(Branch.code==code)):
-        raise HTTPException(409,'Branch code already exists')
+    tenant=tenant_for_user(db,user) if user.role.code != "super_admin" else None
+    code_query=select(Branch.id).where(Branch.code==code)
+    if tenant:
+        code_query=code_query.where(Branch.tenant_id==tenant.id)
+    else:
+        code_query=code_query.where(Branch.tenant_id.is_(None))
+    if db.scalar(code_query):
+        raise HTTPException(409,'Branch code already exists in this store')
     values=data.model_dump()
     values.update(code=code,name=name,email=str(data.email).strip() if data.email else None)
-    if user.role.code != "super_admin":
-        tenant=tenant_for_user(db,user)
+    if tenant:
         values["tenant_id"]=tenant.id
         values["retailer_id"]=tenant.owner_user_id
     b=Branch(**values); db.add(b); db.flush()
@@ -367,22 +396,30 @@ def account_in_retailer_scope(db:Session,retailer:User,target:User):
         return True
     if target.role.code=='super_admin':
         return False
-    return retailer.role.code in ('admin','end_user')
+    tenant=tenant_for_user(db,retailer,required=False)
+    if not tenant:
+        return False
+    if target.tenant_id==tenant.id:
+        return True
+    # Safe compatibility for old accounts whose tenant column has not yet been backfilled.
+    return target.tenant_id is None and (
+        target.retailer_id==tenant.owner_user_id or target.parent_user_id==tenant.owner_user_id
+    )
 
 
 def build_account_list_query(db:Session,user:User):
     user_query=select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
-
-    # Super Admin's directory is global and includes every account role.
     if user.role.code=='super_admin':
         return user_query
-
-    # Retailers and staff can view the global account directory, but Super
-    # Admin accounts are intentionally excluded from non-Super-Admin views.
-    if user.role.code in ('admin','end_user'):
-        return user_query.where(User.role.has(Role.code!='super_admin'))
-
-    # Other roles do not receive the account directory.
+    if user.role.code in ('admin','end_user','staff','manager'):
+        tenant=tenant_for_user(db,user)
+        return user_query.where(or_(
+            User.tenant_id==tenant.id,
+            and_(
+                User.tenant_id.is_(None),
+                or_(User.retailer_id==tenant.owner_user_id,User.parent_user_id==tenant.owner_user_id),
+            ),
+        ))
     return user_query.where(User.id==user.id)
 
 
@@ -458,12 +495,11 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     role=db.scalar(select(Role).where(Role.code==data.role_code))
     if not role: raise HTTPException(400,'Invalid role')
     branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
-    if user.role.code == "admin":
-        tenant_id=user.retailer_id or user.id
-        branches=[b for b in branches if b.retailer_id in (tenant_id,None)]
-        if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer account')
-    if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
     parent_tenant=tenant_for_user(db,user,required=False) if user.role.code!='super_admin' else None
+    if parent_tenant:
+        branches=[b for b in branches if b.tenant_id==parent_tenant.id]
+        if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are outside your retailer tenant')
+    if len(branches)!=len(set(data.branch_ids)): raise HTTPException(400,'One or more branches are invalid')
     new=User(email=email,full_name=data.full_name,password_hash=hash_password(data.password),role_id=role.id,phone=data.phone,is_active=True,is_verified=False,parent_user_id=user.id if user.role.code!='super_admin' else None)
     db.add(new); db.flush()
     if data.role_code == "admin":
