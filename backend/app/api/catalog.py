@@ -50,23 +50,35 @@ def initial_product_publication(user):
         return "approved", True
     return "pending_approval", False
 
-def validate_unique_sku(db, sku, *, product_id=None, variant_id=None):
-    product_q=select(Product).where(Product.sku==sku)
-    variant_q=select(ProductVariant).where(ProductVariant.sku==sku)
+def validate_unique_sku(db, sku, *, tenant_id=None, product_id=None, variant_id=None):
+    product_q=select(Product.id).where(Product.sku==sku)
+    variant_q=select(ProductVariant.id).where(ProductVariant.sku==sku)
+    if tenant_id:
+        product_q=product_q.where(Product.tenant_id==tenant_id)
+        variant_q=variant_q.where(ProductVariant.tenant_id==tenant_id)
+    else:
+        product_q=product_q.where(Product.tenant_id.is_(None))
+        variant_q=variant_q.where(ProductVariant.tenant_id.is_(None))
     if product_id: product_q=product_q.where(Product.id!=product_id)
     if variant_id: variant_q=variant_q.where(ProductVariant.id!=variant_id)
     if db.scalar(product_q) or db.scalar(variant_q):
-        raise HTTPException(409, 'SKU already exists')
+        raise HTTPException(409, 'SKU already exists in this store')
 
-def validate_unique_barcode(db, barcode, *, product_id=None, variant_id=None):
+def validate_unique_barcode(db, barcode, *, tenant_id=None, product_id=None, variant_id=None):
     if not barcode:
         return
-    product_q=select(Product).where(Product.barcode==barcode)
-    variant_q=select(ProductVariant).where(ProductVariant.barcode==barcode)
+    product_q=select(Product.id).where(Product.barcode==barcode)
+    variant_q=select(ProductVariant.id).where(ProductVariant.barcode==barcode)
+    if tenant_id:
+        product_q=product_q.where(Product.tenant_id==tenant_id)
+        variant_q=variant_q.where(ProductVariant.tenant_id==tenant_id)
+    else:
+        product_q=product_q.where(Product.tenant_id.is_(None))
+        variant_q=variant_q.where(ProductVariant.tenant_id.is_(None))
     if product_id: product_q=product_q.where(Product.id!=product_id)
     if variant_id: variant_q=variant_q.where(ProductVariant.id!=variant_id)
     if db.scalar(product_q) or db.scalar(variant_q):
-        raise HTTPException(409, 'Barcode already exists')
+        raise HTTPException(409, 'Barcode already exists in this store')
 
 def check_branch_access(db, user, branch_id):
     if not branch_id:
@@ -214,7 +226,7 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
     product=db.get(Product,product_id)
     if not product or product.is_archived:
         raise HTTPException(404,'Product not found')
-    require_product_owner(product,user)
+    require_product_owner(product,user,db)
     if variant_id:
         variant=db.get(ProductVariant,variant_id)
         if not variant or variant.product_id!=product.id:
@@ -257,8 +269,10 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
     require(user,db,'product.create')
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
-    validate_unique_sku(db,sku)
-    validate_unique_barcode(db,barcode)
+    tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
+    tenant_id=tenant.id if tenant else None
+    validate_unique_sku(db,sku,tenant_id=tenant_id)
+    validate_unique_barcode(db,barcode,tenant_id=tenant_id)
     if data.category_id:
         category=db.get(Category,data.category_id)
         tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
@@ -268,7 +282,6 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
     values['sku']=sku; values['barcode']=barcode
-    tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
     values['retailer_id']=retailer_owner_id(user,db)
     values['tenant_id']=tenant.id if tenant else None
     initial_status, is_published = initial_product_publication(user)
@@ -292,7 +305,11 @@ def bulk_archive_products(data:dict,request:Request,user:User=Depends(current_us
     if not isinstance(ids,list) or not ids or len(ids)>500:
         raise HTTPException(400,'Select between 1 and 500 products to archive')
     ids=list(dict.fromkeys(str(x) for x in ids if x))
-    rows=db.scalars(select(Product).where(Product.id.in_(ids),Product.is_archived.is_(False)).with_for_update()).all()
+    query=select(Product).where(Product.id.in_(ids),Product.is_archived.is_(False))
+    if user.role.code!="super_admin":
+        tenant=tenant_for_user(db,user)
+        query=query.where(Product.tenant_id==tenant.id)
+    rows=db.scalars(query.with_for_update()).all()
     if not rows: raise HTTPException(404,'No active products found for the selected IDs')
     if len(rows)!=len(ids): raise HTTPException(400,'One or more selected products are missing or already archived; refresh the catalogue and try again')
     now=datetime.now(timezone.utc)
@@ -318,9 +335,12 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
     require_product_owner(p,user,db)
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
-    validate_unique_sku(db,sku,product_id=p.id)
-    validate_unique_barcode(db,barcode,product_id=p.id)
-    if data.category_id and not db.get(Category,data.category_id): raise HTTPException(400,'Category not found')
+    validate_unique_sku(db,sku,tenant_id=p.tenant_id,product_id=p.id)
+    validate_unique_barcode(db,barcode,tenant_id=p.tenant_id,product_id=p.id)
+    if data.category_id:
+        category=db.get(Category,data.category_id)
+        if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id)):
+            raise HTTPException(400,'Category not found in this store')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
@@ -342,7 +362,7 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
 def archive_product(product_id:str,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.edit');p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
-    require_product_owner(p,user)
+    require_product_owner(p,user,db)
     p.is_archived=True;p.is_published=False;p.status='archived'
     db.add(AuditLog(actor_user_id=user.id,action='product.archive',resource_type='product',resource_id=p.id,ip_address=request.client.host if request.client else None));db.commit();return {'ok':True}
 
@@ -353,9 +373,9 @@ def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db
     require_product_owner(p,user)
     sku=data.sku.strip()
     if not sku: raise HTTPException(400,'Variant SKU is required')
-    validate_unique_sku(db,sku)
+    validate_unique_sku(db,sku,tenant_id=p.tenant_id)
     barcode=(data.barcode or '').strip() or None
-    validate_unique_barcode(db,barcode)
+    validate_unique_barcode(db,barcode,tenant_id=p.tenant_id)
     values=data.model_dump(); values['sku']=sku; values['barcode']=barcode; values['name']=data.name.strip()
     v=ProductVariant(product_id=product_id,tenant_id=p.tenant_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
 
