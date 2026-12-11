@@ -19,9 +19,10 @@ from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
 from app.services.realtime import redis_event_stream
+from app.services.tenancy import tenant_for_user, tenant_setting, resolve_public_tenant
 from app.services.tenancy import tenant_for_user, tenant_setting
 from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
-from app.models import (User, Role, Tenant, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
+from app.models import (User, Role, Tenant, TenantSetting, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage, UserBranchAccess)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
@@ -194,8 +195,10 @@ def ensure_invoice(db, order):
  from reportlab.lib.units import mm
  from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
  from xml.sax.saxutils import escape
- settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
- supplier=settings_row.value if settings_row else {}
+ supplier=tenant_setting(db,order.tenant_id or order.retailer_id,"business_profile",{})
+ if not supplier and order.tenant_id is None:
+  settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
+  supplier=settings_row.value if settings_row else {}
  now=datetime.now(timezone.utc)
  number='INV-'+order.order_number
  out=Path('/app/uploads/invoices'); out.mkdir(parents=True,exist_ok=True); path=out/(order.id+'.pdf')
@@ -221,13 +224,17 @@ def ensure_invoice(db, order):
  SimpleDocTemplate(str(path),pagesize=A4,rightMargin=15*mm,leftMargin=15*mm,topMargin=15*mm,bottomMargin=15*mm).build(story)
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
-def get_cart(db,user_id):
+def get_cart(db,user_id,tenant_id=None):
  rows=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user_id)).all()
  out=[]
  for row in rows:
   p=db.get(Product,row.product_id)
   v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
   if not p or not p.is_published or p.status!='approved' or p.is_archived:
+   continue
+  if row.tenant_id is None and p.tenant_id:
+   row.tenant_id=p.tenant_id
+  if tenant_id and row.tenant_id != tenant_id:
    continue
   if row.variant_id and (not v or not v.is_active):
    continue
@@ -255,18 +262,16 @@ def get_cart(db,user_id):
  return out
 
 @router.get('/config')
-def commerce_config(db:Session=Depends(get_db)):
- row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='commerce_settings'))
- cfg=row.value if row and isinstance(row.value,dict) else {}
- profile=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
- brand=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_branding'))
- profile_data=profile.value if profile and isinstance(profile.value,dict) else {}
- brand_data=brand.value if brand and isinstance(brand.value,dict) else {}
+def commerce_config(tenant_slug:str|None=None,db:Session=Depends(get_db)):
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
+ cfg=tenant_setting(db,tenant.id,'commerce_settings',{}) if tenant else {}
+ profile_data=tenant_setting(db,tenant.id,'business_profile',{}) if tenant else {}
+ brand_data=tenant_setting(db,tenant.id,'business_branding',{}) if tenant else {}
  try:
   shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
  except Exception:
   shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
- return {'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':'INR','payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+ return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
  from app.core.security import validate_customer_password
@@ -369,26 +374,31 @@ def delete_address(address_id:str,user:User=Depends(shopper_user),db:Session=Dep
  db.delete(a); db.commit(); return {'deleted':True}
 
 @router.get('/cart')
-def cart_get(user:User=Depends(shopper_user),db:Session=Depends(get_db)):
- items=get_cart(db,user.id); subtotal=sum((money(x['price'])*x['quantity'] for x in items),Decimal('0.00'))
- return {'items':items,'subtotal':str(subtotal),'item_count':sum(x['quantity'] for x in items)}
+def cart_get(tenant_slug:str|None=None,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else None
+ items=get_cart(db,user.id,tenant.id if tenant else None)
+ subtotal=sum((money(x['price'])*x['quantity'] for x in items),Decimal('0.00'))
+ return {'items':items,'subtotal':str(subtotal),'item_count':sum(x['quantity'] for x in items),'tenant_id':tenant.id if tenant else None}
 
 @router.post('/cart/items')
 def cart_add(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
  pid=data.get('product_id'); vid=data.get('variant_id'); qty=int(data.get('quantity',1))
  if qty<1 or qty>50: raise HTTPException(400,'Quantity must be between 1 and 50')
  p=db.scalar(select(Product).where(Product.id==pid,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)))
- if not p: raise HTTPException(404,'Product is not available')
- if vid and not db.scalar(select(ProductVariant).where(ProductVariant.id==vid,ProductVariant.product_id==pid,ProductVariant.is_active.is_(True))): raise HTTPException(400,'Invalid product variant')
- row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id,ShoppingCartItem.product_id==pid,ShoppingCartItem.variant_id==vid))
+ if not p or not p.tenant_id: raise HTTPException(404,'Product is not available in a retailer store')
+ tenant_slug=str(data.get('tenant_slug') or '').strip() or None
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else db.get(Tenant,p.tenant_id)
+ if not tenant or tenant.id!=p.tenant_id or tenant.status!='active': raise HTTPException(404,'Product is not available in this store')
+ if vid and not db.scalar(select(ProductVariant).where(ProductVariant.id==vid,ProductVariant.product_id==pid,ProductVariant.tenant_id==tenant.id,ProductVariant.is_active.is_(True))): raise HTTPException(400,'Invalid product variant')
+ row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id,ShoppingCartItem.tenant_id==tenant.id,ShoppingCartItem.product_id==pid,ShoppingCartItem.variant_id==vid))
  if row:
   row.quantity=min(50,row.quantity+qty)
   event_type='cart_quantity_updated'
  else:
-  row=ShoppingCartItem(user_id=user.id,product_id=pid,variant_id=vid,quantity=qty); db.add(row)
+  row=ShoppingCartItem(user_id=user.id,tenant_id=tenant.id,product_id=pid,variant_id=vid,quantity=qty); db.add(row)
   event_type='cart_added'
  record_commerce_activity(db,user,event_type,p,db.get(ProductVariant,vid) if vid else None,row.quantity)
- db.commit(); return cart_get(user,db)
+ db.commit(); return cart_get(user=user,db=db,tenant_slug=tenant.slug)
 
 @router.patch('/cart/items/{item_id}')
 def cart_update(item_id:str,data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
