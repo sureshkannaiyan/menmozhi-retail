@@ -143,5 +143,46 @@ class CustomerRegistrationOtpTests(unittest.TestCase):
         self.db.commit.assert_not_called()
 
 
+    @patch("app.api.routes.logger.warning")
+    @patch("app.api.routes.send_email", return_value=True)
+    @patch("app.api.routes.secrets.randbelow", return_value=123456)
+    def test_issue_otp_logs_email_code_and_purpose_when_enabled(
+        self, _code, _send_email, terminal_log
+    ):
+        self.db.scalar.return_value = None
+        expected_purposes = {
+            "verify_email": "ACCOUNT_CREATION / EMAIL_VERIFICATION",
+            "password_reset": "PASSWORD_RESET",
+            "profile_password_change": "ACCOUNT_MODIFICATION / PASSWORD_CHANGE",
+        }
+
+        with patch.object(routes.settings, "OTP_TERMINAL_LOG_ENABLED", True):
+            for purpose, label in expected_purposes.items():
+                with self.subTest(purpose=purpose):
+                    routes.issue_otp(self.db, "customer@example.com", purpose, self.request)
+                    terminal_log.assert_called_once()
+                    logged = " ".join(str(value) for value in terminal_log.call_args.args)
+                    self.assertIn("OTP GENERATED", logged)
+                    self.assertIn(label, logged)
+                    self.assertIn("customer@example.com", logged)
+                    self.assertIn("123456", logged)
+                    terminal_log.reset_mock()
+
+    @patch("app.api.routes.logger.warning")
+    @patch("app.api.routes.send_email", return_value=True)
+    @patch("app.api.routes.secrets.randbelow", return_value=123456)
+    def test_issue_otp_does_not_log_when_terminal_logging_is_disabled(
+        self, _code, _send_email, terminal_log
+    ):
+        self.db.scalar.return_value = None
+
+        with patch.object(routes.settings, "OTP_TERMINAL_LOG_ENABLED", False):
+            routes.issue_otp(
+                self.db, "customer@example.com", "password_reset", self.request
+            )
+
+        terminal_log.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
