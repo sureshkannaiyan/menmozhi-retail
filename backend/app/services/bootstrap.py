@@ -63,7 +63,11 @@ def bootstrap():
         # accounts created before the tenant registry was introduced.
         retailers=db.scalars(select(User).join(Role,Role.id==User.role_id).where(Role.code=='admin')).all()
         for retailer in retailers:
-            tenant=db.get(Tenant,retailer.id)
+            # owner_user_id is unique but is not necessarily the tenant primary key.
+            # Look up by owner first so existing tenant rows are reused on every startup.
+            tenant=db.scalar(select(Tenant).where(Tenant.owner_user_id==retailer.id))
+            if not tenant:
+                tenant=db.get(Tenant,retailer.id)
             if not tenant:
                 tenant=Tenant(
                     id=retailer.id,
