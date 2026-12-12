@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useState} from 'react';
 import {Store,ArrowRight,RefreshCw,Search,MapPin,Sparkles,ShoppingBag,Briefcase,Star,Lock,SlidersHorizontal} from 'lucide-react';
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
@@ -12,7 +12,6 @@ export default function TenantDirectory(){
  const token=useAuth(s=>s.token);
  const [data,setData]=useState({stores:[],featured_stores:[],products:[],services:[],categories:{products:[],services:[]},locations:[]});
  const [filters,setFilters]=useState(empty),[loading,setLoading]=useState(true),[error,setError]=useState('');
- const [kind,setKind]=useState('products');
  useEffect(()=>{
   let active=true;
   api.get('/storefront/marketplace',{params:filters}).then(({data})=>{if(active)setData(data||{})})
