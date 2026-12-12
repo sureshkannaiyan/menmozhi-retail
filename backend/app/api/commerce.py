@@ -200,7 +200,7 @@ GST_STATE_CODES = {"JAMMU AND KASHMIR":"01","HIMACHAL PRADESH":"02","PUNJAB":"03
 
 def gst_tax_breakdown(db, order, supplier):
     profile = db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id == order.tenant_id)) if order.tenant_id else None
-    gstin = (profile.gstin if profile and profile.gst_registered else None) or supplier.get("gstin")
+    gstin = (profile.gstin if profile.gst_registered else None) if profile else supplier.get("gstin")
     state = (profile.state if profile else None) or supplier.get("state")
     seller_code = str(gstin)[:2] if gstin else GST_STATE_CODES.get(str(state or "").strip().upper())
     address = order.address_snapshot or {}
