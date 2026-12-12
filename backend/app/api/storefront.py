@@ -1,4 +1,5 @@
 from decimal import Decimal
+from datetime import datetime, timezone
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -7,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.catalog import Product, ProductImage, ProductVariant, Category, Inventory
-from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting, Role, AuditLog
+from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting, Role, AuditLog, UserSession
 from app.core.security import hash_password, validate_password_strength
 from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
@@ -624,6 +625,110 @@ def commerce_admin_update_settings(
         "saved": True,
         "cod_enabled": bool(cfg.get("cod_enabled", settings.COD_ENABLED)),
         "shipping_fee": str(money(cfg.get("shipping_fee", settings.DEFAULT_SHIPPING_FEE))),
+    }
+
+
+@router.get("/admin/convertible-users")
+def storefront_convertible_users(
+    user: User = Depends(allow_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    """List existing standalone customer/staff accounts eligible for retailer conversion."""
+    rows = db.execute(
+        select(User, Role.code)
+        .join(Role, Role.id == User.role_id)
+        .where(
+            Role.code.in_(("customer", "end_user", "staff")),
+            User.is_active.is_(True),
+            User.deleted_at.is_(None),
+            User.tenant_id.is_(None),
+            or_(User.retailer_id.is_(None), User.retailer_id == User.id),
+            User.parent_user_id.is_(None),
+            ~select(Tenant.id).where(Tenant.owner_user_id == User.id).exists(),
+        )
+        .order_by(User.full_name, User.email)
+        .limit(500)
+    ).all()
+    return {"items": [
+        {"id": account.id, "name": account.full_name, "email": account.email,
+         "phone": account.phone, "role": role_code}
+        for account, role_code in rows
+    ]}
+
+
+@router.post("/admin/tenants/convert-user", status_code=201)
+def storefront_convert_existing_user(
+    data: dict,
+    request: Request,
+    user: User = Depends(allow_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    """Promote an eligible standalone account to retailer without changing its login."""
+    account_id = str(data.get("user_id") or "").strip()
+    display_name = str(data.get("display_name") or "").strip()
+    requested_slug = str(data.get("slug") or display_name).strip().lower()
+    custom_domain = str(data.get("custom_domain") or "").strip().lower().rstrip(".") or None
+    if len(display_name) < 2 or len(display_name) > 160:
+        raise HTTPException(400, "Store name must contain 2 to 160 characters.")
+    account = db.scalar(select(User).where(User.id == account_id).with_for_update())
+    if not account or not account.is_active or account.deleted_at is not None:
+        raise HTTPException(404, "Active account not found.")
+    role_code = account.role.code if account.role else ""
+    if role_code not in ("customer", "end_user", "staff"):
+        raise HTTPException(409, "Only existing standalone customer or staff accounts can be converted.")
+    if account.tenant_id or account.parent_user_id or (account.retailer_id and account.retailer_id != account.id):
+        raise HTTPException(409, "This account is linked to another retailer. Convert a standalone account instead.")
+    if db.scalar(select(Tenant.id).where(Tenant.owner_user_id == account.id)):
+        raise HTTPException(409, "This account already owns a retailer workspace.")
+
+    slug_base = re.sub(r"[^a-z0-9]+", "-", requested_slug).strip("-")[:80].strip("-")
+    if not slug_base:
+        raise HTTPException(400, "Enter a valid store URL slug.")
+    slug = unique_tenant_slug(db, slug_base)
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", custom_domain)):
+        raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
+    if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain)):
+        raise HTTPException(409, "This custom domain is already assigned to another tenant.")
+    admin_role = db.scalar(select(Role).where(Role.code == "admin"))
+    if not admin_role:
+        raise HTTPException(500, "Retailer administrator role is not configured.")
+
+    previous = {"role": role_code, "tenant_id": account.tenant_id,
+                "retailer_id": account.retailer_id, "parent_user_id": account.parent_user_id}
+    tenant = Tenant(owner_user_id=account.id, slug=slug, display_name=display_name,
+                    custom_domain=custom_domain, status="active")
+    db.add(tenant)
+    db.flush()
+    account.role_id = admin_role.id
+    account.tenant_id = tenant.id
+    account.retailer_id = account.id
+    account.parent_user_id = None
+    profile = {"display_name": display_name, "legal_name": display_name,
+               "email": account.email, "phone": account.phone or "",
+               "currency": "INR", "timezone": "Asia/Kolkata"}
+    save_tenant_setting(db, tenant.id, "business_profile", profile)
+    save_tenant_setting(db, tenant.id, "business_branding", {"primary_color": "#2456a6"})
+    # Revoke refresh sessions so the account must sign in again with its existing credentials.
+    for session in db.scalars(select(UserSession).where(
+        UserSession.user_id == account.id, UserSession.revoked_at.is_(None)
+    )).all():
+        session.revoked_at = datetime.now(timezone.utc)
+    db.add(AuditLog(
+        actor_user_id=user.id, action="tenant.convert_existing_user",
+        resource_type="tenant", resource_id=tenant.id,
+        before_data=previous,
+        after_data={"role": "admin", "tenant_id": tenant.id, "owner_user_id": account.id,
+                    "slug": slug, "display_name": display_name},
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "id": tenant.id, "slug": tenant.slug, "name": tenant.display_name,
+        "display_name": tenant.display_name, "custom_domain": tenant.custom_domain,
+        "status": tenant.status, "owner_email": account.email,
+        "owner_name": account.full_name, "phone": account.phone,
+        "store_url": f"/shop/{tenant.slug}", "converted_existing_account": True,
+        "existing_login_preserved": True,
     }
 
 
