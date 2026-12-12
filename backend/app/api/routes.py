@@ -788,7 +788,7 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         if db.get(Tenant,target.id) and next_role!='admin':
             raise HTTPException(409,'This account owns a retailer tenant. Suspend or transfer the tenant before changing its role.')
         if next_role=='admin' and target.role.code!='admin':
-            raise HTTPException(409,'Create a new retailer account instead of converting an existing account.')
+            raise HTTPException(409,'Use Tenant Management → Convert existing account into retailer so the store profile and access are set up safely.')
         target.role=role
     for key in ('address_line1','address_line2','city','state','pincode','country'):
         if key in payload:
