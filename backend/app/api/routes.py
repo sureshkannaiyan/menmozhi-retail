@@ -785,30 +785,10 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         role=db.scalar(select(Role).where(Role.code==next_role))
         if not role:
             raise HTTPException(400,'Invalid account type')
-        existing_tenant=db.get(Tenant,target.id)
-        if existing_tenant and next_role!='admin':
+        if db.get(Tenant,target.id) and next_role!='admin':
             raise HTTPException(409,'This account owns a retailer tenant. Suspend or transfer the tenant before changing its role.')
         if next_role=='admin' and target.role.code!='admin':
-            if user.role.code!='super_admin':
-                raise HTTPException(403,'Only Super Admin can convert an existing account into a retailer.')
-            if payload.get('branch_ids'):
-                raise HTTPException(400,'A retailer owner cannot inherit another account’s branch assignments. Create or assign branches after conversion.')
-            # Convert the existing identity in place and bootstrap its dedicated tenant.
-            # Keep the user ID stable so login credentials and account history remain intact.
-            tenant=Tenant(
-                id=target.id,
-                owner_user_id=target.id,
-                slug=unique_tenant_slug(db,target.full_name or target.email.split('@',1)[0]),
-                display_name=(target.full_name or target.email)[:160],
-                status='active',
-            )
-            db.add(tenant)
-            db.flush()
-            target.tenant_id=tenant.id
-            target.retailer_id=target.id
-            target.parent_user_id=None
-            for old_access in db.scalars(select(UserBranchAccess).where(UserBranchAccess.user_id==target.id)).all():
-                db.delete(old_access)
+            raise HTTPException(409,'Use Tenant Management → Convert existing account into retailer so the store profile and access are set up safely.')
         target.role=role
     for key in ('address_line1','address_line2','city','state','pincode','country'):
         if key in payload:
