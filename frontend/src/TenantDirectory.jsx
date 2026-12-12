@@ -11,22 +11,22 @@ const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currenc
 export default function TenantDirectory(){
  const token=useAuth(s=>s.token);
  const [data,setData]=useState({stores:[],featured_stores:[],products:[],services:[],categories:{products:[],services:[]},locations:[]});
- const [filters,setFilters]=useState(empty),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ const [filters,setFilters]=useState(empty),[loading,setLoading]=useState(true),[error,setError]=useState(''),[page,setPage]=useState(1);
  useEffect(()=>{let active=true;api.get('/storefront/config').then(({data})=>{const slug=data?.tenant?.slug;if(active&&slug)window.location.replace('/shop/'+encodeURIComponent(slug))}).catch(()=>{});return()=>{active=false}},[]);
  useEffect(()=>{
   let active=true;
-  api.get('/storefront/marketplace',{params:filters}).then(({data})=>{if(active)setData(data||{})})
+  api.get('/marketplace/home-feed',{params:{...filters,page,page_size:24}}).then(({data})=>{if(active)setData(previous=>page===1?({...data}):({...data,products:[...(previous.products||[]),...(data.products||[])],services:[...(previous.services||[]),...(data.services||[])]}))})
    .catch(e=>{if(active)setError(e.response?.data?.detail||'Unable to load marketplace listings.')})
    .finally(()=>{if(active)setLoading(false)});
   return()=>{active=false};
- },[filters]);
+ },[filters,page]);
  const locations=data.locations||[];
  const options=(key)=>[...new Set(locations.map(x=>x[key]).filter(Boolean))].sort();
  const categories=filters.listing_type==='services'?(data.categories?.services||[]):(data.categories?.products||[]);
  const visibleProducts=filters.listing_type==='services'?[]:(data.products||[]);
  const visibleServices=filters.listing_type==='products'?[]:(data.services||[]);
  const hasFilters=Object.entries(filters).some(([k,v])=>v&&k!=='listing_type');
- function change(key,value){setFilters(v=>({...v,[key]:value}))}
+ function change(key,value){setPage(1);setFilters(v=>({...v,[key]:value}))}
  function requireLogin(path){if(token){window.location.href=path;return}sessionStorage.setItem('menmozhi_marketplace_next',path);window.location.href='/login'}
  return <main className="marketplace-home">
   <header className="marketplace-nav">
@@ -64,6 +64,7 @@ export default function TenantDirectory(){
      <div className="marketplace-service-grid">{visibleServices.map(p=><article className="marketplace-service-card" key={p.id}><div className="marketplace-service-image">{p.image_url?<img src={image(p.image_url)} alt={p.name}/>:<div><Briefcase size={28}/></div>}</div><div><small>{p.category}</small><b>{p.name}</b><span>{p.store.name} · {[p.location?.city,p.location?.state].filter(Boolean).join(', ')}</span><strong>{p.price?money(p.price,p.currency):'Request a quote'}</strong><button onClick={()=>requireLogin('/services/'+encodeURIComponent(p.store.slug))}><Lock size={13}/> Login to view details</button></div></article>)}</div>
      {!visibleServices.length&&<div className="marketplace-no-results">No services match these filters.</div>}
     </div>}
+    {((filters.listing_type==='all'&&(data.pagination?.products_has_more||data.pagination?.services_has_more))||(filters.listing_type==='products'&&data.pagination?.products_has_more)||(filters.listing_type==='services'&&data.pagination?.services_has_more))&&<div className="marketplace-load-more-wrap"><button className="marketplace-load-more" disabled={loading} onClick={()=>setPage(v=>v+1)}>{loading?'Loading…':'Load more listings'} <ArrowRight size={16}/></button><small>Showing page {page} of {Math.max(data.pagination?.products_pages||0,data.pagination?.services_pages||0)}</small></div>}
    </>}
   </section>
   <footer className="marketplace-footer"><div className="marketplace-brand"><span className="marketplace-mark">M</span><span><b>MENMOZHI</b><small>MARKETPLACE</small></span></div><span>Discover local businesses. Shop with confidence.</span><small>Powered by Menmozhi Technologies</small></footer>
