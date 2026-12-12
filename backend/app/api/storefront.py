@@ -96,7 +96,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
     tracked_variant_stock = 0
     for v in variants:
         variant_managed = has_variant_inventory(db, p.id, v.id)
-        vstock = available_stock(db, p.id, v.id, branch_id, tenant_id, p.retailer_id) if variant_managed else base_stock
+        vstock = available_stock(db, p.id, v.id, branch_id, tenant_id, (p.retailer_id or p.created_by)) if variant_managed else base_stock
         if variant_managed:
             tracked_variant_stock += vstock
         else:
