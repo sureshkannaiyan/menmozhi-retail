@@ -90,6 +90,19 @@ export default function StorefrontSettings(){
   catch(e){setMessage(e.response?.data?.detail||'Unable to cancel listing subscription')}
   finally{setSubscriptionBusy(false)}
  }
+ async function setManualBankVerification(verified){
+  if(!isSuperAdmin||!selectedSlug)return;
+  const note=window.prompt(verified?'Enter the manual bank verification note (e.g. checked original cancelled cheque and bank proof):':'Enter the reason for marking bank verification as pending:');
+  if(note===null)return;
+  if(note.trim().length<5){setMessage('Please enter a verification note of at least 5 characters.');return}
+  setSellerBusy(true);setMessage('');
+  try{
+   const {data}=await api.post('/marketplace/seller-profile/admin/bank-verification',{verified,note:note.trim()},{params:tenantParams});
+   setSellerProfile(v=>({...v,bank_verified:!!data.bank_verified}));
+   setMessage(data.message||'Manual bank verification status updated.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to update manual bank verification status.')}
+  finally{setSellerBusy(false)}
+ }
  async function saveSellerProfile(){
   setSellerBusy(true);setMessage('');
   try{
@@ -177,7 +190,7 @@ export default function StorefrontSettings(){
      <div className="col-md-6 d-flex align-items-end"><div className="form-check form-switch mb-2"><input className="form-check-input" type="checkbox" checked={!!sellerProfile.gst_registered} onChange={e=>setSellerProfile(v=>({...v,gst_registered:e.target.checked,gstin:e.target.checked?v.gstin:''}))}/><label className="form-check-label">GST-registered seller</label></div></div>
      {sellerProfile.gst_registered&&<div className="col-md-6"><label className="small fw-semibold">GSTIN</label><input className="form-control text-uppercase" maxLength="15" value={sellerProfile.gstin||''} onChange={e=>setSellerProfile(v=>({...v,gstin:e.target.value.toUpperCase()}))} placeholder="15-character GSTIN"/></div>}
     </div>
-    <hr/><div className="d-flex justify-content-between align-items-center mb-2"><b>Bank account for seller settlements</b><span className={sellerProfile.bank_verified?'badge text-bg-success':'badge text-bg-light'}>{sellerProfile.bank_verified?'Verified':'Verification pending'}</span></div>
+    <hr/><div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2"><div><b>Bank account for seller settlements</b><small className="d-block text-muted">Verification is performed manually by Menmozhi Super Admin after checking seller-submitted bank proof.</small></div><span className={sellerProfile.bank_verified?'badge text-bg-success':'badge text-bg-light'}>{sellerProfile.bank_verified?'Manually verified':'Verification pending'}</span></div>
     {sellerProfile.bank_account_masked&&<small className="d-block text-muted mb-2">Saved account: {sellerProfile.bank_account_masked} · Leave bank fields blank to keep the saved account.</small>}
     <div className="row g-3">
      <div className="col-md-6"><label className="small fw-semibold">Account holder name</label><input className="form-control" value={sellerProfile.bank_account_holder||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_holder:e.target.value}))}/></div>
@@ -185,8 +198,9 @@ export default function StorefrontSettings(){
      <div className="col-md-6"><label className="small fw-semibold">Account number</label><input className="form-control" inputMode="numeric" autoComplete="off" value={sellerProfile.bank_account_number||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_number:e.target.value}))} placeholder="Enter to add or replace"/></div>
      <div className="col-md-6"><label className="small fw-semibold">IFSC</label><input className="form-control text-uppercase" maxLength="11" value={sellerProfile.bank_ifsc||''} onChange={e=>setSellerProfile(v=>({...v,bank_ifsc:e.target.value.toUpperCase()}))} placeholder="e.g. HDFC0001234"/></div>
     </div>
-    <small className="d-block text-muted mt-2">Bank details are stored encrypted. Only the last four account digits are shown after saving. Settlement activation requires verification and the platform payout workflow.</small>
-    <button className="btn btn-primary mt-3" type="button" onClick={saveSellerProfile} disabled={sellerBusy}>{sellerBusy?'Saving…':'Save seller profile'}</button>
+    <small className="d-block text-muted mt-2">Bank details are stored encrypted. Only the last four account digits are shown after saving. No automatic bank verification or payouts are performed.</small>
+    <div className="d-flex flex-wrap gap-2 mt-3"><button className="btn btn-primary" type="button" onClick={saveSellerProfile} disabled={sellerBusy}>{sellerBusy?'Saving…':'Save seller profile'}</button>
+    {isSuperAdmin&&sellerProfile.bank_details_configured&&<><button className="btn btn-outline-success" type="button" onClick={()=>setManualBankVerification(true)} disabled={sellerBusy||sellerProfile.bank_verified}>Mark manually verified</button><button className="btn btn-outline-secondary" type="button" onClick={()=>setManualBankVerification(false)} disabled={sellerBusy||!sellerProfile.bank_verified}>Mark verification pending</button></>}</div>
    </div>
    <div className="panel-card mb-3">
     <h5>Checkout & delivery</h5>
