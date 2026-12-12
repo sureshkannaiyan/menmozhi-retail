@@ -24,6 +24,7 @@ from app.api.reviews import router as reviews_router
 from app.api.billing import router as billing_router
 from app.api.webhooks import router as webhooks_router
 from app.api.marketplace import router as marketplace_router
+from app.api.marketplace_finance import router as marketplace_finance_router
 from app.services.bootstrap import bootstrap
 from app.core.storage import PRODUCT_UPLOADS
 
@@ -87,6 +88,7 @@ app.include_router(reviews_router, prefix=settings.API_V1_PREFIX)
 app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
 app.include_router(webhooks_router, prefix=settings.API_V1_PREFIX)
 app.include_router(marketplace_router, prefix=settings.API_V1_PREFIX)
+app.include_router(marketplace_finance_router, prefix=settings.API_V1_PREFIX)
 
 PRODUCT_UPLOADS.mkdir(parents=True, exist_ok=True)
 app.mount("/uploads/products", StaticFiles(directory=str(PRODUCT_UPLOADS)), name="product-uploads")

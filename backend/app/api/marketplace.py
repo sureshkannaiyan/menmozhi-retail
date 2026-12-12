@@ -169,7 +169,7 @@ def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user)
     db.commit();db.refresh(row);return service_out(row)
 
 @router.get("/storefront/services")
-def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,db:Session=Depends(get_db)):
+def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     query=select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.status=="published")
     if category_id: query=query.where(ServiceListing.category_id==category_id)
@@ -178,7 +178,7 @@ def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,ca
     return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x) for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
-def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,db:Session=Depends(get_db)):
+def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")

@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     OTP_TERMINAL_LOG_ENABLED: bool = False
     CAPTCHA_TTL_MINUTES: int = 5
     OPENAI_API_KEY: str = ""
+    MARKETPLACE_SEARCH_MODEL: str = "gpt-4o-mini"
     OPENAI_IMAGE_MODEL: str = "gpt-image-2.6-sunburst"
     OPENAI_TIMEOUT_SECONDS: int = 150
     OPENAI_MAX_RETRIES: int = 1

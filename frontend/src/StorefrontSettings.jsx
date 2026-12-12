@@ -13,6 +13,11 @@ export default function StorefrontSettings(){
  const [branding,setBranding]=useState(EMPTY_BRANDING);
  const [home,setHome]=useState(EMPTY_HOME);
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
+ const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
+ const [sellerBusy,setSellerBusy]=useState(false);
+ const [listingSubscription,setListingSubscription]=useState(null);
+ const [sellerLedger,setSellerLedger]=useState({items:[],payable_total:'0.00'});
+ const [subscriptionBusy,setSubscriptionBusy]=useState(false);
  const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:'',status:'active'});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[message,setMessage]=useState('');
 
@@ -49,6 +54,12 @@ export default function StorefrontSettings(){
  },[isSuperAdmin,selectedSlug,loadStores]);
 
  useEffect(()=>{load()},[load]);
+ useEffect(()=>{if(!tenant?.id)return;let active=true;api.get('/marketplace/seller-profile',{params:tenantParams}).then(({data})=>{if(active)setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}))}).catch(()=>{});return()=>{active=false}},[tenant?.id,selectedSlug]);
+ useEffect(()=>{if(!tenant?.id)return;let active=true;Promise.all([
+  api.get('/marketplace/seller-profile/subscription',{params:tenantParams}),
+  api.get('/marketplace/seller-profile/ledger',{params:tenantParams})
+ ]).then(([sub,ledger])=>{if(active){setListingSubscription(sub.data);setSellerLedger(ledger.data||{items:[],payable_total:'0.00'})}}).catch(()=>{});return()=>{active=false}},[tenant?.id,selectedSlug]);
+
 
  const field=(label,key,value,setter,type='text')=><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">{label}</span><input className="form-control" type={type} value={value||''} onChange={e=>setter(v=>({...v,[key]:e.target.value}))}/></label>;
 
@@ -63,6 +74,48 @@ export default function StorefrontSettings(){
   finally{setBusy(false)}
  }
 
+
+ async function startListingSubscription(){
+  setSubscriptionBusy(true);setMessage('');
+  try{const {data}=await api.post('/marketplace/seller-profile/subscription/start',{}, {params:tenantParams});
+   if(data.checkout_url)window.location.assign(data.checkout_url);
+   else setMessage('Subscription created. Complete authorisation in your Razorpay account.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to start annual listing subscription')}
+  finally{setSubscriptionBusy(false)}
+ }
+ async function cancelListingSubscription(){
+  if(!window.confirm('Request cancellation of automatic annual listing renewal?'))return;
+  setSubscriptionBusy(true);
+  try{const {data}=await api.post('/marketplace/seller-profile/subscription/cancel',{}, {params:tenantParams});setMessage(data.message||'Cancellation request sent');const status=await api.get('/marketplace/seller-profile/subscription',{params:tenantParams});setListingSubscription(status.data)}
+  catch(e){setMessage(e.response?.data?.detail||'Unable to cancel listing subscription')}
+  finally{setSubscriptionBusy(false)}
+ }
+ async function setManualBankVerification(verified){
+  if(!isSuperAdmin||!selectedSlug)return;
+  const note=window.prompt(verified?'Enter the manual bank verification note (e.g. checked original cancelled cheque and bank proof):':'Enter the reason for marking bank verification as pending:');
+  if(note===null)return;
+  if(note.trim().length<5){setMessage('Please enter a verification note of at least 5 characters.');return}
+  setSellerBusy(true);setMessage('');
+  try{
+   const {data}=await api.post('/marketplace/seller-profile/admin/bank-verification',{verified,note:note.trim()},{params:tenantParams});
+   setSellerProfile(v=>({...v,bank_verified:!!data.bank_verified}));
+   setMessage(data.message||'Manual bank verification status updated.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to update manual bank verification status.')}
+  finally{setSellerBusy(false)}
+ }
+ async function saveSellerProfile(){
+  setSellerBusy(true);setMessage('');
+  try{
+   const payload={legal_name:sellerProfile.legal_name,gst_registered:!!sellerProfile.gst_registered,gstin:sellerProfile.gstin,state:sellerProfile.state,country:sellerProfile.country};
+   if(sellerProfile.bank_account_number||sellerProfile.bank_ifsc||sellerProfile.bank_name||sellerProfile.bank_account_holder){
+    Object.assign(payload,{bank_account_holder:sellerProfile.bank_account_holder,bank_account_number:sellerProfile.bank_account_number,bank_ifsc:sellerProfile.bank_ifsc,bank_name:sellerProfile.bank_name});
+   }
+   const {data}=await api.put('/marketplace/seller-profile',payload,{params:tenantParams});
+   setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}));
+   setMessage('Seller tax and payout profile saved. Bank details are encrypted and displayed in masked form.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to save seller tax and payout profile.')}
+  finally{setSellerBusy(false)}
+ }
  async function saveStorefront(){
   setBusy(true);setMessage('');
   try{
@@ -108,6 +161,47 @@ export default function StorefrontSettings(){
    <button className="btn btn-primary" type="button" onClick={saveStore} disabled={busy}>{busy?'Saving…':'Save store identity'}</button>
   </div>}
   {tenant&&<>
+   <div className="panel-card mb-3">
+    <h5>Marketplace listing subscription</h5>
+    <p className="text-muted small">Annual retailer listing: ₹99 + 18% GST (₹17.82) = ₹116.82. Razorpay authorisation enables automatic yearly renewal.</p>
+    <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+     <div><div className="fw-semibold">₹116.82 <small className="text-muted">/ year, including GST</small></div>
+      <small className="text-muted">Status: {listingSubscription?.subscription?.status||'Not subscribed'}{listingSubscription?.subscription?.next_charge_at?' · Next charge: '+new Date(listingSubscription.subscription.next_charge_at).toLocaleDateString():''}</small></div>
+     <div className="d-flex gap-2">
+      {(!listingSubscription?.subscription||!['active','authenticated','created','pending'].includes(listingSubscription.subscription.status))&&<button type="button" className="btn btn-primary" disabled={subscriptionBusy} onClick={startListingSubscription}>{subscriptionBusy?'Please wait…':'Subscribe annually'}</button>}
+      {listingSubscription?.subscription&&['active','authenticated','created','pending'].includes(listingSubscription.subscription.status)&&<button type="button" className="btn btn-outline-danger" disabled={subscriptionBusy} onClick={cancelListingSubscription}>Cancel auto-renewal</button>}
+     </div>
+    </div>
+   </div>
+   <div className="panel-card mb-3">
+    <div className="d-flex justify-content-between align-items-center"><div><h5 className="mb-1">Marketplace sales & settlements</h5><small className="text-muted">15% platform commission per paid order. Seller payable is order total less platform commission.</small></div><b>₹{sellerLedger.payable_total||'0.00'} payable</b></div>
+    <div className="table-responsive mt-3"><table className="table table-sm align-middle"><thead><tr><th>Order</th><th>Order total</th><th>Platform share (15%)</th><th>Seller payable</th><th>Status</th></tr></thead><tbody>
+     {(sellerLedger.items||[]).slice(0,10).map(x=><tr key={x.order_id}><td className="text-muted">{x.order_id.slice(0,8)}</td><td>₹{x.gross_amount}</td><td>₹{x.commission}</td><td>₹{x.seller_payable}</td><td>{x.status}</td></tr>)}
+     {!(sellerLedger.items||[]).length&&<tr><td colSpan="5" className="text-center text-muted py-3">No paid marketplace orders yet.</td></tr>}
+    </tbody></table></div>
+   </div>
+   <div className="panel-card mb-3">
+    <h5>Seller tax & payout profile</h5>
+    <p className="text-muted small">Manage legal seller details. Bank account data is encrypted at rest and never returned in full.</p>
+    <div className="row g-3">
+     <div className="col-md-6"><label className="small fw-semibold">Legal / registered business name</label><input className="form-control" value={sellerProfile.legal_name||''} onChange={e=>setSellerProfile(v=>({...v,legal_name:e.target.value}))}/></div>
+     <div className="col-md-6"><label className="small fw-semibold">Seller state</label><input className="form-control" value={sellerProfile.state||''} onChange={e=>setSellerProfile(v=>({...v,state:e.target.value}))} placeholder="Tamil Nadu"/></div>
+     <div className="col-md-6"><label className="small fw-semibold">Country</label><input className="form-control" value={sellerProfile.country||'India'} onChange={e=>setSellerProfile(v=>({...v,country:e.target.value}))}/></div>
+     <div className="col-md-6 d-flex align-items-end"><div className="form-check form-switch mb-2"><input className="form-check-input" type="checkbox" checked={!!sellerProfile.gst_registered} onChange={e=>setSellerProfile(v=>({...v,gst_registered:e.target.checked,gstin:e.target.checked?v.gstin:''}))}/><label className="form-check-label">GST-registered seller</label></div></div>
+     {sellerProfile.gst_registered&&<div className="col-md-6"><label className="small fw-semibold">GSTIN</label><input className="form-control text-uppercase" maxLength="15" value={sellerProfile.gstin||''} onChange={e=>setSellerProfile(v=>({...v,gstin:e.target.value.toUpperCase()}))} placeholder="15-character GSTIN"/></div>}
+    </div>
+    <hr/><div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2"><div><b>Bank account for seller settlements</b><small className="d-block text-muted">Verification is performed manually by Menmozhi Super Admin after checking seller-submitted bank proof.</small></div><span className={sellerProfile.bank_verified?'badge text-bg-success':'badge text-bg-light'}>{sellerProfile.bank_verified?'Manually verified':'Verification pending'}</span></div>
+    {sellerProfile.bank_account_masked&&<small className="d-block text-muted mb-2">Saved account: {sellerProfile.bank_account_masked} · Leave bank fields blank to keep the saved account.</small>}
+    <div className="row g-3">
+     <div className="col-md-6"><label className="small fw-semibold">Account holder name</label><input className="form-control" value={sellerProfile.bank_account_holder||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_holder:e.target.value}))}/></div>
+     <div className="col-md-6"><label className="small fw-semibold">Bank name</label><input className="form-control" value={sellerProfile.bank_name||''} onChange={e=>setSellerProfile(v=>({...v,bank_name:e.target.value}))}/></div>
+     <div className="col-md-6"><label className="small fw-semibold">Account number</label><input className="form-control" inputMode="numeric" autoComplete="off" value={sellerProfile.bank_account_number||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_number:e.target.value}))} placeholder="Enter to add or replace"/></div>
+     <div className="col-md-6"><label className="small fw-semibold">IFSC</label><input className="form-control text-uppercase" maxLength="11" value={sellerProfile.bank_ifsc||''} onChange={e=>setSellerProfile(v=>({...v,bank_ifsc:e.target.value.toUpperCase()}))} placeholder="e.g. HDFC0001234"/></div>
+    </div>
+    <small className="d-block text-muted mt-2">Bank details are stored encrypted. Only the last four account digits are shown after saving. No automatic bank verification or payouts are performed.</small>
+    <div className="d-flex flex-wrap gap-2 mt-3"><button className="btn btn-primary" type="button" onClick={saveSellerProfile} disabled={sellerBusy}>{sellerBusy?'Saving…':'Save seller profile'}</button>
+    {isSuperAdmin&&sellerProfile.bank_details_configured&&<><button className="btn btn-outline-success" type="button" onClick={()=>setManualBankVerification(true)} disabled={sellerBusy||sellerProfile.bank_verified}>Mark manually verified</button><button className="btn btn-outline-secondary" type="button" onClick={()=>setManualBankVerification(false)} disabled={sellerBusy||!sellerProfile.bank_verified}>Mark verification pending</button></>}</div>
+   </div>
    <div className="panel-card mb-3">
     <h5>Checkout & delivery</h5>
     <div className="form-check form-switch mb-3">
