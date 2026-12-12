@@ -14,6 +14,7 @@ from app.api.deps import current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
 from app.services.vto_eligibility import vto_category_allowed
+from app.models.services import ServiceListing
 from app.services.tenancy import (
     tenant_for_user,
     resolve_public_tenant,
@@ -152,6 +153,9 @@ def storefront_admin_tenants(
             "display_name":tenant.display_name,
             "custom_domain":tenant.custom_domain,
             "status":tenant.status,
+            "marketplace_visible":tenant.marketplace_visible,
+            "marketplace_featured":tenant.marketplace_featured,
+            "deleted_at":tenant.deleted_at.isoformat() if tenant.deleted_at else None,
             "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
             "owner_email":(db.get(User,tenant.owner_user_id).email if db.get(User,tenant.owner_user_id) else None),
@@ -242,7 +246,7 @@ def update_admin_tenant(
 def storefront_tenants(db: Session = Depends(get_db)):
     """Public directory of active retailer storefronts."""
     rows = db.scalars(
-        select(Tenant).where(Tenant.status == "active").order_by(Tenant.display_name, Tenant.id)
+        select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None), Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name, Tenant.id)
     ).all()
     items = []
     for tenant in rows:
@@ -825,3 +829,154 @@ def storefront_create_tenant(
         "admin_verification_required": True,
         "store_url": f"/shop/{tenant.slug}",
     }
+
+
+@router.patch("/admin/tenants/{tenant_id}/marketplace")
+def update_tenant_marketplace_visibility(tenant_id: str, data: dict, request: Request,
+    user: User = Depends(allow_roles("super_admin")), db: Session = Depends(get_db)):
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.deleted_at:
+        raise HTTPException(404, "Active retailer tenant not found.")
+    allowed = {"marketplace_visible", "marketplace_featured"}
+    if set(data) - allowed or not data:
+        raise HTTPException(400, "Only marketplace visibility and featured settings can be changed.")
+    before = {"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured}
+    if "marketplace_visible" in data:
+        tenant.marketplace_visible = bool(data["marketplace_visible"])
+    if "marketplace_featured" in data:
+        tenant.marketplace_featured = bool(data["marketplace_featured"])
+        if tenant.marketplace_featured:
+            tenant.marketplace_visible = True
+    db.add(AuditLog(actor_user_id=user.id, action="tenant.marketplace_curation", resource_type="tenant",
+        resource_id=tenant.id, before_data=before,
+        after_data={"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"id": tenant.id, "marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured}
+
+
+@router.post("/admin/tenants/{tenant_id}/soft-delete")
+def soft_delete_tenant(tenant_id: str, request: Request,
+    user: User = Depends(allow_roles("super_admin")), db: Session = Depends(get_db)):
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Retailer tenant not found.")
+    if tenant.deleted_at:
+        return {"deleted": True, "already_deleted": True}
+    now = datetime.now(timezone.utc)
+    tenant.status_before_delete = tenant.status
+    tenant.status = "suspended"
+    tenant.marketplace_visible = False
+    tenant.marketplace_featured = False
+    tenant.deleted_at = now
+    tenant.deleted_by = user.id
+    owner = db.get(User, tenant.owner_user_id)
+    if owner:
+        for session in db.scalars(select(UserSession).where(UserSession.user_id == owner.id, UserSession.revoked_at.is_(None))).all():
+            session.revoked_at = now
+            session.ended_at = now
+    db.add(AuditLog(actor_user_id=user.id, action="tenant.soft_delete", resource_type="tenant",
+        resource_id=tenant.id, before_data={"status": tenant.status_before_delete},
+        after_data={"deleted_at": now.isoformat(), "status": tenant.status},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"deleted": True, "permanent": False, "message": "Retailer hidden and soft-deleted. Orders and catalogue history are retained."}
+
+
+@router.post("/admin/tenants/{tenant_id}/restore")
+def restore_tenant(tenant_id: str, request: Request,
+    user: User = Depends(allow_roles("super_admin")), db: Session = Depends(get_db)):
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or not tenant.deleted_at:
+        raise HTTPException(404, "Deleted retailer tenant not found.")
+    previous = tenant.status_before_delete or "active"
+    tenant.status = previous if previous in ("active", "suspended") else "active"
+    tenant.deleted_at = None
+    tenant.deleted_by = None
+    tenant.status_before_delete = None
+    db.add(AuditLog(actor_user_id=user.id, action="tenant.restore", resource_type="tenant",
+        resource_id=tenant.id, after_data={"status": tenant.status},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"restored": True, "status": tenant.status, "marketplace_visible": tenant.marketplace_visible}
+
+
+@router.get("/marketplace")
+def public_marketplace(request: Request, q: str | None = None, listing_type: str = "all",
+    category: str | None = None, brand: str | None = None, village: str | None = None,
+    city: str | None = None, state: str | None = None, country: str | None = None,
+    pincode: str | None = None, db: Session = Depends(get_db)):
+    """Public discovery feed: curated stores and safe product/service previews only."""
+    listing_type = (listing_type or "all").strip().lower()
+    if listing_type not in ("all", "products", "services"):
+        raise HTTPException(400, "Invalid listing type.")
+    tenants = db.scalars(select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None),
+        Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name)).all()
+    tokens = [x.lower() for x in re.findall(r"[a-z0-9]+", (q or "").strip()) if len(x) > 1]
+    products_out, services_out, stores_out = [], [], []
+    categories_out = {"products": set(), "services": set()}
+    locations = set()
+
+    def matches_location(profile):
+        for key, wanted in (("village", village), ("city", city), ("state", state), ("country", country), ("pincode", pincode)):
+            if wanted and str(profile.get(key) or "").strip().lower() != wanted.strip().lower():
+                return False
+        return True
+
+    for tenant in tenants:
+        profile = tenant_setting(db, tenant.id, "business_profile", {})
+        branding = tenant_setting(db, tenant.id, "business_branding", {})
+        profile = profile if isinstance(profile, dict) else {}
+        location = {"village": profile.get("village") or profile.get("town_village") or "",
+            "city": profile.get("city") or "", "state": profile.get("state") or "",
+            "country": profile.get("country") or "India", "pincode": profile.get("pincode") or profile.get("postal_code") or ""}
+        if not matches_location(location):
+            continue
+        locations.add(tuple(str(location[k]) for k in ("village", "city", "state", "country", "pincode")))
+        stores_out.append({"id": tenant.id, "slug": tenant.slug,
+            "name": profile.get("display_name") or tenant.display_name, "logo_url": branding.get("logo_url"),
+            "cover_url": branding.get("cover_image_url") or profile.get("cover_image_url"),
+            "primary_color": branding.get("primary_color") or "#2456a6",
+            "featured": bool(tenant.marketplace_featured), "location": location,
+            "tagline": profile.get("tagline") or ""})
+        if listing_type in ("all", "products"):
+            rows = db.scalars(select(Product).where(storefront_product_tenant_scope(tenant.id, tenant.owner_user_id),
+                Product.is_archived.is_(False), Product.is_published.is_(True), Product.status == "approved")
+                .order_by(Product.created_at.desc()).limit(100)).all()
+            for product in rows:
+                cat = db.get(Category, product.category_id) if product.category_id else None
+                cat_name = cat.name if cat else "Products"
+                categories_out["products"].add(cat_name)
+                image_row = db.scalar(select(ProductImage).where(ProductImage.product_id == product.id)
+                    .order_by(ProductImage.is_primary.desc(), ProductImage.sort_order).limit(1))
+                haystack = " ".join((product.name or "", product.brand or "", product.description or "",
+                    cat_name, tenant.display_name, location["village"], location["city"], location["state"])).lower()
+                if brand and brand.strip().lower() not in (product.brand or "").lower(): continue
+                if category and category.strip().lower() not in cat_name.lower(): continue
+                if tokens and not all(token in haystack for token in tokens): continue
+                products_out.append({"id": product.id, "name": product.name, "brand": product.brand or "",
+                    "category": cat_name, "price": str(product.discount_price or product.selling_price),
+                    "currency": product.currency or "INR", "image_url": image_row.image_url if image_row else None,
+                    "store": {"name": tenant.display_name, "slug": tenant.slug}, "location": location,
+                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat))})
+        if listing_type in ("all", "services"):
+            services = db.scalars(select(ServiceListing).where(ServiceListing.tenant_id == tenant.id,
+                ServiceListing.status == "published").order_by(ServiceListing.created_at.desc()).limit(100)).all()
+            for service in services:
+                cat = db.get(Category, service.category_id) if service.category_id else None
+                cat_name = cat.name if cat else "Services"
+                categories_out["services"].add(cat_name)
+                haystack = " ".join((service.name or "", service.description or "", cat_name, tenant.display_name,
+                    location["village"], location["city"], location["state"])).lower()
+                if category and category.strip().lower() not in cat_name.lower(): continue
+                if tokens and not all(token in haystack for token in tokens): continue
+                services_out.append({"id": service.id, "name": service.name, "category": cat_name,
+                    "pricing_mode": service.pricing_mode, "price": str(service.price) if service.price is not None else None,
+                    "currency": service.currency or "INR", "image_url": (service.images or [None])[0],
+                    "store": {"name": tenant.display_name, "slug": tenant.slug}, "location": location})
+    return {"stores": stores_out, "featured_stores": [x for x in stores_out if x["featured"]],
+        "products": products_out[:120], "services": services_out[:120],
+        "categories": {"products": sorted(categories_out["products"]), "services": sorted(categories_out["services"])},
+        "locations": [{"village":x[0],"city":x[1],"state":x[2],"country":x[3],"pincode":x[4]} for x in sorted(locations)],
+        "filters": {"q": q or "", "listing_type": listing_type, "category": category or "", "brand": brand or ""},
+        "details_require_login": True}
