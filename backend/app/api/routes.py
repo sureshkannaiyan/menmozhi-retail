@@ -44,8 +44,8 @@ def log_otp_to_terminal(email: str, purpose: str, code: str, expires_at: datetim
     generated_at = datetime.now(timezone.utc)
     separator = "=" * 64
     logger.warning(
-        "\\n%s\\nOTP GENERATED\\nPurpose: %s\\nEmail: %s\\nOTP: %s"
-        "\\nGenerated at: %s\\nExpires at: %s\\n%s",
+        "\n%s\nOTP GENERATED\nPurpose: %s\nEmail: %s\nOTP: %s"
+        "\nGenerated at: %s\nExpires at: %s\n%s",
         separator,
         purpose_label,
         email,
@@ -54,6 +54,8 @@ def log_otp_to_terminal(email: str, purpose: str, code: str, expires_at: datetim
         expires_at.isoformat(timespec="seconds"),
         separator,
     )
+
+
 def user_out(u):
     role = getattr(u, "role", None)
     return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=role.code if role else "unassigned",is_active=u.is_active)
