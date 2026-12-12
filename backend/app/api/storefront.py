@@ -90,7 +90,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
             ProductVariant.is_active.is_(True),
         )
     ).all()
-    base_stock = available_stock(db, p.id, None, branch_id, tenant_id, p.retailer_id)
+    base_stock = available_stock(db, p.id, None, branch_id, tenant_id, (p.retailer_id or p.created_by))
     variant_payload = []
     unmanaged_variant_exists = False
     tracked_variant_stock = 0
@@ -373,7 +373,7 @@ def storefront_products(
         if term:
             variant_match = exists(select(ProductVariant.id).where(
                 ProductVariant.product_id == Product.id,
-                ProductVariant.tenant_id == tenant.id,
+                or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
                 ProductVariant.is_active.is_(True),
                 or_(
                     ProductVariant.sku.ilike(f"%{term}%"),
@@ -416,7 +416,7 @@ def storefront_products(
             .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
             .where(
                 Inventory.product_id == Product.id,
-                ProductVariant.tenant_id == tenant.id,
+                or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
                 ProductVariant.is_active.is_(True),
                 Inventory.quantity > Inventory.reserved_quantity,
                 branch_scope,
@@ -424,12 +424,12 @@ def storefront_products(
         )
         active_variants = exists(select(ProductVariant.id).where(
             ProductVariant.product_id == Product.id,
-            ProductVariant.tenant_id == tenant.id,
+            or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
             ProductVariant.is_active.is_(True),
         ))
         unmanaged_variants = exists(select(ProductVariant.id).where(
             ProductVariant.product_id == Product.id,
-            ProductVariant.tenant_id == tenant.id,
+            or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
             ProductVariant.is_active.is_(True),
             ~exists(select(Inventory.id).where(
                 Inventory.product_id == Product.id,
