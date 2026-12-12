@@ -81,10 +81,11 @@ def resolve_public_tenant(
         if tenant:
             return tenant
 
-    active = db.scalars(query.order_by(Tenant.created_at.asc(), Tenant.id.asc()).limit(2)).all()
-    if len(active) == 1:
-        return active[0]
-    if not active:
+    # Never guess a retailer on a shared or unrecognised hostname. The
+    # marketplace homepage must remain a tenant directory, even when only one
+    # retailer is active. Retailer storefronts require an explicit slug or a
+    # custom domain assigned to that tenant.
+    if not db.scalar(query.limit(1)):
         raise HTTPException(404, "No retailer storefront is configured yet.")
     raise HTTPException(400, "Store identifier is required. Open a retailer-specific storefront URL.")
 

@@ -18,6 +18,7 @@ from app.services.order_notifications import order_business_profile
 from app.core.database import Base
 from app.models import Role, User, Tenant, TenantSetting, BusinessSetting, Branch, RetailOrder, TryOnJob
 from app.models.catalog import Category, Product, ProductVariant
+from app.services.tenancy import resolve_public_tenant
 
 
 class MultiTenantStorefrontIsolationTests(unittest.TestCase):
@@ -113,6 +114,35 @@ class MultiTenantStorefrontIsolationTests(unittest.TestCase):
         self.db.close()
         Base.metadata.drop_all(self.engine)
         self.engine.dispose()
+
+    def test_unmapped_marketplace_host_never_falls_back_to_the_only_active_tenant(self):
+        self.tenant_b.status = "suspended"
+        self.db.commit()
+
+        with self.assertRaises(HTTPException) as raised:
+            resolve_public_tenant(
+                self.db, tenant_slug=None, host="marketplace.example.test",
+            )
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("Store identifier is required", raised.exception.detail)
+
+    def test_assigned_custom_domain_resolves_its_tenant(self):
+        self.tenant_b.custom_domain = "retailer-b.example.test"
+        self.db.commit()
+
+        tenant = resolve_public_tenant(
+            self.db, tenant_slug=None, host="retailer-b.example.test:443",
+        )
+
+        self.assertEqual(tenant.id, self.tenant_b.id)
+
+    def test_explicit_tenant_slug_resolves_on_shared_marketplace_host(self):
+        tenant = resolve_public_tenant(
+            self.db, tenant_slug="retailer-a", host="marketplace.example.test",
+        )
+
+        self.assertEqual(tenant.id, self.tenant_a.id)
 
     def test_storefront_catalogue_only_returns_selected_retailer_products(self):
         result_a = storefront_products(
