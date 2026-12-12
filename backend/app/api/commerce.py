@@ -22,7 +22,7 @@ from app.services.marketplace_ledger import record_marketplace_sale_ledger
 from app.services.realtime import redis_event_stream
 from app.services.tenancy import tenant_for_user, tenant_setting, resolve_public_tenant
 from app.services.tenancy import tenant_for_user, tenant_setting
-from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction
+from app.models import OrderNotification, WebhookEvent, TryOnCreditPurchase, AICreditWallet, AICreditTransaction, MarketplaceSellerProfile
 from app.models import (User, Role, Tenant, TenantSetting, Product, ProductVariant, Inventory, CustomerAddress, ShoppingCartItem, WishlistItem,
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage, UserBranchAccess)
 
@@ -523,6 +523,10 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  cart=cart_items_for_tenant(all_cart,all_products,tenant.id)
  cart_products={ci.product_id:all_products[ci.product_id] for ci in cart}
  seller_id=tenant.owner_user_id
+ seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==tenant.id))
+ legacy_business_profile=tenant_setting(db,tenant.id,'business_profile',{})
+ seller_gstin=(seller_profile.gstin if seller_profile and seller_profile.gst_registered else None) or legacy_business_profile.get('gstin')
+ seller_gst_registered=bool(seller_gstin)
  commerce=tenant_setting(db,tenant.id,'commerce_settings',{})
  cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
  if method=='cod' and not cod_enabled: raise HTTPException(400,'Cash on Delivery is not enabled for this store.')
@@ -544,7 +548,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
    if exc.status_code==409:
     raise HTTPException(409,f'Insufficient stock for {p.name} across available branches; update the quantity or remove this item')
    raise
-  line=price*ci.quantity; tax=(line*Decimal(str(p.tax_rate))/Decimal('100')).quantize(CENT)
+  line=price*ci.quantity; tax=(line*Decimal(str(p.tax_rate))/Decimal('100')).quantize(CENT) if seller_gst_registered else Decimal('0.00')
   subtotal+=line; tax_total+=tax; lines.append((ci,p,v,allocations,price,tax,line))
  fulfilment_branch_ids={inv.branch_id for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations if inv.branch_id}
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
