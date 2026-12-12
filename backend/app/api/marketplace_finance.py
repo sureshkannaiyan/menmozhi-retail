@@ -123,6 +123,39 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     return _out(row)
 
 
+@router.post("/admin/bank-verification")
+def set_manual_bank_verification(data: dict, request: Request, tenant_slug: str | None = None,
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    verified = data.get("verified")
+    note = str(data.get("note") or "").strip()
+    if not isinstance(verified, bool):
+        raise HTTPException(400, "Provide verified=true or verified=false.")
+    if len(note) < 5 or len(note) > 500:
+        raise HTTPException(400, "Enter a verification note (5 to 500 characters).")
+    tenant = _tenant(db, user, tenant_slug)
+    row = db.scalar(select(MarketplaceSellerProfile).where(
+        MarketplaceSellerProfile.tenant_id == tenant.id).with_for_update())
+    if not row or not row.bank_details_enc:
+        raise HTTPException(409, "Seller bank details must be saved before manual verification.")
+    before = {"bank_verified": bool(row.bank_verified)}
+    row.bank_verified = verified
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        action="marketplace.seller_bank.manual_verification",
+        resource_type="marketplace_seller_profile",
+        resource_id=row.id,
+        before_data=before,
+        after_data={"tenant_id": tenant.id, "bank_verified": verified, "note": note[:500],
+                    "verification_method": "manual"},
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {"bank_verified": bool(row.bank_verified), "verification_method": "manual",
+            "message": "Manual bank verification status updated."}
+
+
 LISTING_FEE = Decimal("99.00")
 LISTING_GST = Decimal("17.82")
 LISTING_TOTAL = Decimal("116.82")
