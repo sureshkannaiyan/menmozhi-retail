@@ -15,6 +15,9 @@ export default function StorefrontSettings(){
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
  const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
  const [sellerBusy,setSellerBusy]=useState(false);
+ const [listingSubscription,setListingSubscription]=useState(null);
+ const [sellerLedger,setSellerLedger]=useState({items:[],payable_total:'0.00'});
+ const [subscriptionBusy,setSubscriptionBusy]=useState(false);
  const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:'',status:'active'});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[message,setMessage]=useState('');
 
@@ -52,6 +55,11 @@ export default function StorefrontSettings(){
 
  useEffect(()=>{load()},[load]);
  useEffect(()=>{if(!tenant?.id)return;let active=true;api.get('/marketplace/seller-profile',{params:tenantParams}).then(({data})=>{if(active)setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}))}).catch(()=>{});return()=>{active=false}},[tenant?.id,selectedSlug]);
+ useEffect(()=>{if(!tenant?.id)return;let active=true;Promise.all([
+  api.get('/marketplace/seller-profile/subscription',{params:tenantParams}),
+  api.get('/marketplace/seller-profile/ledger',{params:tenantParams})
+ ]).then(([sub,ledger])=>{if(active){setListingSubscription(sub.data);setSellerLedger(ledger.data||{items:[],payable_total:'0.00'})}}).catch(()=>{});return()=>{active=false}},[tenant?.id,selectedSlug]);
+
 
  const field=(label,key,value,setter,type='text')=><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">{label}</span><input className="form-control" type={type} value={value||''} onChange={e=>setter(v=>({...v,[key]:e.target.value}))}/></label>;
 
@@ -66,6 +74,22 @@ export default function StorefrontSettings(){
   finally{setBusy(false)}
  }
 
+
+ async function startListingSubscription(){
+  setSubscriptionBusy(true);setMessage('');
+  try{const {data}=await api.post('/marketplace/seller-profile/subscription/start',{}, {params:tenantParams});
+   if(data.checkout_url)window.location.assign(data.checkout_url);
+   else setMessage('Subscription created. Complete authorisation in your Razorpay account.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to start annual listing subscription')}
+  finally{setSubscriptionBusy(false)}
+ }
+ async function cancelListingSubscription(){
+  if(!window.confirm('Request cancellation of automatic annual listing renewal?'))return;
+  setSubscriptionBusy(true);
+  try{const {data}=await api.post('/marketplace/seller-profile/subscription/cancel',{}, {params:tenantParams});setMessage(data.message||'Cancellation request sent');const status=await api.get('/marketplace/seller-profile/subscription',{params:tenantParams});setListingSubscription(status.data)}
+  catch(e){setMessage(e.response?.data?.detail||'Unable to cancel listing subscription')}
+  finally{setSubscriptionBusy(false)}
+ }
  async function saveSellerProfile(){
   setSellerBusy(true);setMessage('');
   try{
