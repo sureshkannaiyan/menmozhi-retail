@@ -3,6 +3,7 @@ import {Store,ArrowRight,RefreshCw,Search,MapPin,Sparkles,ShoppingBag,Briefcase,
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
 import './storefront.css';
+import './marketplace-pagination.css';
 
 const image=productImageUrl;
 const empty={q:'',listing_type:'all',category:'',brand:'',village:'',city:'',state:'',country:'',pincode:''};
@@ -56,11 +57,11 @@ export default function TenantDirectory(){
    </div>{hasFilters&&<button className="marketplace-clear" onClick={()=>setFilters(v=>({...empty,listing_type:v.listing_type}))}>Clear filters</button>}</div>
    {error&&<div className="marketplace-error">{error}<button onClick={()=>{setError('');setLoading(true);setFilters(v=>({...v}))}}>Retry</button></div>}
    {loading?<div className="marketplace-loading"><RefreshCw className="spin"/> Loading marketplace…</div>:<>
-    {(filters.listing_type!=='services')&&<div className="marketplace-listing-section"><div className="marketplace-listing-heading"><div><span>CURATED PRODUCTS</span><h3>Products to discover</h3></div><small>{visibleProducts.length} previews</small></div>
+    {(filters.listing_type!=='services')&&<div className="marketplace-listing-section"><div className="marketplace-listing-heading"><div><span>JUST LISTED</span><h3>Latest products</h3></div><small>{data.counts?.products??visibleProducts.length} listings</small></div>
      <div className="marketplace-product-grid">{visibleProducts.map(p=><article className="marketplace-product-card" key={p.id}><div className="marketplace-product-image">{p.image_url?<img src={image(p.image_url)} alt={p.name}/>:<div className="marketplace-product-placeholder"><ShoppingBag size={30}/></div>}{p.tryon_available&&<span className="marketplace-tryon-tag"><Sparkles size={12}/> Virtual Try-On</span>}</div><div className="marketplace-product-copy"><small>{p.brand||p.category}</small><b>{p.name}</b><span>{p.store.name}</span><strong>{money(p.price,p.currency)}</strong><button onClick={()=>requireLogin('/shop/'+encodeURIComponent(p.store.slug)+'?product_id='+encodeURIComponent(p.id))}><Lock size={13}/> Login to view details</button></div></article>)}</div>
      {!visibleProducts.length&&<div className="marketplace-no-results">No products match these filters.</div>}
     </div>}
-    {(filters.listing_type!=='products')&&<div className="marketplace-listing-section" id="services"><div className="marketplace-listing-heading"><div><span>LOCAL EXPERTISE</span><h3>Services for your needs</h3></div><small>{visibleServices.length} previews</small></div>
+    {(filters.listing_type!=='products')&&<div className="marketplace-listing-section" id="services"><div className="marketplace-listing-heading"><div><span>JUST LISTED</span><h3>Latest services</h3></div><small>{data.counts?.services??visibleServices.length} listings</small></div>
      <div className="marketplace-service-grid">{visibleServices.map(p=><article className="marketplace-service-card" key={p.id}><div className="marketplace-service-image">{p.image_url?<img src={image(p.image_url)} alt={p.name}/>:<div><Briefcase size={28}/></div>}</div><div><small>{p.category}</small><b>{p.name}</b><span>{p.store.name} · {[p.location?.city,p.location?.state].filter(Boolean).join(', ')}</span><strong>{p.price?money(p.price,p.currency):'Request a quote'}</strong><button onClick={()=>requireLogin('/services/'+encodeURIComponent(p.store.slug))}><Lock size={13}/> Login to view details</button></div></article>)}</div>
      {!visibleServices.length&&<div className="marketplace-no-results">No services match these filters.</div>}
     </div>}
