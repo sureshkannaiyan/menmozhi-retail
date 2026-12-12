@@ -12,6 +12,7 @@ export default function TenantDirectory(){
  const token=useAuth(s=>s.token);
  const [data,setData]=useState({stores:[],featured_stores:[],products:[],services:[],categories:{products:[],services:[]},locations:[]});
  const [filters,setFilters]=useState(empty),[loading,setLoading]=useState(true),[error,setError]=useState('');
+ useEffect(()=>{let active=true;api.get('/storefront/config').then(({data})=>{const slug=data?.tenant?.slug;if(active&&slug)window.location.replace('/shop/'+encodeURIComponent(slug))}).catch(()=>{});return()=>{active=false}},[]);
  useEffect(()=>{
   let active=true;
   api.get('/storefront/marketplace',{params:filters}).then(({data})=>{if(active)setData(data||{})})
