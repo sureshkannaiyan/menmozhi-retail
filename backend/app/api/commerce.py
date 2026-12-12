@@ -18,6 +18,7 @@ from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
+from app.services.marketplace_ledger import record_marketplace_sale_ledger
 from app.services.realtime import redis_event_stream
 from app.services.tenancy import tenant_for_user, tenant_setting, resolve_public_tenant
 from app.services.tenancy import tenant_for_user, tenant_setting
@@ -625,6 +626,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
    if inv: inv.reserved_quantity=max(0,inv.reserved_quantity-r.quantity); inv.quantity=max(0,inv.quantity-r.quantity)
    r.status='consumed'
   ensure_invoice(db,order)
+  record_marketplace_sale_ledger(db, order)
   db.commit()
   notify_new_order(db, order, 'order_placed')
  return {'verified':True,'order':order_dict(order,db)}
@@ -735,6 +737,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
       inv.quantity=max(0,inv.quantity-reservation.quantity)
      reservation.status='consumed'
     ensure_invoice(db,order)
+    record_marketplace_sale_ledger(db, order)
    db.commit()
    if order.payment_status in ('paid','partially_refunded','refunded'):
     notify_new_order(db,order,'order_placed')
@@ -1185,6 +1188,7 @@ def settle_cod_payment(order_id:str,data:dict,user:User=Depends(notification_acc
    inventory.quantity=max(0,inventory.quantity-reservation.quantity)
   reservation.status='consumed'
  ensure_invoice(db,o)
+ record_marketplace_sale_ledger(db, o)
  payment_note=f"Payment marked paid by {user.full_name} ({user.email}) via COD."
  if reference: payment_note+=f" Reference: {reference}."
  if note: payment_note+=f" Note: {note}"
