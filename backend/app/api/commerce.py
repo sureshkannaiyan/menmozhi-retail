@@ -18,7 +18,7 @@ from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tryon_billing import verify_captured_payment, apply_captured_image_credits
-from app.services.marketplace_ledger import record_marketplace_sale_ledger
+from app.services.marketplace_ledger import record_marketplace_sale_ledger, adjust_marketplace_ledger_for_refund
 from app.services.realtime import redis_event_stream
 from app.services.tenancy import tenant_for_user, tenant_setting, resolve_public_tenant
 from app.services.tenancy import tenant_for_user, tenant_setting
@@ -830,6 +830,7 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
    f'Razorpay refund event {event_type}; refund {refund.id} is {refund.status}.',
    previous_status='payment_'+previous_payment_status,
   )
+  adjust_marketplace_ledger_for_refund(db,order,processed_total)
   db.commit()
   finish_webhook(db,ledger,'processed')
   return {'received':True,'matched':True,'refund_status':refund.status}
@@ -2093,6 +2094,8 @@ def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
  if result.get('status')!='processed' and money(already)+amount==money(pay.amount): o.status='refund_pending'
  if o.status!=previous_status:
   append_order_status(db,o,user,o.status,f'Refund status updated: {reason}',previous_status=previous_status)
+ processed_total=money(already)+amount if result.get('status')=='processed' else money(already)
+ adjust_marketplace_ledger_for_refund(db,o,processed_total)
  db.commit(); return {'refund_id':refund.id,'gateway_refund_id':refund.gateway_refund_id,'status':refund.status,'amount':str(amount)}
 
 
