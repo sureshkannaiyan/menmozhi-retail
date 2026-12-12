@@ -149,6 +149,25 @@ export default function StorefrontSettings(){
   </div>}
   {tenant&&<>
    <div className="panel-card mb-3">
+    <h5>Marketplace listing subscription</h5>
+    <p className="text-muted small">Annual retailer listing: ₹99 + 18% GST (₹17.82) = ₹116.82. Razorpay authorisation enables automatic yearly renewal.</p>
+    <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+     <div><div className="fw-semibold">₹116.82 <small className="text-muted">/ year, including GST</small></div>
+      <small className="text-muted">Status: {listingSubscription?.subscription?.status||'Not subscribed'}{listingSubscription?.subscription?.next_charge_at?' · Next charge: '+new Date(listingSubscription.subscription.next_charge_at).toLocaleDateString():''}</small></div>
+     <div className="d-flex gap-2">
+      {(!listingSubscription?.subscription||!['active','authenticated','created','pending'].includes(listingSubscription.subscription.status))&&<button type="button" className="btn btn-primary" disabled={subscriptionBusy} onClick={startListingSubscription}>{subscriptionBusy?'Please wait…':'Subscribe annually'}</button>}
+      {listingSubscription?.subscription&&['active','authenticated','created','pending'].includes(listingSubscription.subscription.status)&&<button type="button" className="btn btn-outline-danger" disabled={subscriptionBusy} onClick={cancelListingSubscription}>Cancel auto-renewal</button>}
+     </div>
+    </div>
+   </div>
+   <div className="panel-card mb-3">
+    <div className="d-flex justify-content-between align-items-center"><div><h5 className="mb-1">Marketplace sales & settlements</h5><small className="text-muted">15% platform commission per paid order. Seller payable is order total less platform commission.</small></div><b>₹{sellerLedger.payable_total||'0.00'} payable</b></div>
+    <div className="table-responsive mt-3"><table className="table table-sm align-middle"><thead><tr><th>Order</th><th>Order total</th><th>Platform share (15%)</th><th>Seller payable</th><th>Status</th></tr></thead><tbody>
+     {(sellerLedger.items||[]).slice(0,10).map(x=><tr key={x.order_id}><td className="text-muted">{x.order_id.slice(0,8)}</td><td>₹{x.gross_amount}</td><td>₹{x.commission}</td><td>₹{x.seller_payable}</td><td>{x.status}</td></tr>)}
+     {!(sellerLedger.items||[]).length&&<tr><td colSpan="5" className="text-center text-muted py-3">No paid marketplace orders yet.</td></tr>}
+    </tbody></table></div>
+   </div>
+   <div className="panel-card mb-3">
     <h5>Seller tax & payout profile</h5>
     <p className="text-muted small">Manage legal seller details. Bank account data is encrypted at rest and never returned in full.</p>
     <div className="row g-3">
