@@ -155,6 +155,7 @@ def storefront_admin_tenants(
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
             "owner_email":(db.get(User,tenant.owner_user_id).email if db.get(User,tenant.owner_user_id) else None),
             "owner_name":(db.get(User,tenant.owner_user_id).full_name if db.get(User,tenant.owner_user_id) else None),
+            "phone":(db.get(User,tenant.owner_user_id).phone if db.get(User,tenant.owner_user_id) else None),
             "created_at":tenant.created_at.isoformat() if tenant.created_at else None,
         }
         for tenant in tenants
@@ -192,11 +193,11 @@ def update_admin_tenant(
         raise HTTPException(400, "Enter a valid store URL slug.")
     if db.scalar(select(Tenant.id).where(Tenant.slug == slug, Tenant.id != tenant.id)):
         raise HTTPException(409, "This store URL is already in use.")
-    if not re.fullmatch(r"[^@\\s]+@[^@\\s]+\\.[^@\\s]+", owner_email):
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", owner_email):
         raise HTTPException(400, "Enter a valid administrator email.")
     if db.scalar(select(User.id).where(User.email == owner_email, User.id != owner.id)):
         raise HTTPException(409, "This email address is already used by another account.")
-    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", custom_domain)):
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", custom_domain)):
         raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
     if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain, Tenant.id != tenant.id)):
         raise HTTPException(409, "This custom domain is already assigned to another tenant.")
