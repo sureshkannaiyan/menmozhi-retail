@@ -69,3 +69,9 @@ def test_explicit_unregistered_seller_does_not_fall_back_to_legacy_gstin():
     result = gst_tax_breakdown(ProfileDB(), order, {"gstin": "33ABCDE1234F1Z5", "state": "Tamil Nadu"})
     assert result["tax_mode"] == "no_gst_collected"
     assert result["seller_state_code"] is None
+
+
+def test_public_marketplace_route_points_to_discovery_feed():
+    from app.api.storefront import router, public_marketplace
+    route = next(route for route in router.routes if getattr(route, "path", None) == "/storefront/marketplace")
+    assert route.endpoint is public_marketplace
