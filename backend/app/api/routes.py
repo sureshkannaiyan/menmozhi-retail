@@ -21,6 +21,39 @@ from app.services.device_analytics import classify_device_type
 from app.services.tenancy import tenant_for_user, unique_tenant_slug, tenant_setting, save_tenant_setting
 router=APIRouter()
 logger=logging.getLogger(__name__)
+
+OTP_PURPOSE_LABELS = {
+    "verify_email": "ACCOUNT_CREATION / EMAIL_VERIFICATION",
+    "password_reset": "PASSWORD_RESET",
+    "profile_password_change": "ACCOUNT_MODIFICATION / PASSWORD_CHANGE",
+}
+
+
+def log_otp_to_terminal(email: str, purpose: str, code: str, expires_at: datetime) -> None:
+    """Write a plaintext OTP to service logs only when an operator opts in.
+
+    OTP values are credentials. Keep this disabled unless troubleshooting,
+    and restrict access and retention for the service journal.
+    """
+    if not settings.OTP_TERMINAL_LOG_ENABLED:
+        return
+
+    purpose_label = OTP_PURPOSE_LABELS.get(
+        purpose, purpose.replace("_", " ").upper()
+    )
+    generated_at = datetime.now(timezone.utc)
+    separator = "=" * 64
+    logger.warning(
+        "\\n%s\\nOTP GENERATED\\nPurpose: %s\\nEmail: %s\\nOTP: %s"
+        "\\nGenerated at: %s\\nExpires at: %s\\n%s",
+        separator,
+        purpose_label,
+        email,
+        code,
+        generated_at.isoformat(timespec="seconds"),
+        expires_at.isoformat(timespec="seconds"),
+        separator,
+    )
 def user_out(u):
     role = getattr(u, "role", None)
     return UserOut(id=u.id,email=u.email,full_name=u.full_name,role=role.code if role else "unassigned",is_active=u.is_active)
@@ -80,7 +113,8 @@ def issue_otp(db: Session, email: str, purpose: str, request: Request):
                 headers={"Retry-After": str(remaining)},
             )
     code = f"{secrets.randbelow(1000000):06d}"
-    db.add(AuthChallenge(email=email, purpose=purpose, code_hash=digest_value(code), expires_at=now + timedelta(minutes=settings.OTP_TTL_MINUTES), request_ip=request.client.host if request.client else None))
+    expires_at = now + timedelta(minutes=settings.OTP_TTL_MINUTES)
+    db.add(AuthChallenge(email=email, purpose=purpose, code_hash=digest_value(code), expires_at=expires_at, request_ip=request.client.host if request.client else None))
     html = f'''<!doctype html><html><body style="margin:0;background:#f2f6fc;font-family:Arial,sans-serif;color:#17365f;padding:32px 12px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border-radius:18px;overflow:hidden"><tr><td style="padding:24px 30px;background:linear-gradient(110deg,#124aa7,#168bd5);color:#fff"><div style="font-size:12px;letter-spacing:2px;font-weight:bold">MENMOZHI TECHNOLOGIES</div><div style="font-size:22px;font-weight:bold;margin-top:10px">Email verification</div></td></tr><tr><td style="padding:30px"><p style="font-size:15px">Use the verification code below to continue.</p><div style="font-size:32px;letter-spacing:8px;font-weight:bold;text-align:center;color:#1557b8;background:#eef5ff;border-radius:12px;padding:18px;margin:24px 0">{code}</div><p style="font-size:13px;color:#637895">This code expires in {settings.OTP_TTL_MINUTES} minutes. Do not share it with anyone.</p><p style="font-size:12px;color:#8a9ab0">If you did not request this code, you can safely ignore this email.</p></td></tr><tr><td style="padding:18px 30px;background:#f7f9fc;color:#8a9ab0;font-size:11px">© Menmozhi Technologies Pvt Ltd</td></tr></table></td></tr></table></body></html>'''
     sent = send_email(
         email,
@@ -89,6 +123,7 @@ def issue_otp(db: Session, email: str, purpose: str, request: Request):
         html,
     )
     db.commit()
+    log_otp_to_terminal(email, purpose, code, expires_at)
     result = {
         "ok": True,
         "delivery_status": "sent" if sent else "development",
