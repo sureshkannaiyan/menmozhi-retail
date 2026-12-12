@@ -13,6 +13,8 @@ export default function StorefrontSettings(){
  const [branding,setBranding]=useState(EMPTY_BRANDING);
  const [home,setHome]=useState(EMPTY_HOME);
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
+ const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
+ const [sellerBusy,setSellerBusy]=useState(false);
  const [storeForm,setStoreForm]=useState({slug:'',display_name:'',custom_domain:'',status:'active'});
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[message,setMessage]=useState('');
 
@@ -49,6 +51,7 @@ export default function StorefrontSettings(){
  },[isSuperAdmin,selectedSlug,loadStores]);
 
  useEffect(()=>{load()},[load]);
+ useEffect(()=>{if(!tenant?.id)return;let active=true;api.get('/marketplace/seller-profile',{params:tenantParams}).then(({data})=>{if(active)setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}))}).catch(()=>{});return()=>{active=false}},[tenant?.id,selectedSlug]);
 
  const field=(label,key,value,setter,type='text')=><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">{label}</span><input className="form-control" type={type} value={value||''} onChange={e=>setter(v=>({...v,[key]:e.target.value}))}/></label>;
 
@@ -63,6 +66,19 @@ export default function StorefrontSettings(){
   finally{setBusy(false)}
  }
 
+ async function saveSellerProfile(){
+  setSellerBusy(true);setMessage('');
+  try{
+   const payload={legal_name:sellerProfile.legal_name,gst_registered:!!sellerProfile.gst_registered,gstin:sellerProfile.gstin,state:sellerProfile.state,country:sellerProfile.country};
+   if(sellerProfile.bank_account_number||sellerProfile.bank_ifsc||sellerProfile.bank_name||sellerProfile.bank_account_holder){
+    Object.assign(payload,{bank_account_holder:sellerProfile.bank_account_holder,bank_account_number:sellerProfile.bank_account_number,bank_ifsc:sellerProfile.bank_ifsc,bank_name:sellerProfile.bank_name});
+   }
+   const {data}=await api.put('/marketplace/seller-profile',payload,{params:tenantParams});
+   setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}));
+   setMessage('Seller tax and payout profile saved. Bank details are encrypted and displayed in masked form.');
+  }catch(e){setMessage(e.response?.data?.detail||'Unable to save seller tax and payout profile.')}
+  finally{setSellerBusy(false)}
+ }
  async function saveStorefront(){
   setBusy(true);setMessage('');
   try{
