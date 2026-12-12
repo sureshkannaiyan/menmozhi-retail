@@ -321,6 +321,17 @@ def storefront_categories(request: Request, tenant_slug: str | None = None, db: 
     return [{"id": c.id, "name": c.name, "slug": c.slug, "parent_id": c.parent_id} for c in rows]
 
 
+def storefront_product_tenant_scope(tenant_id, owner_user_id):
+    """Include tenant-tagged products and legacy catalogue rows owned by this retailer."""
+    return or_(
+        Product.tenant_id == tenant_id,
+        and_(
+            Product.tenant_id.is_(None),
+            or_(Product.retailer_id == owner_user_id, Product.created_by == owner_user_id),
+        ),
+    )
+
+
 @router.get("/products")
 def storefront_products(
     request: Request,
@@ -340,12 +351,8 @@ def storefront_products(
     tenant = public_tenant(db, request, tenant_slug)
     page = max(1, page)
     page_size = min(60, max(1, page_size))
-    legacy_owner_products = and_(
-        Product.tenant_id.is_(None),
-        or_(Product.retailer_id == tenant.owner_user_id, Product.created_by == tenant.owner_user_id),
-    )
     query = select(Product).where(
-        or_(Product.tenant_id == tenant.id, legacy_owner_products),
+        storefront_product_tenant_scope(tenant.id, tenant.owner_user_id),
         Product.is_archived.is_(False),
         Product.is_published.is_(True),
         Product.status == "approved",
