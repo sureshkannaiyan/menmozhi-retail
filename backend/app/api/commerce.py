@@ -229,7 +229,7 @@ def ensure_invoice(db, order):
   seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==order.tenant_id))
   if seller_profile:
    supplier={**(supplier or {}),"legal_name":seller_profile.legal_name or (supplier or {}).get("legal_name"),
-    "gstin":seller_profile.gstin if seller_profile.gst_registered else (supplier or {}).get("gstin"),
+    "gstin":seller_profile.gstin if seller_profile.gst_registered else None,
     "state":seller_profile.state or (supplier or {}).get("state")}
  if not supplier and order.tenant_id is None and order.retailer_id is None:
   settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
