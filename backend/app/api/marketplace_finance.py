@@ -163,7 +163,7 @@ def start_listing_subscription(request: Request, tenant_slug: str | None = None,
         plan = plan_resp.json()
         sub_resp = requests.post(f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": plan["id"], "total_count": 10, "customer_notify": 1,
+            json={"plan_id": plan["id"], "total_count": 100, "customer_notify": 1,
                 "notes": {"tenant_id": tenant.id, "owner_user_id": tenant.owner_user_id}}, timeout=20)
         sub_resp.raise_for_status()
         remote = sub_resp.json()
