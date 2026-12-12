@@ -905,8 +905,6 @@ def restore_tenant(tenant_id: str, request: Request,
     return {"restored": True, "status": tenant.status, "marketplace_visible": tenant.marketplace_visible}
 
 
-@router.get("/marketplace")
-
 @lru_cache(maxsize=256)
 def understand_marketplace_query(query: str):
     fallback = {"terms": [x.lower() for x in re.findall(r"[a-z0-9]+", query) if len(x) > 1],
@@ -937,6 +935,7 @@ def understand_marketplace_query(query: str):
         return fallback
 
 
+@router.get("/marketplace")
 def public_marketplace(request: Request, q: str | None = None, listing_type: str = "all",
     category: str | None = None, brand: str | None = None, village: str | None = None,
     city: str | None = None, state: str | None = None, country: str | None = None,
