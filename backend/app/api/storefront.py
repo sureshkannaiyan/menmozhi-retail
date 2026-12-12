@@ -1,7 +1,9 @@
 from decimal import Decimal
 from datetime import datetime, timezone
 import re
+from functools import lru_cache
 
+from openai import OpenAI
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select, or_, and_, func, exists
 from sqlalchemy.orm import Session
@@ -902,6 +904,37 @@ def restore_tenant(tenant_id: str, request: Request,
 
 
 @router.get("/marketplace")
+
+@lru_cache(maxsize=256)
+def understand_marketplace_query(query: str):
+    fallback = {"terms": [x.lower() for x in re.findall(r"[a-z0-9]+", query) if len(x) > 1],
+        "category": None, "brand": None, "village": None, "city": None, "state": None, "country": None, "pincode": None}
+    if not settings.OPENAI_API_KEY or not query.strip():
+        return fallback
+    try:
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=4.0, max_retries=0)
+        response = client.chat.completions.create(
+            model=settings.MARKETPLACE_SEARCH_MODEL,
+            temperature=0,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": "Convert marketplace shopping or service searches into JSON only. Extract useful product/service search terms and explicit brand, category and location filters. Understand colloquial English and Indian local shopping phrases. Never invent a location or brand. Schema: {terms: string[], category: string|null, brand: string|null, village: string|null, city: string|null, state: string|null, country: string|null, pincode: string|null}. Keep terms to at most 8 concise search terms; include useful synonyms."},
+                {"role": "user", "content": query[:500]},
+            ],
+        )
+        parsed = json.loads(response.choices[0].message.content or "{}")
+        terms = parsed.get("terms")
+        if not isinstance(terms, list):
+            return fallback
+        fallback["terms"] = [str(x).strip().lower() for x in terms[:8] if str(x).strip()]
+        for key in ("category", "brand", "village", "city", "state", "country", "pincode"):
+            value = parsed.get(key)
+            fallback[key] = str(value).strip() if value else None
+        return fallback
+    except Exception:
+        return fallback
+
+
 def public_marketplace(request: Request, q: str | None = None, listing_type: str = "all",
     category: str | None = None, brand: str | None = None, village: str | None = None,
     city: str | None = None, state: str | None = None, country: str | None = None,
@@ -912,7 +945,15 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
         raise HTTPException(400, "Invalid listing type.")
     tenants = db.scalars(select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None),
         Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name)).all()
-    tokens = [x.lower() for x in re.findall(r"[a-z0-9]+", (q or "").strip()) if len(x) > 1]
+    intent = understand_marketplace_query((q or "").strip()) if q else {"terms": [], "category": None, "brand": None, "village": None, "city": None, "state": None, "country": None, "pincode": None}
+    tokens = intent["terms"]
+    brand_filter = brand or intent.get("brand")
+    category_filter = category or intent.get("category")
+    village = village or intent.get("village")
+    city = city or intent.get("city")
+    state = state or intent.get("state")
+    country = country or intent.get("country")
+    pincode = pincode or intent.get("pincode")
     products_out, services_out, stores_out = [], [], []
     categories_out = {"products": set(), "services": set()}
     locations = set()
@@ -951,9 +992,9 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
                     .order_by(ProductImage.is_primary.desc(), ProductImage.sort_order).limit(1))
                 haystack = " ".join((product.name or "", product.brand or "", product.description or "",
                     cat_name, tenant.display_name, location["village"], location["city"], location["state"])).lower()
-                if brand and brand.strip().lower() not in (product.brand or "").lower(): continue
-                if category and category.strip().lower() not in cat_name.lower(): continue
-                if tokens and not all(token in haystack for token in tokens): continue
+                if brand_filter and brand_filter.strip().lower() not in (product.brand or "").lower(): continue
+                if category_filter and category_filter.strip().lower() not in cat_name.lower(): continue
+                if tokens and not any(token in haystack for token in tokens): continue
                 products_out.append({"id": product.id, "name": product.name, "brand": product.brand or "",
                     "category": cat_name, "price": str(product.discount_price or product.selling_price),
                     "currency": product.currency or "INR", "image_url": image_row.image_url if image_row else None,
@@ -978,5 +1019,5 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
         "products": products_out[:120], "services": services_out[:120],
         "categories": {"products": sorted(categories_out["products"]), "services": sorted(categories_out["services"])},
         "locations": [{"village":x[0],"city":x[1],"state":x[2],"country":x[3],"pincode":x[4]} for x in sorted(locations)],
-        "filters": {"q": q or "", "listing_type": listing_type, "category": category or "", "brand": brand or ""},
+        "filters": {"q": q or "", "listing_type": listing_type, "category": category_filter or "", "brand": brand_filter or "", "village": village or "", "city": city or "", "state": state or "", "country": country or "", "pincode": pincode or "", "search_mode": "ai" if settings.OPENAI_API_KEY and q else "keyword"},
         "details_require_login": True}
