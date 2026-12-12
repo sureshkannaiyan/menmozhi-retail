@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     DISPLAY_TZ: str = "Asia/Kolkata"
     OTP_TTL_MINUTES: int = 10
     OTP_RESEND_SECONDS: int = 60
+    # Plaintext OTP logging is sensitive; enable only for controlled troubleshooting.
+    OTP_TERMINAL_LOG_ENABLED: bool = False
     CAPTCHA_TTL_MINUTES: int = 5
     OPENAI_API_KEY: str = ""
     OPENAI_IMAGE_MODEL: str = "gpt-image-2.6-sunburst"
