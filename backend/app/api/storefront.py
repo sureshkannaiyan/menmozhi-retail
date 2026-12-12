@@ -18,6 +18,7 @@ from app.core.config import settings
 from app.api.commerce import money
 from app.services.vto_eligibility import vto_category_allowed
 from app.models.services import ServiceListing
+from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import (
     tenant_for_user,
     resolve_public_tenant,
@@ -944,8 +945,14 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
     listing_type = (listing_type or "all").strip().lower()
     if listing_type not in ("all", "products", "services"):
         raise HTTPException(400, "Invalid listing type.")
+    # A retailer must be explicitly curated AND have an active annual listing subscription.
+    paid_listing = select(MarketplaceListingSubscription.id).where(
+        MarketplaceListingSubscription.tenant_id == Tenant.id,
+        MarketplaceListingSubscription.status == "active",
+    ).exists()
     tenants = db.scalars(select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None),
-        Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name)).all()
+        Tenant.marketplace_visible.is_(True), paid_listing)
+        .order_by(Tenant.marketplace_featured.desc(), Tenant.display_name)).all()
     intent = understand_marketplace_query((q or "").strip()) if q else {"terms": [], "category": None, "brand": None, "village": None, "city": None, "state": None, "country": None, "pincode": None}
     tokens = intent["terms"]
     brand_filter = brand or intent.get("brand")
@@ -1010,8 +1017,8 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
                 categories_out["services"].add(cat_name)
                 haystack = " ".join((service.name or "", service.description or "", cat_name, tenant.display_name,
                     location["village"], location["city"], location["state"])).lower()
-                if category and category.strip().lower() not in cat_name.lower(): continue
-                if tokens and not all(token in haystack for token in tokens): continue
+                if category_filter and category_filter.strip().lower() not in cat_name.lower(): continue
+                if tokens and not any(token in haystack for token in tokens): continue
                 services_out.append({"id": service.id, "name": service.name, "category": cat_name,
                     "pricing_mode": service.pricing_mode, "price": str(service.price) if service.price is not None else None,
                     "currency": service.currency or "INR", "image_url": (service.images or [None])[0],
