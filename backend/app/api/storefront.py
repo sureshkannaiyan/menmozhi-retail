@@ -355,6 +355,7 @@ def storefront_products(
     sort: str = "newest",
     page: int = 1,
     page_size: int = 24,
+    user: User = Depends(current_user),
     db: Session = Depends(get_db),
 ):
     tenant = public_tenant(db, request, tenant_slug)
