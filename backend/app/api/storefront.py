@@ -45,12 +45,15 @@ def public_tenant(db: Session, request: Request, tenant_slug: str | None):
     return resolve_public_tenant(db, tenant_slug, request.headers.get("host"))
 
 
-def inventory_branch_scope(branch_id=None, tenant_id=None):
+def inventory_branch_scope(branch_id=None, tenant_id=None, owner_user_id=None):
     if branch_id:
         return or_(Inventory.branch_id.is_(None), Inventory.branch_id == branch_id)
     active_branch_ids = select(Branch.id).where(
         Branch.is_active.is_(True),
-        Branch.tenant_id == tenant_id,
+        or_(
+            Branch.tenant_id == tenant_id,
+            and_(Branch.tenant_id.is_(None), Branch.retailer_id == owner_user_id),
+        ),
     )
     return or_(Inventory.branch_id.is_(None), Inventory.branch_id.in_(active_branch_ids))
 
@@ -63,13 +66,13 @@ def has_variant_inventory(db, product_id, variant_id):
     return bool(db.scalar(select(tracked)))
 
 
-def available_stock(db, product_id, variant_id=None, branch_id=None, tenant_id=None):
+def available_stock(db, product_id, variant_id=None, branch_id=None, tenant_id=None, owner_user_id=None):
     total = db.scalar(
         select(func.coalesce(func.sum(Inventory.quantity - Inventory.reserved_quantity), 0))
         .where(
             Inventory.product_id == product_id,
             Inventory.variant_id == variant_id,
-            inventory_branch_scope(branch_id, tenant_id),
+            inventory_branch_scope(branch_id, tenant_id, owner_user_id),
         )
     )
     return max(0, int(total or 0))
@@ -83,17 +86,17 @@ def product_payload(p, db, tenant_id, branch_id=None):
     variants = db.scalars(
         select(ProductVariant).where(
             ProductVariant.product_id == p.id,
-            ProductVariant.tenant_id == tenant_id,
+            or_(ProductVariant.tenant_id == tenant_id, ProductVariant.tenant_id.is_(None)),
             ProductVariant.is_active.is_(True),
         )
     ).all()
-    base_stock = available_stock(db, p.id, None, branch_id, tenant_id)
+    base_stock = available_stock(db, p.id, None, branch_id, tenant_id, (p.retailer_id or p.created_by))
     variant_payload = []
     unmanaged_variant_exists = False
     tracked_variant_stock = 0
     for v in variants:
         variant_managed = has_variant_inventory(db, p.id, v.id)
-        vstock = available_stock(db, p.id, v.id, branch_id, tenant_id) if variant_managed else base_stock
+        vstock = available_stock(db, p.id, v.id, branch_id, tenant_id, (p.retailer_id or p.created_by)) if variant_managed else base_stock
         if variant_managed:
             tracked_variant_stock += vstock
         else:
@@ -152,10 +155,86 @@ def storefront_admin_tenants(
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
             "owner_email":(db.get(User,tenant.owner_user_id).email if db.get(User,tenant.owner_user_id) else None),
             "owner_name":(db.get(User,tenant.owner_user_id).full_name if db.get(User,tenant.owner_user_id) else None),
+            "phone":(db.get(User,tenant.owner_user_id).phone if db.get(User,tenant.owner_user_id) else None),
             "created_at":tenant.created_at.isoformat() if tenant.created_at else None,
         }
         for tenant in tenants
     ]}
+
+
+@router.patch("/admin/tenants/{tenant_id}")
+def update_admin_tenant(
+    tenant_id: str,
+    data: dict,
+    request: Request,
+    user: User = Depends(allow_roles("super_admin")),
+    db: Session = Depends(get_db),
+):
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Retailer tenant not found.")
+    owner = db.get(User, tenant.owner_user_id)
+    if not owner:
+        raise HTTPException(409, "Retailer administrator account was not found.")
+
+    display_name = str(data.get("display_name", tenant.display_name) or "").strip()
+    owner_name = str(data.get("owner_name", owner.full_name) or "").strip()
+    owner_email = str(data.get("admin_email", owner.email) or "").strip().lower()
+    phone = str(data.get("phone", owner.phone or "") or "").strip() or None
+    slug = str(data.get("slug", tenant.slug) or "").strip().lower()
+    custom_domain = str(data.get("custom_domain", tenant.custom_domain or "") or "").strip().lower() or None
+    status = str(data.get("status", tenant.status) or "").strip().lower()
+
+    if len(display_name) < 2 or len(display_name) > 160:
+        raise HTTPException(400, "Store name must contain 2 to 160 characters.")
+    if len(owner_name) < 3 or len(owner_name) > 160:
+        raise HTTPException(400, "Retailer name must contain 3 to 160 characters.")
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?", slug):
+        raise HTTPException(400, "Enter a valid store URL slug.")
+    if db.scalar(select(Tenant.id).where(Tenant.slug == slug, Tenant.id != tenant.id)):
+        raise HTTPException(409, "This store URL is already in use.")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", owner_email):
+        raise HTTPException(400, "Enter a valid administrator email.")
+    if db.scalar(select(User.id).where(User.email == owner_email, User.id != owner.id)):
+        raise HTTPException(409, "This email address is already used by another account.")
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", custom_domain)):
+        raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
+    if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain, Tenant.id != tenant.id)):
+        raise HTTPException(409, "This custom domain is already assigned to another tenant.")
+    if status not in ("active", "suspended"):
+        raise HTTPException(400, "Tenant status must be active or suspended.")
+
+    before = {"display_name": tenant.display_name, "slug": tenant.slug, "custom_domain": tenant.custom_domain,
+              "status": tenant.status, "owner_name": owner.full_name, "owner_email": owner.email, "phone": owner.phone}
+    tenant.display_name = display_name
+    tenant.slug = slug
+    tenant.custom_domain = custom_domain
+    tenant.status = status
+    owner.full_name = owner_name
+    owner.phone = phone
+    if owner.email != owner_email:
+        owner.email = owner_email
+        owner.is_verified = False
+
+    profile = tenant_setting(db, tenant.id, "business_profile", {})
+    profile.update({"display_name": display_name, "legal_name": display_name, "email": owner_email, "phone": phone or ""})
+    save_tenant_setting(db, tenant.id, "business_profile", profile)
+    db.add(AuditLog(
+        actor_user_id=user.id,
+        action="tenant.update",
+        resource_type="tenant",
+        resource_id=tenant.id,
+        before_data=before,
+        after_data={"display_name": display_name, "slug": slug, "custom_domain": custom_domain,
+                    "status": status, "owner_name": owner_name, "owner_email": owner_email, "phone": phone},
+        ip_address=request.client.host if request.client else None,
+    ))
+    db.commit()
+    return {
+        "id": tenant.id, "slug": tenant.slug, "name": tenant.display_name, "display_name": tenant.display_name,
+        "custom_domain": tenant.custom_domain, "status": tenant.status, "owner_email": owner.email,
+        "owner_name": owner.full_name, "phone": owner.phone,
+    }
 
 
 @router.get("/tenants")
@@ -242,6 +321,17 @@ def storefront_categories(request: Request, tenant_slug: str | None = None, db: 
     return [{"id": c.id, "name": c.name, "slug": c.slug, "parent_id": c.parent_id} for c in rows]
 
 
+def storefront_product_tenant_scope(tenant_id, owner_user_id):
+    """Include tenant-tagged products and legacy catalogue rows owned by this retailer."""
+    return or_(
+        Product.tenant_id == tenant_id,
+        and_(
+            Product.tenant_id.is_(None),
+            or_(Product.retailer_id == owner_user_id, Product.created_by == owner_user_id),
+        ),
+    )
+
+
 @router.get("/products")
 def storefront_products(
     request: Request,
@@ -262,7 +352,7 @@ def storefront_products(
     page = max(1, page)
     page_size = min(60, max(1, page_size))
     query = select(Product).where(
-        Product.tenant_id == tenant.id,
+        storefront_product_tenant_scope(tenant.id, tenant.owner_user_id),
         Product.is_archived.is_(False),
         Product.is_published.is_(True),
         Product.status == "approved",
@@ -283,7 +373,7 @@ def storefront_products(
         if term:
             variant_match = exists(select(ProductVariant.id).where(
                 ProductVariant.product_id == Product.id,
-                ProductVariant.tenant_id == tenant.id,
+                or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
                 ProductVariant.is_active.is_(True),
                 or_(
                     ProductVariant.sku.ilike(f"%{term}%"),
@@ -319,14 +409,14 @@ def storefront_products(
     stock = (stock or "").strip().lower()
     if stock not in ("", "in_stock", "out_of_stock"):
         stock = ""
-    branch_scope = inventory_branch_scope(branch_id, tenant.id)
+    branch_scope = inventory_branch_scope(branch_id, tenant.id, tenant.owner_user_id)
     if stock in ("in_stock", "out_of_stock") or branch_id:
         variant_available = exists(
             select(Inventory.id)
             .join(ProductVariant, ProductVariant.id == Inventory.variant_id)
             .where(
                 Inventory.product_id == Product.id,
-                ProductVariant.tenant_id == tenant.id,
+                or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
                 ProductVariant.is_active.is_(True),
                 Inventory.quantity > Inventory.reserved_quantity,
                 branch_scope,
@@ -334,12 +424,12 @@ def storefront_products(
         )
         active_variants = exists(select(ProductVariant.id).where(
             ProductVariant.product_id == Product.id,
-            ProductVariant.tenant_id == tenant.id,
+            or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
             ProductVariant.is_active.is_(True),
         ))
         unmanaged_variants = exists(select(ProductVariant.id).where(
             ProductVariant.product_id == Product.id,
-            ProductVariant.tenant_id == tenant.id,
+            or_(ProductVariant.tenant_id == tenant.id, ProductVariant.tenant_id.is_(None)),
             ProductVariant.is_active.is_(True),
             ~exists(select(Inventory.id).where(
                 Inventory.product_id == Product.id,
