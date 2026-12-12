@@ -685,7 +685,7 @@ def storefront_convert_existing_user(
     if not slug_base:
         raise HTTPException(400, "Enter a valid store URL slug.")
     slug = unique_tenant_slug(db, slug_base)
-    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}", custom_domain)):
+    if custom_domain and (len(custom_domain) > 255 or not re.fullmatch(r"(?=.{1,255}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", custom_domain)):
         raise HTTPException(400, "Enter a valid custom domain without https:// or a path.")
     if custom_domain and db.scalar(select(Tenant.id).where(Tenant.custom_domain == custom_domain)):
         raise HTTPException(409, "This custom domain is already assigned to another tenant.")
