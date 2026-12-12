@@ -57,3 +57,15 @@ def test_paid_order_creates_one_fifteen_percent_commission_entry():
     assert row.platform_commission == Decimal("150.00")
     assert row.seller_payable == Decimal("1030.00")
     assert len(db.added) == 1
+
+
+def test_explicit_unregistered_seller_does_not_fall_back_to_legacy_gstin():
+    profile = SimpleNamespace(gst_registered=False, gstin=None, state="Tamil Nadu")
+    class ProfileDB(FakeDB):
+        def scalar(self, statement):
+            return profile
+    order = SimpleNamespace(tenant_id="tenant-1", buyer_gstin=None, buyer_gst_requested=False,
+        address_snapshot={"state": "Tamil Nadu"}, tax_amount=Decimal("0.00"))
+    result = gst_tax_breakdown(ProfileDB(), order, {"gstin": "33ABCDE1234F1Z5", "state": "Tamil Nadu"})
+    assert result["tax_mode"] == "no_gst_collected"
+    assert result["seller_state_code"] is None
