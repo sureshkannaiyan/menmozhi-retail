@@ -1,0 +1,199 @@
+"""Cross-tenant public marketplace feed for the Menmozhi home page.
+
+Only active, marketplace-visible retailers with an active listing subscription
+are discoverable. The feed contains safe listing previews; full product/service
+details remain on the retailer storefront.
+"""
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import select, or_, and_, func
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.models import Tenant, Category
+from app.models.catalog import Product, ProductImage
+from app.models.services import ServiceListing
+from app.models.marketplace_finance import MarketplaceListingSubscription
+from app.services.tenancy import tenant_setting
+from app.services.vto_eligibility import vto_category_allowed
+
+router = APIRouter(prefix="/marketplace", tags=["marketplace-home"])
+
+
+@router.get("/home-feed")
+def marketplace_home_feed(
+    q: str | None = None,
+    listing_type: str = "all",
+    category: str | None = None,
+    brand: str | None = None,
+    village: str | None = None,
+    city: str | None = None,
+    state: str | None = None,
+    country: str | None = None,
+    pincode: str | None = None,
+    page: int = 1,
+    page_size: int = 24,
+    db: Session = Depends(get_db),
+):
+    """Return newest eligible products and services across all visible retailers."""
+    listing_type = (listing_type or "all").strip().lower()
+    if listing_type not in ("all", "products", "services"):
+        raise HTTPException(400, "Invalid listing type.")
+    page = max(1, page)
+    page_size = min(60, max(1, page_size))
+    term = (q or "").strip().lower()
+    category_filter = (category or "").strip().lower()
+    brand_filter = (brand or "").strip().lower()
+
+    paid_listing = select(MarketplaceListingSubscription.id).where(
+        MarketplaceListingSubscription.tenant_id == Tenant.id,
+        MarketplaceListingSubscription.status == "active",
+    ).exists()
+    tenants = db.scalars(
+        select(Tenant).where(
+            Tenant.status == "active",
+            Tenant.deleted_at.is_(None),
+            Tenant.marketplace_visible.is_(True),
+            paid_listing,
+        ).order_by(Tenant.display_name.asc(), Tenant.id.asc())
+    ).all()
+
+    product_rows = []
+    service_rows = []
+    stores = []
+    categories = {"products": set(), "services": set()}
+    locations = set()
+
+    for tenant in tenants:
+        profile = tenant_setting(db, tenant.id, "business_profile", {})
+        branding = tenant_setting(db, tenant.id, "business_branding", {})
+        profile = profile if isinstance(profile, dict) else {}
+        branding = branding if isinstance(branding, dict) else {}
+        location = {
+            "village": profile.get("village") or profile.get("town_village") or "",
+            "city": profile.get("city") or "",
+            "state": profile.get("state") or "",
+            "country": profile.get("country") or "India",
+            "pincode": profile.get("pincode") or profile.get("postal_code") or "",
+        }
+        wanted_location = (("village", village), ("city", city), ("state", state),
+                           ("country", country), ("pincode", pincode))
+        if any(wanted and str(location[key]).strip().lower() != wanted.strip().lower()
+               for key, wanted in wanted_location):
+            continue
+        locations.add(tuple(str(location[k]) for k in ("village", "city", "state", "country", "pincode")))
+        store_name = profile.get("display_name") or tenant.display_name
+        store = {
+            "id": tenant.id, "slug": tenant.slug, "name": store_name,
+            "logo_url": branding.get("logo_url"),
+            "cover_url": branding.get("cover_image_url") or profile.get("cover_image_url"),
+            "primary_color": branding.get("primary_color") or "#2456a6",
+            "featured": bool(tenant.marketplace_featured), "location": location,
+            "tagline": profile.get("tagline") or "",
+        }
+        stores.append(store)
+
+        if listing_type in ("all", "products"):
+            product_query = select(Product).where(
+                Product.is_archived.is_(False),
+                Product.is_published.is_(True),
+                Product.status == "approved",
+                or_(
+                    Product.tenant_id == tenant.id,
+                    and_(Product.tenant_id.is_(None),
+                         or_(Product.retailer_id == tenant.owner_user_id,
+                             Product.created_by == tenant.owner_user_id)),
+                ),
+            ).order_by(Product.created_at.desc(), Product.id.desc())
+            for product in db.scalars(product_query).all():
+                cat = db.get(Category, product.category_id) if product.category_id else None
+                cat_name = cat.name if cat else "Products"
+                categories["products"].add(cat_name)
+                haystack = " ".join((product.name or "", product.brand or "",
+                    product.description or "", cat_name, store_name,
+                    location["village"], location["city"], location["state"])).lower()
+                if brand_filter and brand_filter not in (product.brand or "").lower():
+                    continue
+                if category_filter and category_filter not in cat_name.lower():
+                    continue
+                if term and term not in haystack:
+                    continue
+                image_row = db.scalar(
+                    select(ProductImage).where(ProductImage.product_id == product.id)
+                    .order_by(ProductImage.is_primary.desc(), ProductImage.sort_order,
+                              ProductImage.created_at).limit(1)
+                )
+                product_rows.append({
+                    "id": product.id, "name": product.name, "brand": product.brand or "",
+                    "category": cat_name,
+                    "price": str(product.discount_price or product.selling_price),
+                    "currency": product.currency or "INR",
+                    "image_url": image_row.image_url if image_row else None,
+                    "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
+                    "location": location,
+                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),
+                    "created_at": product.created_at,
+                })
+
+        if listing_type in ("all", "services"):
+            service_query = select(ServiceListing).where(
+                ServiceListing.tenant_id == tenant.id,
+                ServiceListing.status == "published",
+            ).order_by(ServiceListing.created_at.desc(), ServiceListing.id.desc())
+            for service in db.scalars(service_query).all():
+                cat = db.get(Category, service.category_id) if service.category_id else None
+                cat_name = cat.name if cat else "Services"
+                categories["services"].add(cat_name)
+                haystack = " ".join((service.name or "", service.description or "",
+                    cat_name, store_name, location["village"], location["city"],
+                    location["state"])).lower()
+                if category_filter and category_filter not in cat_name.lower():
+                    continue
+                if term and term not in haystack:
+                    continue
+                service_rows.append({
+                    "id": service.id, "name": service.name, "category": cat_name,
+                    "pricing_mode": service.pricing_mode,
+                    "price": str(service.price) if service.price is not None else None,
+                    "currency": service.currency or "INR",
+                    "image_url": (service.images or [None])[0],
+                    "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
+                    "location": location, "created_at": service.created_at,
+                })
+
+    product_rows.sort(key=lambda row: (row["created_at"] or 0, row["id"]), reverse=True)
+    service_rows.sort(key=lambda row: (row["created_at"] or 0, row["id"]), reverse=True)
+    product_total = len(product_rows)
+    service_total = len(service_rows)
+    start = (page - 1) * page_size
+    product_page = product_rows[start:start + page_size]
+    service_page = service_rows[start:start + page_size]
+
+    def public_item(item):
+        item = dict(item)
+        item.pop("created_at", None)
+        return item
+
+    return {
+        "stores": stores,
+        "featured_stores": [store for store in stores if store["featured"]],
+        "products": [public_item(item) for item in product_page],
+        "services": [public_item(item) for item in service_page],
+        "counts": {"products": product_total, "services": service_total},
+        "pagination": {
+            "page": page, "page_size": page_size,
+            "products_pages": (product_total + page_size - 1) // page_size,
+            "services_pages": (service_total + page_size - 1) // page_size,
+            "products_has_more": start + page_size < product_total,
+            "services_has_more": start + page_size < service_total,
+        },
+        "categories": {
+            "products": sorted(categories["products"]),
+            "services": sorted(categories["services"]),
+        },
+        "locations": [
+            {"village": item[0], "city": item[1], "state": item[2],
+             "country": item[3], "pincode": item[4]}
+            for item in sorted(locations)
+        ],
+        "details_require_login": True,
+    }
