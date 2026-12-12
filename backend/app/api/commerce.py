@@ -195,6 +195,26 @@ def append_order_status(db,order,actor,new_status,note='',previous_status=None):
  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=actor.id if actor else None,
   previous_status=previous_status if previous_status is not None else order.status,new_status=new_status,note=(note or '')[:1000]))
 
+
+GST_STATE_CODES = {"JAMMU AND KASHMIR":"01","HIMACHAL PRADESH":"02","PUNJAB":"03","CHANDIGARH":"04","UTTARAKHAND":"05","HARYANA":"06","DELHI":"07","RAJASTHAN":"08","UTTAR PRADESH":"09","BIHAR":"10","SIKKIM":"11","ARUNACHAL PRADESH":"12","NAGALAND":"13","MANIPUR":"14","MIZORAM":"15","TRIPURA":"16","MEGHALAYA":"17","ASSAM":"18","WEST BENGAL":"19","JHARKHAND":"20","ODISHA":"21","CHHATTISGARH":"22","MADHYA PRADESH":"23","GUJARAT":"24","MAHARASHTRA":"27","KARNATAKA":"29","GOA":"30","KERALA":"32","TAMIL NADU":"33","PUDUCHERRY":"34","TELANGANA":"36","ANDHRA PRADESH":"37","LADAKH":"38"}
+
+def gst_tax_breakdown(db, order, supplier):
+    profile = db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id == order.tenant_id)) if order.tenant_id else None
+    gstin = (profile.gstin if profile and profile.gst_registered else None) or supplier.get("gstin")
+    state = (profile.state if profile else None) or supplier.get("state")
+    seller_code = str(gstin)[:2] if gstin else GST_STATE_CODES.get(str(state or "").strip().upper())
+    address = order.address_snapshot or {}
+    buyer_code = str(order.buyer_gstin)[:2] if order.buyer_gst_requested and order.buyer_gstin else GST_STATE_CODES.get(str(address.get("state") or "").strip().upper())
+    tax = Decimal(str(order.tax_amount or 0)).quantize(CENT)
+    out = {"tax_amount": str(tax), "tax_mode": "undetermined", "cgst": "0.00", "sgst": "0.00", "igst": "0.00", "seller_state_code": seller_code, "place_of_supply_state_code": buyer_code}
+    if tax <= 0: out["tax_mode"] = "no_gst_collected"
+    elif seller_code and buyer_code and seller_code == buyer_code:
+        half = (tax / Decimal("2")).quantize(CENT, rounding=ROUND_HALF_UP)
+        out.update({"tax_mode": "intra_state", "cgst": str(half), "sgst": str(tax-half)})
+    elif seller_code and buyer_code: out.update({"tax_mode": "inter_state", "igst": str(tax)})
+    return out
+
+
 def ensure_invoice(db, order):
  invoice=db.scalar(select(RetailInvoice).where(RetailInvoice.order_id==order.id))
  if invoice: return invoice
@@ -205,6 +225,12 @@ def ensure_invoice(db, order):
  from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
  from xml.sax.saxutils import escape
  supplier=tenant_setting(db,order.tenant_id or order.retailer_id,"business_profile",{})
+ if order.tenant_id:
+  seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==order.tenant_id))
+  if seller_profile:
+   supplier={**(supplier or {}),"legal_name":seller_profile.legal_name or (supplier or {}).get("legal_name"),
+    "gstin":seller_profile.gstin if seller_profile.gst_registered else (supplier or {}).get("gstin"),
+    "state":seller_profile.state or (supplier or {}).get("state")}
  if not supplier and order.tenant_id is None and order.retailer_id is None:
   settings_row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='business_profile')) or db.scalar(select(BusinessSetting).where(BusinessSetting.key=='profile'))
   supplier=settings_row.value if settings_row else {}
@@ -212,6 +238,9 @@ def ensure_invoice(db, order):
  number='INV-'+order.order_number
  out=Path('/app/uploads/invoices'); out.mkdir(parents=True,exist_ok=True); path=out/(order.id+'.pdf')
  styles=getSampleStyleSheet(); story=[]
+ supplier=supplier or {}
+ tax_breakdown=gst_tax_breakdown(db,order,supplier)
+ supplier={**supplier,'tax_breakdown':tax_breakdown}
  story.append(Paragraph(escape(str(supplier.get('display_name') or supplier.get('legal_name') or 'Retail Business')),styles['Title']))
  story.append(Paragraph('<br/>'.join(escape(str(supplier.get(k,''))) for k in ['legal_name','address','phone','email','gstin'] if supplier.get(k)),styles['Normal']))
  story.append(Spacer(1,8*mm)); story.append(Paragraph('TAX INVOICE',styles['Heading1']))
@@ -227,7 +256,14 @@ def ensure_invoice(db, order):
  table=Table(rows,colWidths=[75*mm,15*mm,30*mm,25*mm,30*mm],repeatRows=1)
  table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor('#2456a6')),('TEXTCOLOR',(0,0),(-1,0),colors.white),('GRID',(0,0),(-1,-1),.4,colors.HexColor('#cbd5e1')),('ALIGN',(1,1),(-1,-1),'RIGHT'),('VALIGN',(0,0),(-1,-1),'MIDDLE'),('FONTSIZE',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),6),('TOPPADDING',(0,0),(-1,-1),6)]))
  story.extend([Spacer(1,6*mm),table,Spacer(1,5*mm)])
- totals=[['Subtotal',f'INR {money(order.subtotal):,.2f}'],['Discount',f'INR {money(order.discount):,.2f}'],['Tax',f'INR {money(order.tax_amount):,.2f}'],['Shipping',f'INR {money(order.shipping_amount):,.2f}'],['Total',f'INR {money(order.total):,.2f}']]
+ totals=[['Subtotal',f'INR {money(order.subtotal):,.2f}'],['Discount',f'INR {money(order.discount):,.2f}']]
+ if tax_breakdown["tax_mode"]=="intra_state":
+  totals.extend([['CGST',f'INR {Decimal(tax_breakdown["cgst"]):,.2f}'],['SGST',f'INR {Decimal(tax_breakdown["sgst"]):,.2f}']])
+ elif tax_breakdown["tax_mode"]=="inter_state":
+  totals.append(['IGST',f'INR {Decimal(tax_breakdown["igst"]):,.2f}'])
+ elif money(order.tax_amount)>0:
+  totals.append(['GST (place of supply needs verification)',f'INR {money(order.tax_amount):,.2f}'])
+ totals.extend([['Shipping',f'INR {money(order.shipping_amount):,.2f}'],['Total',f'INR {money(order.total):,.2f}']])
  total_table=Table(totals,colWidths=[120*mm,55*mm],hAlign='RIGHT'); total_table.setStyle(TableStyle([('ALIGN',(1,0),(1,-1),'RIGHT'),('FONTNAME',(0,-1),(-1,-1),'Helvetica-Bold'),('LINEABOVE',(0,-1),(-1,-1),1,colors.HexColor('#2456a6'))]))
  story.extend([total_table,Spacer(1,8*mm),Paragraph('This invoice reflects the order and tax information configured by the retailer. Confirm statutory GST particulars and tax treatment with your GST practitioner.',styles['Italic'])])
  SimpleDocTemplate(str(path),pagesize=A4,rightMargin=15*mm,leftMargin=15*mm,topMargin=15*mm,bottomMargin=15*mm).build(story)
