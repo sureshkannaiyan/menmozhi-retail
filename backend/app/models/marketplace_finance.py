@@ -21,3 +21,54 @@ class MarketplaceSellerProfile(Base):
     bank_account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
     bank_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class MarketplaceListingSubscription(Base):
+    __tablename__ = "marketplace_listing_subscriptions"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), unique=True, index=True)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    razorpay_plan_id: Mapped[str] = mapped_column(String(120))
+    razorpay_subscription_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
+    status: Mapped[str] = mapped_column(String(30), default="created", index=True)
+    annual_fee: Mapped[float] = mapped_column(Numeric(12, 2), default=99)
+    gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=18)
+    gst_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=17.82)
+    total_amount: Mapped[float] = mapped_column(Numeric(12, 2), default=116.82)
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    current_start_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    current_end_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    next_charge_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    activated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_payment_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+
+
+class MarketplaceSellerLedger(Base):
+    __tablename__ = "marketplace_seller_ledger"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    order_id: Mapped[str] = mapped_column(ForeignKey("retail_orders.id", ondelete="CASCADE"), unique=True, index=True)
+    gross_amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    platform_commission_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=15)
+    platform_commission: Mapped[float] = mapped_column(Numeric(14, 2))
+    seller_payable: Mapped[float] = mapped_column(Numeric(14, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    status: Mapped[str] = mapped_column(String(24), default="payable", index=True)
+    settlement_reference: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class MarketplaceSettlement(Base):
+    __tablename__ = "marketplace_settlements"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    amount: Mapped[float] = mapped_column(Numeric(14, 2))
+    currency: Mapped[str] = mapped_column(String(3), default="INR")
+    reference: Mapped[str] = mapped_column(String(120))
+    status: Mapped[str] = mapped_column(String(24), default="paid")
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
