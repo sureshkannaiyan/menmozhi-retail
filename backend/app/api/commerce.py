@@ -561,7 +561,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  seller_id=tenant.owner_user_id
  seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==tenant.id))
  legacy_business_profile=tenant_setting(db,tenant.id,'business_profile',{})
- seller_gstin=(seller_profile.gstin if seller_profile and seller_profile.gst_registered else None) or legacy_business_profile.get('gstin')
+ seller_gstin=(seller_profile.gstin if seller_profile.gst_registered else None) if seller_profile else legacy_business_profile.get('gstin')
  seller_gst_registered=bool(seller_gstin)
  commerce=tenant_setting(db,tenant.id,'commerce_settings',{})
  cod_enabled=bool(commerce.get('cod_enabled',settings.COD_ENABLED))
