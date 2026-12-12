@@ -1,13 +1,19 @@
 import json
 import re
+import hmac
+import hashlib
+import requests
+from datetime import datetime, timezone
+from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import current_user
 from app.core.database import get_db
-from app.models import AuditLog, MarketplaceSellerProfile, Tenant, User
-from app.services.payment_accounts import _fernet
+from app.models import AuditLog, MarketplaceSellerProfile, MarketplaceListingSubscription, MarketplaceSellerLedger, MarketplaceSettlement, WebhookEvent, Tenant, User
+from app.services.payment_accounts import _fernet, menmozhi_credentials
+from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tenancy import tenant_for_user
 
 router = APIRouter(prefix="/marketplace/seller-profile", tags=["marketplace-finance"])
@@ -115,3 +121,228 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     db.commit()
     db.refresh(row)
     return _out(row)
+
+
+LISTING_FEE = Decimal("99.00")
+LISTING_GST = Decimal("17.82")
+LISTING_TOTAL = Decimal("116.82")
+
+
+def _platform_gateway(db: Session):
+    return menmozhi_credentials(db)
+
+
+@router.get("/subscription")
+def get_listing_subscription(tenant_slug: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, tenant_slug)
+    row = db.scalar(select(MarketplaceListingSubscription).where(MarketplaceListingSubscription.tenant_id == tenant.id))
+    return {"tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.display_name},
+        "annual_fee": "99.00", "gst_rate": "18.00", "gst_amount": "17.82", "total_amount": "116.82", "currency": "INR",
+        "subscription": ({"id": row.id, "status": row.status, "next_charge_at": row.next_charge_at,
+            "current_end_at": row.current_end_at, "activated_at": row.activated_at,
+            "cancelled_at": row.cancelled_at, "auto_renew": row.status in ("active", "authenticated")} if row else None)}
+
+
+@router.post("/subscription/start")
+def start_listing_subscription(request: Request, tenant_slug: str | None = None,
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, tenant_slug)
+    existing = db.scalar(select(MarketplaceListingSubscription).where(
+        MarketplaceListingSubscription.tenant_id == tenant.id).with_for_update())
+    if existing and existing.status in ("created", "authenticated", "active", "pending"):
+        raise HTTPException(409, "A listing subscription already exists; check its current status.")
+    gateway = _platform_gateway(db)
+    try:
+        plan_resp = requests.post(f"{gateway['api_base_url']}/v1/plans",
+            auth=(gateway["key_id"], gateway["key_secret"]),
+            json={"period": "yearly", "interval": 1,
+                "item": {"name": "Menmozhi Marketplace Annual Listing", "amount": 11682,
+                    "currency": "INR", "description": "Annual listing ₹99 + 18% GST"},
+                "notes": {"tenant_id": tenant.id}}, timeout=20)
+        plan_resp.raise_for_status()
+        plan = plan_resp.json()
+        sub_resp = requests.post(f"{gateway['api_base_url']}/v1/subscriptions",
+            auth=(gateway["key_id"], gateway["key_secret"]),
+            json={"plan_id": plan["id"], "total_count": 10, "customer_notify": 1,
+                "notes": {"tenant_id": tenant.id, "owner_user_id": tenant.owner_user_id}}, timeout=20)
+        sub_resp.raise_for_status()
+        remote = sub_resp.json()
+    except requests.RequestException:
+        db.rollback()
+        raise HTTPException(502, "Unable to create the annual listing subscription with Menmozhi Razorpay.")
+    if existing:
+        existing.owner_user_id = tenant.owner_user_id
+        existing.razorpay_plan_id = plan["id"]
+        existing.razorpay_subscription_id = remote["id"]
+        existing.status = remote.get("status", "created")
+        existing.annual_fee = LISTING_FEE
+        existing.gst_rate = Decimal("18.00")
+        existing.gst_amount = LISTING_GST
+        existing.total_amount = LISTING_TOTAL
+        existing.cancelled_at = None
+    else:
+        existing = MarketplaceListingSubscription(tenant_id=tenant.id, owner_user_id=tenant.owner_user_id,
+            razorpay_plan_id=plan["id"], razorpay_subscription_id=remote["id"],
+            status=remote.get("status", "created"), annual_fee=LISTING_FEE,
+            gst_rate=Decimal("18.00"), gst_amount=LISTING_GST, total_amount=LISTING_TOTAL)
+        db.add(existing)
+        db.flush()
+    db.add(AuditLog(actor_user_id=user.id, action="marketplace.listing_subscription.created",
+        resource_type="marketplace_listing_subscription", resource_id=existing.id,
+        after_data={"tenant_id": tenant.id, "subscription_id": remote["id"],
+            "annual_fee": "99.00", "gst_amount": "17.82", "total_amount": "116.82"},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"subscription_id": remote["id"], "status": remote.get("status", "created"),
+        "checkout_url": remote.get("short_url"), "annual_fee": "99.00",
+        "gst_amount": "17.82", "total_amount": "116.82", "currency": "INR",
+        "message": "Complete Razorpay authorisation to enable automatic annual renewal."}
+
+
+@router.post("/subscription/cancel")
+def cancel_listing_subscription(request: Request, tenant_slug: str | None = None,
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, tenant_slug)
+    row = db.scalar(select(MarketplaceListingSubscription).where(
+        MarketplaceListingSubscription.tenant_id == tenant.id).with_for_update())
+    if not row or row.status not in ("created", "authenticated", "active", "pending"):
+        raise HTTPException(409, "There is no cancellable listing subscription.")
+    gateway = _platform_gateway(db)
+    try:
+        response = requests.post(f"{gateway['api_base_url']}/v1/subscriptions/{row.razorpay_subscription_id}/cancel",
+            auth=(gateway["key_id"], gateway["key_secret"]), json={"cancel_at_cycle_end": True}, timeout=20)
+        response.raise_for_status()
+        remote = response.json()
+    except requests.RequestException:
+        raise HTTPException(502, "Unable to request cancellation from Razorpay.")
+    row.status = remote.get("status", row.status)
+    if row.status == "cancelled":
+        row.cancelled_at = datetime.now(timezone.utc)
+    db.add(AuditLog(actor_user_id=user.id, action="marketplace.listing_subscription.cancel_requested",
+        resource_type="marketplace_listing_subscription", resource_id=row.id,
+        after_data={"tenant_id": tenant.id, "status": row.status, "cancel_at_cycle_end": True},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"status": row.status, "message": "Cancellation request sent to Razorpay."}
+
+
+@router.post("/webhooks/razorpay")
+async def marketplace_razorpay_webhook(request: Request, db: Session = Depends(get_db)):
+    raw = await request.body()
+    try:
+        payload = json.loads(raw)
+    except Exception:
+        raise HTTPException(400, "Invalid Razorpay webhook payload.")
+    event_type = str(payload.get("event") or "")
+    if not event_type.startswith("subscription."):
+        return {"received": True, "ignored": True}
+    entity = ((payload.get("payload") or {}).get("subscription") or {}).get("entity") or {}
+    subscription_id = str(entity.get("id") or "")
+    if not subscription_id:
+        raise HTTPException(400, "Razorpay subscription ID is missing.")
+    gateway = _platform_gateway(db)
+    secret = gateway.get("webhook_secret") or ""
+    supplied = request.headers.get("X-Razorpay-Signature") or ""
+    expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    if not secret or not supplied or not hmac.compare_digest(expected, supplied):
+        raise HTTPException(401, "Invalid Razorpay webhook signature.")
+    event_id, digest = event_identity(raw, request.headers.get("X-Razorpay-Event-Id"))
+    hook, duplicate = begin_webhook(db, "razorpay_marketplace", event_id, event_type, digest)
+    if duplicate:
+        return {"received": True, "duplicate": True}
+    row = db.scalar(select(MarketplaceListingSubscription).where(
+        MarketplaceListingSubscription.razorpay_subscription_id == subscription_id).with_for_update())
+    if not row:
+        finish_webhook(db, hook, "ignored")
+        return {"received": True, "ignored": True}
+    try:
+        status = str(entity.get("status") or "").lower()
+        if status:
+            row.status = status
+        if status == "active":
+            row.activated_at = row.activated_at or datetime.now(timezone.utc)
+            for key, attr in (("current_start", "current_start_at"), ("current_end", "current_end_at"), ("charge_at", "next_charge_at")):
+                if entity.get(key):
+                    setattr(row, attr, datetime.fromtimestamp(int(entity[key]), timezone.utc))
+        if status in ("cancelled", "completed"):
+            row.cancelled_at = datetime.now(timezone.utc)
+        payment = ((payload.get("payload") or {}).get("payment") or {}).get("entity") or {}
+        if payment.get("id"):
+            row.last_payment_id = str(payment["id"])
+        db.add(AuditLog(actor_user_id=None, action="marketplace.listing_subscription.webhook",
+            resource_type="marketplace_listing_subscription", resource_id=row.id,
+            after_data={"tenant_id": row.tenant_id, "event": event_type, "status": row.status}))
+        db.commit()
+        finish_webhook(db, hook, "processed")
+        return {"received": True, "status": row.status}
+    except Exception as exc:
+        db.rollback()
+        failed = db.get(WebhookEvent, hook.id)
+        if failed:
+            finish_webhook(db, failed, "failed", str(exc))
+        raise
+
+
+@router.get("/ledger")
+def seller_ledger(tenant_slug: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, tenant_slug)
+    rows = db.scalars(select(MarketplaceSellerLedger).where(
+        MarketplaceSellerLedger.tenant_id == tenant.id).order_by(MarketplaceSellerLedger.created_at.desc()).limit(500)).all()
+    return {"items": [{"order_id": x.order_id, "gross_amount": str(x.gross_amount),
+        "commission_rate": str(x.platform_commission_rate), "commission": str(x.platform_commission),
+        "seller_payable": str(x.seller_payable), "status": x.status,
+        "settlement_reference": x.settlement_reference, "settled_at": x.settled_at} for x in rows],
+        "payable_total": str(sum((Decimal(str(x.seller_payable)) for x in rows if x.status == "payable"), Decimal("0.00")))}
+
+
+@router.get("/admin/settlements")
+def list_settlements(tenant_slug: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    query = select(MarketplaceSettlement).order_by(MarketplaceSettlement.created_at.desc()).limit(500)
+    if tenant_slug:
+        tenant = db.scalar(select(Tenant).where(Tenant.slug == tenant_slug))
+        if not tenant:
+            raise HTTPException(404, "Retailer tenant not found.")
+        query = query.where(MarketplaceSettlement.tenant_id == tenant.id)
+    rows = db.scalars(query).all()
+    return {"items": [{"id": x.id, "tenant_id": x.tenant_id, "amount": str(x.amount),
+        "currency": x.currency, "reference": x.reference, "status": x.status, "created_at": x.created_at} for x in rows]}
+
+
+@router.post("/admin/settlements")
+def record_settlement(data: dict, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    tenant_id = str(data.get("tenant_id") or "")
+    order_ids = data.get("order_ids")
+    reference = str(data.get("reference") or "").strip()
+    if not tenant_id or not isinstance(order_ids, list) or not order_ids or len(order_ids) > 300:
+        raise HTTPException(400, "Select a retailer and payable orders.")
+    if not reference or len(reference) > 120:
+        raise HTTPException(400, "Enter the bank transfer reference.")
+    rows = db.scalars(select(MarketplaceSellerLedger).where(
+        MarketplaceSellerLedger.tenant_id == tenant_id,
+        MarketplaceSellerLedger.order_id.in_(order_ids),
+        MarketplaceSellerLedger.status == "payable").with_for_update()).all()
+    if len(rows) != len(set(order_ids)):
+        raise HTTPException(409, "One or more selected orders are not payable for this retailer.")
+    amount = sum((Decimal(str(x.seller_payable)) for x in rows), Decimal("0.00"))
+    if amount <= 0:
+        raise HTTPException(400, "Settlement amount must be positive.")
+    now = datetime.now(timezone.utc)
+    settlement = MarketplaceSettlement(tenant_id=tenant_id, amount=amount, reference=reference,
+        actor_user_id=user.id, status="paid")
+    db.add(settlement)
+    db.flush()
+    for row in rows:
+        row.status = "settled"
+        row.settlement_reference = reference
+        row.settled_at = now
+    db.add(AuditLog(actor_user_id=user.id, action="marketplace.seller_settlement.recorded",
+        resource_type="marketplace_settlement", resource_id=settlement.id,
+        after_data={"tenant_id": tenant_id, "amount": str(amount), "order_count": len(rows), "reference": reference},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"settlement_id": settlement.id, "amount": str(amount), "currency": "INR",
+        "order_count": len(rows), "reference": reference, "status": "paid"}
