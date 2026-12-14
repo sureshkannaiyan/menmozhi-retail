@@ -4,7 +4,7 @@ Only active, marketplace-visible retailers with an active listing subscription
 are discoverable. The feed contains safe listing previews; full product/service
 details remain on the retailer storefront.
 """
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone\nfrom fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 
@@ -169,12 +169,21 @@ def marketplace_home_feed(
                     continue
                 if term and term not in haystack:
                     continue
+                now = datetime.now(timezone.utc)
+                offer_active = bool(service.offer_enabled and service.offer_price is not None
+                    and service.price is not None and service.offer_price < service.price
+                    and (not service.offer_starts_at or service.offer_starts_at <= now)
+                    and (not service.offer_ends_at or service.offer_ends_at >= now))
+                display_price = service.offer_price if offer_active else service.price
                 service_rows.append({
                      "id": service.id, "slug": service.slug, "name": service.name, "category": cat_name,
                     "pricing_mode": service.pricing_mode,
-                    "price": str(service.price) if service.price is not None else None,
+                    "price": str(display_price) if display_price is not None else None,
                     "original_price": str(service.price) if service.price is not None else None,
-                    "offer_price": None, "offer_percentage": 0,
+                    "offer_price": str(service.offer_price) if service.offer_price is not None else None,
+                    "offer_active": offer_active,
+                    "offer_percentage": round((float(service.price)-float(service.offer_price))*100/float(service.price))
+                        if offer_active and float(service.price or 0)>0 else 0,
                     "images": list(service.images or []),
                     "currency": service.currency or "INR",
                     "image_url": (service.images or [None])[0],
