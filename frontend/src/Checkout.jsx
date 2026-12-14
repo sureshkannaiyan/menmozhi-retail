@@ -36,7 +36,12 @@ export default function Checkout(){
  const token=useAuth(s=>s.token);
  const tenantSlug=new URLSearchParams(window.location.search).get('tenant')||'';
  const cartStorageKey='menmozhi_shop_cart:'+(tenantSlug||'default');
- if(!token)return <GuestCheckout tenantSlug={tenantSlug} cartStorageKey={cartStorageKey}/>;
+ return token?<AuthenticatedCheckout/>:<GuestCheckout tenantSlug={tenantSlug} cartStorageKey={cartStorageKey}/>;
+}
+
+function AuthenticatedCheckout(){
+ const tenantSlug=new URLSearchParams(window.location.search).get('tenant')||'';
+ const cartStorageKey='menmozhi_shop_cart:'+(tenantSlug||'default');
  const [cart,setCart]=useState({items:[],subtotal:'0'}),[addresses,setAddresses]=useState([]),[address,setAddress]=useState(''),[method,setMethod]=useState('razorpay'),[form,setForm]=useState({label:'Home',recipient_name:'',phone:'',line1:'',line2:'',city:'',state:'',pincode:'',country:'India',is_default:true}),[adding,setAdding]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[order,setOrder]=useState(null),[codEnabled,setCodEnabled]=useState(false),[paymentMode,setPaymentMode]=useState('simulation'),[storeName,setStoreName]=useState('Retail Store'),[simulationPending,setSimulationPending]=useState(false),[notes,setNotes]=useState(''),[loadFailed,setLoadFailed]=useState(false),[buyerGstRequested,setBuyerGstRequested]=useState(false),[buyerGstin,setBuyerGstin]=useState(''),[buyerGstName,setBuyerGstName]=useState('');
  async function load(){
   const results=await Promise.allSettled([
