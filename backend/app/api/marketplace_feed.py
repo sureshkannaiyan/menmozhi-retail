@@ -4,14 +4,16 @@ Only active, marketplace-visible retailers with an active listing subscription
 are discoverable. The feed contains safe listing previews; full product/service
 details remain on the retailer storefront.
 """
-from datetime import datetime, timezone\nfrom fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime, timezone
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models import Tenant, Category, Branch
 from app.models.catalog import Product, ProductImage, Inventory
-from app.models.services import ServiceListing\nfrom app.models.service_reviews import ServiceReview
+from app.models.services import ServiceListing
+from app.models.service_reviews import ServiceReview
 from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
