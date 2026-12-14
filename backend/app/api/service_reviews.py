@@ -266,7 +266,7 @@ def moderate_service_review(
         row.is_visible = False
     if "moderation_note" in data:
         row.moderation_note = (str(data["moderation_note"]).strip() or None)[:500]
-    row.moderated_by = user.id
+    if "is_reported" in data:\n        if not isinstance(data["is_reported"], bool):\n            raise HTTPException(422, "is_reported must be boolean")\n        row.is_reported = data["is_reported"]\n        if not row.is_reported:\n            row.report_reason = None\n    row.moderated_by = user.id
     row.updated_at = datetime.now(timezone.utc)
     after = {
         "rating": row.rating, "comment": row.comment,
