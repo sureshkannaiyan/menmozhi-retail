@@ -43,3 +43,38 @@ The first command is a dry run. Review counts before using --apply. Existing ori
 ## Production safety
 - No production server, database, migration, .env, order, customer or uploaded media data has been changed by these commits.
 - Do not deploy until local/staging tests pass, migrations are reviewed, and existing-image dry-run output is reviewed.
+
+## Anonymous checkout and service booking implementation (Dec 14, 2026)
+
+Implemented on the PR #75 branch; production has not been changed.
+
+### Product guest checkout
+- Retail orders can now be created without a registered `users` row; `retail_orders.user_id` is nullable while existing registered-customer records remain supported.
+- Guest checkout requires name, email, mobile number, and complete delivery address (address line 2 optional).
+- Guest cart lines are submitted from browser storage, but product publication, tenant ownership, variants, stock, current prices, tax and shipping are recalculated by the server.
+- Checkout uses a client-held random guest access token; only its SHA-256 hash is stored on the order. Token access expires after 30 days.
+- Added token-protected guest order status, Razorpay verification, abandoned-payment and non-production simulation endpoints.
+- Guest payment verification repeats signature verification and independently confirms the captured gateway payment amount, currency and order ID before consuming reserved inventory.
+- Existing order notification worker now sends email to guest email addresses as well as registered customers.
+- Retailer order queries now use an outer join to the registered user record, and order serialization/export includes guest contact details. Tenant scoping remains based on the order's tenant/retailer/branch scope.
+- Frontend guest checkout collects contact and delivery details, supports the existing store payment modes, and retains the access token for secure guest order access.
+
+### Guest service bookings
+- Service booking now accepts guest name, email and phone when unauthenticated.
+- Service address is mandatory for both guest and registered-customer service bookings.
+- Guest booking access token hash and 30-day expiry are stored; raw token is returned once.
+- Added token-protected guest booking status endpoint and guest booking status display on the service page.
+- Retailer booking list now includes guest booking contact details using an outer join.
+
+### Database migration
+- Added Alembic revision `0034_guest_checkout`, down revision `0033_service_review_reports`.
+- Adds nullable guest identity/token columns and indexes to retail orders and service bookings; makes retail order user_id, service booking customer_id, and commerce activity user_id nullable.
+- Existing registered-customer data is retained.
+
+### Important validation and remaining work
+- This branch has not been built or tested locally. The current GitHub Actions workflow was previously found manually disabled; re-enable it before relying on CI.
+- Migration has not been run or dry-run against a database.
+- No production deployment or migration has occurred.
+- Service bookings currently remain booking requests (the existing service-booking feature does not have a payment gateway flow). Guest booking notification delivery still needs a dedicated service-booking notification workflow; retailer booking dashboards can list the guest bookings.
+- Guest product order token is stored in browser session storage; customer should retain that browser session for guest tracking. No email magic-link delivery has been added.
+- Review and test all checkout paths, webhook interactions, admin order exports, service booking listing, and migration downgrade before merge/deployment.
