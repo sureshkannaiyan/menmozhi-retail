@@ -16,3 +16,5 @@ from app.models.privacy import UserPrivacyConsent
 from app.models.services import ServiceListing, ServiceBooking
 
 from app.models.marketplace_finance import MarketplaceSellerProfile, MarketplaceListingSubscription, MarketplaceSellerLedger, MarketplaceSettlement
+
+from app.models.service_reviews import ServiceReview

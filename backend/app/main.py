@@ -21,6 +21,7 @@ from app.api.commerce import router as commerce_router
 from app.api.crm import router as crm_router
 from app.api.analytics import router as analytics_router
 from app.api.reviews import router as reviews_router
+from app.api.service_reviews import router as service_reviews_router
 from app.api.billing import router as billing_router
 from app.api.webhooks import router as webhooks_router
 from app.api.marketplace import router as marketplace_router
@@ -86,6 +87,7 @@ app.include_router(commerce_router, prefix=settings.API_V1_PREFIX)
 app.include_router(crm_router, prefix=settings.API_V1_PREFIX)
 app.include_router(analytics_router, prefix=settings.API_V1_PREFIX)
 app.include_router(reviews_router, prefix=settings.API_V1_PREFIX)
+app.include_router(service_reviews_router, prefix=settings.API_V1_PREFIX)
 app.include_router(billing_router, prefix=settings.API_V1_PREFIX)
 app.include_router(webhooks_router, prefix=settings.API_V1_PREFIX)
 app.include_router(marketplace_router, prefix=settings.API_V1_PREFIX)
