@@ -127,7 +127,7 @@ class RetailInvoice(Base):
 class CommerceActivityEvent(Base):
     __tablename__='commerce_activity_events'
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
-    user_id: Mapped[str]=mapped_column(ForeignKey('users.id',ondelete='CASCADE'),index=True)
+    user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
     tenant_id: Mapped[str|None]=mapped_column(ForeignKey('tenants.id',ondelete='SET NULL'),index=True)
     event_type: Mapped[str]=mapped_column(String(40),index=True)
     product_id: Mapped[str|None]=mapped_column(ForeignKey('products.id',ondelete='SET NULL'),nullable=True,index=True)
