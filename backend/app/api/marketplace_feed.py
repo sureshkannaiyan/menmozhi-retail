@@ -4,7 +4,8 @@ Only active, marketplace-visible retailers with an active listing subscription
 are discoverable. The feed contains safe listing previews; full product/service
 details remain on the retailer storefront.
 """
-from datetime import datetime, timezone\nfrom decimal import Decimal
+from datetime import datetime, timezone
+from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
