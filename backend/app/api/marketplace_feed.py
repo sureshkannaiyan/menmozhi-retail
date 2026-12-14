@@ -174,7 +174,8 @@ def marketplace_home_feed(
                     "image_url": image_row.image_url if image_row else None,
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
                     "location": location,
-                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),\n                    "available_stock": available_stock, "in_stock": available_stock > 0,\n                    "availability_label": "Available in store" if available_stock > 0 else "Not available in this retailer store",
+                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),
+                    "available_stock": available_stock, "in_stock": available_stock > 0,\n                    "availability_label": "Available in store" if available_stock > 0 else "Not available in this retailer store",
                     "created_at": product.created_at,
                 })
 
