@@ -14,7 +14,7 @@ class ServiceReview(Base):
     __tablename__ = "service_reviews"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     service_id: Mapped[str] = mapped_column(ForeignKey("service_listings.id", ondelete="CASCADE"), index=True)
-    booking_id: Mapped[str] = mapped_column(ForeignKey("service_bookings.id", ondelete="CASCADE"), nullable=False, unique=True)
+    booking_id: Mapped[str] = mapped_column(ForeignKey("service_bookings.id", ondelete="CASCADE"), nullable=False)
     customer_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     rating: Mapped[int] = mapped_column(Integer, nullable=False)
