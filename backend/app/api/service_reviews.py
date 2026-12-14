@@ -30,7 +30,7 @@ def review_payload(row, customer_name=None):
         "id": row.id, "service_id": row.service_id, "booking_id": row.booking_id,
         "customer_id": row.customer_id, "customer_name": customer_name or "Customer",
         "rating": row.rating, "comment": row.comment, "verified_booking": True,
-        "is_visible": row.is_visible, "created_at": row.created_at.isoformat(),
+        "is_visible": row.is_visible, "is_reported": row.is_reported, "report_count": row.report_count, "created_at": row.created_at.isoformat(),
         "updated_at": row.updated_at.isoformat(),
     }
 
@@ -239,7 +239,7 @@ def moderate_service_review(
     row = db.get(ServiceReview, review_id)
     if not row:
         raise HTTPException(404, "Review not found")
-    allowed = {"rating", "comment", "is_visible", "is_deleted", "moderation_note"}
+    allowed = {"rating", "comment", "is_visible", "is_deleted", "moderation_note", "is_reported"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported moderation fields")
     before = {
