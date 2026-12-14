@@ -48,6 +48,10 @@ def marketplace_home_feed(
         raise HTTPException(400, "Invalid listing type.")
     page = max(1, page)
     page_size = min(60, max(1, page_size))
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(400, "Minimum price cannot exceed maximum price.")
+    if availability not in (None, "", "in_stock", "out_of_stock"):
+        raise HTTPException(400, "Invalid availability filter.")
     term = (q or "").strip().lower()
     category_filter = (category or "").strip().lower()
     brand_filter = (brand or "").strip().lower()
@@ -196,6 +200,14 @@ def marketplace_home_feed(
                     and (not service.offer_starts_at or service.offer_starts_at <= now)
                     and (not service.offer_ends_at or service.offer_ends_at >= now))
                 display_price = service.offer_price if offer_active else service.price
+                if min_price is not None and (display_price is None or display_price < min_price):
+                    continue
+                if max_price is not None and (display_price is None or display_price > max_price):
+                    continue
+                if discount_only and not offer_active:
+                    continue
+                if virtual_tryon and not service.vto_eligible:
+                    continue
                 review_stats = db.execute(select(func.avg(ServiceReview.rating), func.count(ServiceReview.id)).where(
                     ServiceReview.service_id == service.id,
                     ServiceReview.is_visible.is_(True),
