@@ -608,7 +608,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  for ci in cart:
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
-  if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
+  if not p or (ci.variant_id and (not v or v.product_id!=p.id or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
   if p.tenant_id != tenant.id: raise HTTPException(409,'Cart products must belong to this retailer store')
   if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
