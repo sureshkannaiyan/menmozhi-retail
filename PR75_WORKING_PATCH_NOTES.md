@@ -65,6 +65,7 @@ Implemented on the PR #75 branch; production has not been changed.
 - Guest booking access token hash and 30-day expiry are stored; raw token is returned once.
 - Added token-protected guest booking status endpoint and guest booking status display on the service page.
 - Retailer booking list now includes guest booking contact details using an outer join.
+- Added an RQ-queued service booking email workflow that notifies the provider and customer when SMTP is configured.
 
 ### Database migration
 - Added Alembic revision `0034_guest_checkout`, down revision `0033_service_review_reports`.
@@ -75,6 +76,6 @@ Implemented on the PR #75 branch; production has not been changed.
 - This branch has not been built or tested locally. The current GitHub Actions workflow was previously found manually disabled; re-enable it before relying on CI.
 - Migration has not been run or dry-run against a database.
 - No production deployment or migration has occurred.
-- Service bookings currently remain booking requests (the existing service-booking feature does not have a payment gateway flow). Guest booking notification delivery still needs a dedicated service-booking notification workflow; retailer booking dashboards can list the guest bookings.
+- Service bookings currently remain booking requests (the existing service-booking feature does not have a payment gateway flow). Guest booking email notifications are queued through the existing notifications worker; in-app service-booking notification badges are not added.
 - Guest product order token is stored in browser session storage; customer should retain that browser session for guest tracking. No email magic-link delivery has been added.
 - Review and test all checkout paths, webhook interactions, admin order exports, service booking listing, and migration downgrade before merge/deployment.
