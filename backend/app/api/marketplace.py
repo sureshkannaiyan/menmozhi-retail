@@ -98,9 +98,15 @@ def service_offer_active(row, now=None):
         return False
     if row.offer_price >= row.price:
         return False
-    if row.offer_starts_at and row.offer_starts_at > now:
+    starts_at = row.offer_starts_at
+    ends_at = row.offer_ends_at
+    if starts_at and starts_at.tzinfo is None:
+        starts_at = starts_at.replace(tzinfo=timezone.utc)
+    if ends_at and ends_at.tzinfo is None:
+        ends_at = ends_at.replace(tzinfo=timezone.utc)
+    if starts_at and starts_at > now:
         return False
-    if row.offer_ends_at and row.offer_ends_at < now:
+    if ends_at and ends_at < now:
         return False
     return True
 
@@ -110,6 +116,9 @@ def validate_service_offer(data):
             raise HTTPException(422, "Set both the regular service price and offer price.")
         if data.offer_price >= data.price:
             raise HTTPException(422, "Offer price must be lower than the regular price.")
+    for field in (data.offer_starts_at, data.offer_ends_at):
+        if field is not None and field.tzinfo is None:
+            raise HTTPException(422, "Offer dates must include a timezone.")
     if data.offer_starts_at and data.offer_ends_at and data.offer_ends_at <= data.offer_starts_at:
         raise HTTPException(422, "Offer end time must be after the start time.")
 
