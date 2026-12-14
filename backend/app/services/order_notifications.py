@@ -9,7 +9,7 @@ from redis import Redis
 from rq import Queue, Retry
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models import BusinessSetting, TenantSetting, OrderNotification, RetailOrder, RetailOrderItem
+from app.models import BusinessSetting, TenantSetting, OrderNotification, RetailOrder, RetailOrderItem, User
 from app.services.realtime import publish_event
 
 log = logging.getLogger("menmozhi.order_notifications")
@@ -47,7 +47,11 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
                f"Items: {', '.join(item_lines)}")
     if instructions:
         message += f" Customer instructions: {instructions}"
-    email_ready = bool((profile.get("email") or "").strip() and settings.SMTP_HOST and settings.SMTP_FROM)
+    seller_email = (profile.get("email") or "").strip()
+    buyer = db.get(User, order.user_id) if getattr(order, "user_id", None) else None
+    customer_email = (getattr(buyer, "email", None) or "").strip()
+    email_recipients = list(dict.fromkeys(address for address in (seller_email, customer_email) if address))
+    email_ready = bool(email_recipients and settings.SMTP_HOST and settings.SMTP_FROM)
     phone = (profile.get("whatsapp") or profile.get("phone") or (settings.RETAILER_WHATSAPP_NUMBER if not (order.tenant_id or order.retailer_id) else "") or "").strip()
     whatsapp_ready = bool(phone and settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
     row = OrderNotification(
@@ -113,19 +117,31 @@ def deliver_order_notification(notification_id: str):
         details = row.details or {}
         address = order.address_snapshot or {}
         item_lines = details.get("items") or []
-        email_to = (profile.get("email") or "").strip()
+        seller_email = (profile.get("email") or "").strip()
+        buyer = db.get(User, order.user_id) if getattr(order, "user_id", None) else None
+        customer_email = (getattr(buyer, "email", None) or "").strip()
+        email_recipients = list(dict.fromkeys(address for address in (seller_email, customer_email) if address))
         delivery_errors = []
 
         if row.email_status in ("queued", "failed", "queue_failed", "pending"):
-            if not (email_to and settings.SMTP_HOST and settings.SMTP_FROM):
+            if not (email_recipients and settings.SMTP_HOST and settings.SMTP_FROM):
                 row.email_status = "not_configured"
             else:
                 try:
                     mail = EmailMessage()
                     mail["Subject"] = row.title
                     mail["From"] = settings.SMTP_FROM
-                    mail["To"] = email_to
-                    mail.set_content(row.message + "\n\nPlease sign in to the retailer dashboard to process this order.")
+                    if seller_email:
+                        mail["To"] = seller_email
+                        if customer_email and customer_email != seller_email:
+                            mail["Cc"] = customer_email
+                    else:
+                        mail["To"] = customer_email
+                    mail.set_content(
+                        row.message
+                        + "\n\nThis order confirmation has been sent to both the retailer and the customer."
+                        + "\nPlease sign in to the retailer dashboard to process this order."
+                    )
                     smtp_class = smtplib.SMTP_SSL if settings.SMTP_USE_SSL else smtplib.SMTP
                     with smtp_class(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
                         if settings.SMTP_STARTTLS and not settings.SMTP_USE_SSL:
