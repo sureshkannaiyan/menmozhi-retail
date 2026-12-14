@@ -184,6 +184,9 @@ def report_service_review(
     reason = str(data.get("reason") or "").strip()
     if len(reason) < 3 or len(reason) > 500:
         raise HTTPException(422, "Please provide a report reason between 3 and 500 characters")
+    row.is_reported = True
+    row.report_reason = reason[:500]
+    row.report_count = (row.report_count or 0) + 1
     db.add(AuditLog(
         actor_user_id=user.id, action="service_review.report",
         resource_type="service_review", resource_id=row.id,
@@ -210,6 +213,8 @@ def admin_service_reviews(
         query = query.where(ServiceReview.is_visible.is_(False), ServiceReview.is_deleted.is_(False))
     elif visibility == "deleted":
         query = query.where(ServiceReview.is_deleted.is_(True))
+    elif visibility == "reported":
+        query = query.where(ServiceReview.is_reported.is_(True), ServiceReview.is_deleted.is_(False))
     if q:
         query = query.where(
             ServiceListing.name.ilike(f"%{q}%") |
@@ -245,7 +250,8 @@ def moderate_service_review(
     before = {
         "rating": row.rating, "comment": row.comment,
         "is_visible": row.is_visible, "is_deleted": row.is_deleted,
-        "moderation_note": row.moderation_note,
+        "moderation_note": row.moderation_note, "is_reported": row.is_reported,
+        "report_reason": row.report_reason, "report_count": row.report_count,
     }
     if "rating" in data:
         rating = data["rating"]
@@ -266,12 +272,19 @@ def moderate_service_review(
         row.is_visible = False
     if "moderation_note" in data:
         row.moderation_note = (str(data["moderation_note"]).strip() or None)[:500]
-    if "is_reported" in data:\n        if not isinstance(data["is_reported"], bool):\n            raise HTTPException(422, "is_reported must be boolean")\n        row.is_reported = data["is_reported"]\n        if not row.is_reported:\n            row.report_reason = None\n    row.moderated_by = user.id
+    if "is_reported" in data:\n        if not isinstance(data["is_reported"], bool):\n            raise HTTPException(422, "is_reported must be boolean")\n        row.is_reported = data["is_reported"]\n        if not row.is_reported:\n            row.report_reason = None\n    if "is_reported" in data:
+        if not isinstance(data["is_reported"], bool):
+            raise HTTPException(422, "is_reported must be boolean")
+        row.is_reported = data["is_reported"]
+        if not row.is_reported:
+            row.report_reason = None
+    row.moderated_by = user.id
     row.updated_at = datetime.now(timezone.utc)
     after = {
         "rating": row.rating, "comment": row.comment,
         "is_visible": row.is_visible, "is_deleted": row.is_deleted,
-        "moderation_note": row.moderation_note,
+        "moderation_note": row.moderation_note, "is_reported": row.is_reported,
+        "report_reason": row.report_reason, "report_count": row.report_count,
     }
     db.add(AuditLog(
         actor_user_id=user.id, action="service_review.moderate",
