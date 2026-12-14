@@ -140,8 +140,8 @@ def marketplace_home_feed(
                     Inventory.product_id == product.id,
                     or_(
                         Inventory.branch_id.is_(None),
-                        Branch.tenant_id == tenant.id,
-                        and_(Branch.tenant_id.is_(None), Branch.retailer_id == tenant.owner_user_id),
+                        and_(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)),
+                        and_(Branch.tenant_id.is_(None), Branch.retailer_id == tenant.owner_user_id, Branch.is_active.is_(True)),
                     ),
                 )
                 available_stock = max(0, int(db.scalar(stock_query) or 0))
