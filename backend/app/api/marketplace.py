@@ -100,27 +100,21 @@ def service_out(row):
 
 @router.post("/services/images/upload")
 async def upload_service_image(file: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Upload a service gallery image for an authorised service manager."""
+    """Optimise and store a service gallery image for an authorised service manager."""
     if user.role.code not in ("admin", "super_admin") and not has_permission(db, user, "service.manage"):
         raise HTTPException(403, "Missing permission: service.manage")
-    allowed = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
-    if file.content_type not in allowed:
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(415, "Only JPG, PNG and WEBP images are allowed")
-    content = await file.read()
-    if len(content) > 12 * 1024 * 1024:
-        raise HTTPException(413, "Image exceeds 12 MB limit")
-    import io
-    from PIL import Image
-    try:
-        im = Image.open(io.BytesIO(content))
-        im.verify()
-    except Exception:
-        raise HTTPException(400, "Invalid image file")
+    from app.services.image_optimizer import optimise_marketplace_image
+    original = await file.read()
+    optimized, width, height = optimise_marketplace_image(original)
     base = PRODUCT_UPLOADS / "services"
     base.mkdir(parents=True, exist_ok=True)
-    name = f"{uuid.uuid4().hex}.{allowed[file.content_type]}"
-    (base / name).write_bytes(content)
-    return {"image_url": f"/uploads/products/services/{name}", "filename": name, "size": len(content)}
+    name = f"{uuid.uuid4().hex}.webp"
+    (base / name).write_bytes(optimized)
+    return {"image_url": f"/uploads/products/services/{name}", "filename": name,
+            "size": len(optimized), "original_size": len(original),
+            "width": width, "height": height, "format": "webp"}
 
 @router.get("/category-catalogue")
 def category_catalogue(listing_type:str="products"):
