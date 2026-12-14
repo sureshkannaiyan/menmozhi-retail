@@ -184,6 +184,13 @@ def report_service_review(
     reason = str(data.get("reason") or "").strip()
     if len(reason) < 3 or len(reason) > 500:
         raise HTTPException(422, "Please provide a report reason between 3 and 500 characters")
+    already_reported = db.scalar(select(AuditLog.id).where(
+        AuditLog.actor_user_id == user.id,
+        AuditLog.action == "service_review.report",
+        AuditLog.resource_id == row.id,
+    ))
+    if already_reported:
+        raise HTTPException(409, "You have already reported this review.")
     row.is_reported = True
     row.report_reason = reason[:500]
     row.report_count = (row.report_count or 0) + 1
