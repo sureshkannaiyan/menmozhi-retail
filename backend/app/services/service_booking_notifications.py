@@ -6,7 +6,7 @@ from rq import Queue, Retry
 from sqlalchemy import select
 from app.core.config import settings
 from app.core.database import SessionLocal
-from app.models import TenantSetting, User
+from app.models import Tenant, TenantSetting, User
 from app.models.services import ServiceBooking, ServiceListing
 
 log = logging.getLogger("menmozhi.service_booking_notifications")
@@ -45,7 +45,9 @@ def deliver_service_booking_notification(booking_id: str):
             TenantSetting.key == "business_profile",
         ))
         profile = setting.value if setting and isinstance(setting.value, dict) else {}
-        provider_email = str(profile.get("email") or "").strip()
+        tenant = db.get(Tenant, booking.tenant_id)
+        owner = db.get(User, tenant.owner_user_id) if tenant and tenant.owner_user_id else None
+        provider_email = str(profile.get("email") or (owner.email if owner else "") or "").strip()
         customer = db.get(User, booking.customer_id) if booking.customer_id else None
         customer_email = str((customer.email if customer else booking.guest_email) or "").strip()
         recipients = list(dict.fromkeys(x for x in (provider_email, customer_email) if x))
