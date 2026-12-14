@@ -53,7 +53,7 @@ def marketplace_home_feed(
             Tenant.status == "active",
             Tenant.deleted_at.is_(None),
             Tenant.marketplace_visible.is_(True),
-            paid_listing,
+            or_(Tenant.marketplace_subscription_exempt.is_(True), paid_listing),
         ).order_by(Tenant.display_name.asc(), Tenant.id.asc())
     ).all()
 
