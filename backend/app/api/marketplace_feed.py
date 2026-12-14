@@ -4,7 +4,7 @@ Only active, marketplace-visible retailers with an active listing subscription
 are discoverable. The feed contains safe listing previews; full product/service
 details remain on the retailer storefront.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timezone\nfrom decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
@@ -32,6 +32,11 @@ def marketplace_home_feed(
     state: str | None = None,
     country: str | None = None,
     pincode: str | None = None,
+    min_price: Decimal | None = None,
+    max_price: Decimal | None = None,
+    availability: str | None = None,
+    discount_only: bool = False,
+    virtual_tryon: bool = False,
     page: int = 1,
     page_size: int = 24,
     db: Session = Depends(get_db),
@@ -135,6 +140,19 @@ def marketplace_home_feed(
                     ),
                 )
                 available_stock = max(0, int(db.scalar(stock_query) or 0))
+                effective_price = product.discount_price if product.discount_price is not None and product.discount_price < product.selling_price else product.selling_price
+                if min_price is not None and effective_price < min_price:
+                    continue
+                if max_price is not None and effective_price > max_price:
+                    continue
+                if availability == "in_stock" and available_stock <= 0:
+                    continue
+                if availability == "out_of_stock" and available_stock > 0:
+                    continue
+                if discount_only and (product.discount_price is None or product.discount_price >= product.selling_price):
+                    continue
+                if virtual_tryon and not bool(product.vto_eligible and vto_category_allowed(cat)):
+                    continue
                 product_rows.append({
                     "id": product.id, "name": product.name, "brand": product.brand or "",
                     "category": cat_name,
