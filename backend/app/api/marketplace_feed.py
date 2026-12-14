@@ -125,7 +125,15 @@ def marketplace_home_feed(
                 product_rows.append({
                     "id": product.id, "name": product.name, "brand": product.brand or "",
                     "category": cat_name,
-                    "price": str(product.discount_price or product.selling_price),
+                     "price": str(product.discount_price or product.selling_price),
+                    "original_price": str(product.selling_price),
+                    "selling_price": str(product.selling_price),
+                    "offer_price": str(product.discount_price) if product.discount_price is not None else None,
+                    "offer_percentage": (
+                        round((float(product.selling_price) - float(product.discount_price)) * 100 / float(product.selling_price))
+                        if product.discount_price is not None and float(product.selling_price or 0) > 0
+                        and float(product.discount_price) < float(product.selling_price) else 0
+                    ),
                     "currency": product.currency or "INR",
                     "image_url": image_row.image_url if image_row else None,
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
@@ -151,9 +159,12 @@ def marketplace_home_feed(
                 if term and term not in haystack:
                     continue
                 service_rows.append({
-                    "id": service.id, "name": service.name, "category": cat_name,
+                     "id": service.id, "slug": service.slug, "name": service.name, "category": cat_name,
                     "pricing_mode": service.pricing_mode,
                     "price": str(service.price) if service.price is not None else None,
+                    "original_price": str(service.price) if service.price is not None else None,
+                    "offer_price": None, "offer_percentage": 0,
+                    "images": list(service.images or []),
                     "currency": service.currency or "INR",
                     "image_url": (service.images or [None])[0],
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
@@ -195,5 +206,5 @@ def marketplace_home_feed(
              "country": item[3], "pincode": item[4]}
             for item in sorted(locations)
         ],
-        "details_require_login": True,
+        "details_require_login": False,
     }
