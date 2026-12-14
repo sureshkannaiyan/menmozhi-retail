@@ -331,7 +331,7 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")
-    result = service_out(row)
+    result = service_out(row, db)
     profile = tenant_setting(db, tenant.id, "business_profile", {})
     branding = tenant_setting(db, tenant.id, "business_branding", {})
     profile = profile if isinstance(profile, dict) else {}
