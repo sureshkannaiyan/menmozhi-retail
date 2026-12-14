@@ -1278,7 +1278,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
   rows.append([
-   order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
@@ -2144,7 +2144,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   address=order.address_snapshot or {}
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
-  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+  rows.append([order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
@@ -2942,7 +2942,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
   rows.append([
-   order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
@@ -3807,7 +3807,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   address=order.address_snapshot or {}
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
-  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+  rows.append([order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
