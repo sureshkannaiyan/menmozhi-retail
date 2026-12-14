@@ -13,7 +13,7 @@ from app.core.database import get_db
 from app.models.catalog import Product, ProductImage, ProductVariant, Category, Inventory
 from app.models.core import BusinessSetting, Branch, User, Tenant, TenantSetting, Role, AuditLog, UserSession
 from app.core.security import hash_password, validate_password_strength
-from app.api.deps import current_user, has_permission, allow_roles
+from app.api.deps import current_user, optional_current_user, has_permission, allow_roles
 from app.core.config import settings
 from app.api.commerce import money
 from app.services.vto_eligibility import vto_category_allowed
@@ -356,7 +356,7 @@ def storefront_products(
     sort: str = "newest",
     page: int = 1,
     page_size: int = 24,
-    user: User = Depends(current_user),
+    user: User | None = Depends(optional_current_user),
     db: Session = Depends(get_db),
 ):
     tenant = public_tenant(db, request, tenant_slug)
