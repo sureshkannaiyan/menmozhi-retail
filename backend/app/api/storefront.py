@@ -494,7 +494,7 @@ def storefront_product(
         raise HTTPException(404, "Branch not found in this store.")
     product = db.scalar(select(Product).where(
         Product.id == product_id,
-        Product.tenant_id == tenant.id,
+        storefront_product_tenant_scope(tenant.id, tenant.owner_user_id),
         Product.is_archived.is_(False),
         Product.is_published.is_(True),
         Product.status == "approved",
