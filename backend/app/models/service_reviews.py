@@ -23,6 +23,9 @@ class ServiceReview(Base):
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     moderated_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     moderation_note: Mapped[str | None] = mapped_column(String(500))
+    is_reported: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
+    report_reason: Mapped[str | None] = mapped_column(String(500))
+    report_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=now, onupdate=now)
     __table_args__ = (
