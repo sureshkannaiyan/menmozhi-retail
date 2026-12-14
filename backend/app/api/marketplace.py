@@ -315,7 +315,7 @@ def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user)
     for key,value in data.model_dump().items(): setattr(row,key,value)
     category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
     row.vto_eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")))
-    db.commit();db.refresh(row);return service_out(row)
+    db.commit();db.refresh(row);return service_out(row,db)
 
 @router.get("/storefront/services")
 def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
@@ -324,7 +324,7 @@ def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,ca
     if category_id: query=query.where(ServiceListing.category_id==category_id)
     if q: query=query.where(ServiceListing.name.ilike(f"%{q.strip()}%"))
     rows=db.scalars(query.order_by(ServiceListing.created_at.desc())).all()
-    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x) for x in rows]}
+    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x,db) for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
 def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
