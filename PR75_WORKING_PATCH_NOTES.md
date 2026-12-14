@@ -1,27 +1,43 @@
 # Menmozhi Retail – PR #75 working patch
 
-Base: supplied PR #74 source archive (`menmozhi-retail-main(1).zip`)
-Visual reference: supplied `menmozhi_marketplace_sticky_animated_header_v5.zip`
+Base: PR #74 release source (49a03bd58de4fa2a87b8324864cc2ddc8e2fc0d2)
+Branch: pr-75-marketplace-redesign
 
-## Implemented in this working patch
-- Rebuilt the public marketplace directory around the supplied Menmozhi navy/gold/ivory visual identity.
-- Added editorial story sections using the supplied design ZIP's image assets.
-- Moved filters to a sticky left sidebar on desktop and a slide-in drawer on mobile.
-- Replaced the public "Login to view details" card CTA with Add to Cart, Buy Now, Virtual Try-On, and Book/Enquire action labels. Actions route to the relevant authenticated detail/action flow.
-- Added regular/offer price fields to the public product feed using existing `selling_price` and `discount_price` data, with derived discount percentage.
-- Added service slug and complete service image list to the public feed.
-- Added authenticated multi-image service upload UI and API route, using the existing persistent product-media storage mount.
-- Added shared Menmozhi palette overrides for the authenticated app, dashboards, storefront and common controls.
-- Added global `object-fit: contain` rules for common product/service/dashboard image surfaces to avoid cropping.
+## Implemented in the current branch
+- Premium Menmozhi marketplace directory and shared navy/gold/ivory design tokens.
+- Desktop filters and mobile slide-in filter drawer.
+- Public marketplace product and service listing cards; guest users can browse retailer product and service detail pages without authentication.
+- Public service provider profile details from tenant business profile and branding settings.
+- Seller-controlled service offer pricing per service, including enable/disable, optional start/end dates, price validation and effective offer pricing in listings, detail pages and bookings.
+- Service reviews linked to completed customer bookings, one review per booking, customer edit/delete, public rating aggregates, reporting and Super Admin moderation/report queue.
+- Service gallery upload, primary image ordering controls, reorder/remove UI.
+- Product and service upload optimisation to WebP, max 1920px longest edge, high-quality compression targeting <1 MB, transparency preservation and orientation correction.
+- Dry-run/apply script for existing uploaded product, variant and service gallery images. Original files are retained; database references update only when run with --apply.
+- Marketplace product cards show retailer-store stock availability, including “Not available in this retailer store” when no available stock is recorded.
+- Guest product browsing/cart is retained in local storage. Checkout currently requires sign-in/customer account; after sign-in, guest cart transfers to server cart and checkout resumes. This is not anonymous order creation.
+- Public product/service listing/detail APIs accept anonymous access; booking, order placement, cart sync and review/report actions still enforce authenticated customer permissions.
 
-## Important remaining work before production deployment
-- Service review/rating persistence, booking-verified review rules, moderation and rating aggregation are not implemented in this patch.
-- Service-level offer pricing and store-wide/individual offer configuration UI + database migration are not implemented yet. The feed currently exposes service base price and placeholder offer fields.
-- Product Add to Cart/Buy Now actions currently route through the existing product detail/storefront authentication flow; a public guest cart/checkout flow is not added.
-- Product/service detail seller profiles and service review UI still need to be completed and tested against actual storefront payloads.
-- The full frontend production build could not be run in this environment because `npm ci` timed out and Vite was not installed. Backend modified modules pass Python bytecode compilation.
-- Do not deploy this patch to production yet. Review and complete the remaining items, then run the frontend build, backend test suite, migrations and staging smoke tests.
+## Database migrations added
+- 0031_service_reviews
+- 0032_service_offer_pricing
+- 0033_service_review_reports
 
-## Safety
-- No production database or server was changed.
-- No production `.env`, credentials, user data or customer order data is included intentionally.
+All migrations remain unapplied to production.
+
+## Verification status
+- Added unit tests for image optimisation, transparency preservation and upload size limits in backend/tests/test_image_optimizer.py.
+- Static integration review confirms the service-review router is registered, service review model is imported by the model package, and Alembic loads model metadata.
+- GitHub Actions reports no workflow runs for this branch. No remote CI result is available.
+- Full frontend production build, backend test suite, runtime API tests and migration dry-run have NOT been executed in this environment. Local/staging verification is still required before merge/deploy.
+- Store-wide service offer defaults are not implemented; current offer controls are per service listing.
+- Guest cart handoff to authenticated checkout is implemented; fully anonymous guest order creation is not implemented.
+
+## Safe existing-image migration
+Run from backend/:
+  python scripts/optimize_existing_marketplace_images.py
+  python scripts/optimize_existing_marketplace_images.py --apply
+The first command is a dry run. Review counts before using --apply. Existing originals are retained for rollback.
+
+## Production safety
+- No production server, database, migration, .env, order, customer or uploaded media data has been changed by these commits.
+- Do not deploy until local/staging tests pass, migrations are reviewed, and existing-image dry-run output is reviewed.
