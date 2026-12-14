@@ -43,3 +43,16 @@ def allowed_branch_ids(db: Session, user: User) -> list[str] | None:
     if user.role.code in ("admin", "super_admin"):
         return None
     return list(db.scalars(select(UserBranchAccess.branch_id).where(UserBranchAccess.user_id == user.id)).all())
+
+def optional_current_user(creds: HTTPAuthorizationCredentials|None=Depends(bearer), db: Session=Depends(get_db)):
+    """Resolve a valid bearer token when present; allow anonymous public browsing."""
+    if not creds:
+        return None
+    try:
+        payload=decode_token(creds.credentials)
+    except Exception:
+        return None
+    if payload.get("type") != "access":
+        return None
+    user=db.get(User,payload.get("sub"))
+    return user if user and user.is_active else None
