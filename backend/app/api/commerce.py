@@ -521,7 +521,14 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  if not idempotency_key or len(idempotency_key)>100: raise HTTPException(400,'A valid Idempotency-Key is required.')
  existing=db.scalar(select(RetailOrder).where(RetailOrder.idempotency_key==idempotency_key))
  if existing:
+  if existing.user_id:
+   if not user or existing.user_id!=user.id: raise HTTPException(404,'Order not found.')
+  else:
+   supplied=str(data.get('guest_access_token') or '')
+   expected=hashlib.sha256(supplied.encode()).hexdigest() if supplied else ''
+   if user or not existing.guest_access_token_hash or not hmac.compare_digest(expected,existing.guest_access_token_hash): raise HTTPException(404,'Order not found.')
   result=order_dict(existing,db)
+  if not existing.user_id: result['guest_access_token']=str(data.get('guest_access_token'))
   pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==existing.id))
   if pay and pay.gateway=='razorpay' and pay.gateway_order_id and existing.payment_status=='pending':
    creds=retailer_credentials(db,existing.retailer_id)
@@ -617,7 +624,8 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
  order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- guest_token=secrets.token_urlsafe(32) if not user else None
+ guest_token=(str(data.get('guest_access_token') or '') if not user else None)
+ if not user and (not guest_token or len(guest_token)<32 or len(guest_token)>200): raise HTTPException(400,'A secure guest access token is required. Please refresh checkout and try again.')
  order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id if user else None,guest_name=address_snapshot['recipient_name'] if not user else None,guest_email=(str(data.get('email') or '').strip().lower() or None) if not user else None,guest_phone=address_snapshot['phone'] if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,retailer_id=seller_id,tenant_id=tenant.id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot=address_snapshot,subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
  if not user and (not order.guest_email or '@' not in order.guest_email or len(order.guest_email)>254): raise HTTPException(400,'Enter a valid email address for order updates and secure tracking.')
  db.add(order); db.flush()
@@ -655,8 +663,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
    if user:
-    if user:
-        for ci in cart: db.delete(ci)
+    for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
