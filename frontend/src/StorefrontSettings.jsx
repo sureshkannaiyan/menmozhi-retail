@@ -13,6 +13,7 @@ export default function StorefrontSettings(){
  const [branding,setBranding]=useState(EMPTY_BRANDING);
  const [home,setHome]=useState(EMPTY_HOME);
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
+ const [serviceOffer,setServiceOffer]=useState({enabled:false,discount_percentage:'10',starts_at:'',ends_at:''});
  const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
  const [sellerBusy,setSellerBusy]=useState(false);
  const [listingSubscription,setListingSubscription]=useState(null);
@@ -49,6 +50,8 @@ export default function StorefrontSettings(){
    setBranding(v=>({...EMPTY_BRANDING,...a.data.branding}));
    setHome(v=>({...EMPTY_HOME,...a.data.homepage}));
    setCommerce(v=>({...EMPTY_COMMERCE,...b.data}));
+   const offer=await api.get('/marketplace/services/offer-defaults',{params:tenantParams});
+   setServiceOffer(v=>({...v,...offer.data,starts_at:offer.data.starts_at?new Date(offer.data.starts_at).toISOString().slice(0,16):'',ends_at:offer.data.ends_at?new Date(offer.data.ends_at).toISOString().slice(0,16):''}));
   }catch(e){setMessage(e.response?.data?.detail||'Unable to load tenant storefront settings')}
   finally{setLoading(false)}
  },[isSuperAdmin,selectedSlug,loadStores]);
@@ -121,7 +124,8 @@ export default function StorefrontSettings(){
   try{
    await api.put('/storefront/admin/config',{business_branding:branding,homepage_settings:home},{params:tenantParams});
    await api.put('/storefront/admin/settings',commerce,{params:tenantParams});
-   setMessage('Storefront branding, homepage and checkout settings saved.');
+   await api.put('/marketplace/services/offer-defaults',{...serviceOffer,starts_at:serviceOffer.starts_at?new Date(serviceOffer.starts_at).toISOString():null,ends_at:serviceOffer.ends_at?new Date(serviceOffer.ends_at).toISOString():null},{params:tenantParams});
+   setMessage('Storefront, checkout and store-wide service offer settings saved.');
   }catch(e){setMessage(e.response?.data?.detail||'Unable to save storefront settings')}
   finally{setBusy(false)}
  }
@@ -201,6 +205,19 @@ export default function StorefrontSettings(){
     <small className="d-block text-muted mt-2">Bank details are stored encrypted. Only the last four account digits are shown after saving. No automatic bank verification or payouts are performed.</small>
     <div className="d-flex flex-wrap gap-2 mt-3"><button className="btn btn-primary" type="button" onClick={saveSellerProfile} disabled={sellerBusy}>{sellerBusy?'Saving…':'Save seller profile'}</button>
     {isSuperAdmin&&sellerProfile.bank_details_configured&&<><button className="btn btn-outline-success" type="button" onClick={()=>setManualBankVerification(true)} disabled={sellerBusy||sellerProfile.bank_verified}>Mark manually verified</button><button className="btn btn-outline-secondary" type="button" onClick={()=>setManualBankVerification(false)} disabled={sellerBusy||!sellerProfile.bank_verified}>Mark verification pending</button></>}</div>
+   </div>
+   <div className="panel-card mb-3">
+    <h5>Store-wide service offer</h5>
+    <p className="text-muted small mb-3">Apply a default discount to all services in this retailer store. An active individual service offer always takes priority over this store-wide offer.</p>
+    <div className="form-check form-switch mb-3">
+     <input className="form-check-input" type="checkbox" id="service-offer-enabled" checked={!!serviceOffer.enabled} onChange={e=>setServiceOffer(v=>({...v,enabled:e.target.checked}))}/>
+     <label className="form-check-label" htmlFor="service-offer-enabled">Enable store-wide service offer</label>
+    </div>
+    <div className="row g-3">
+     <div className="col-md-4"><label className="small fw-semibold">Discount percentage (%)</label><input className="form-control" type="number" min="0.01" max="90" step="0.01" value={serviceOffer.discount_percentage||''} onChange={e=>setServiceOffer(v=>({...v,discount_percentage:e.target.value}))}/></div>
+     <div className="col-md-4"><label className="small fw-semibold">Starts at (optional)</label><input className="form-control" type="datetime-local" value={serviceOffer.starts_at||''} onChange={e=>setServiceOffer(v=>({...v,starts_at:e.target.value}))}/></div>
+     <div className="col-md-4"><label className="small fw-semibold">Ends at (optional)</label><input className="form-control" type="datetime-local" value={serviceOffer.ends_at||''} onChange={e=>setServiceOffer(v=>({...v,ends_at:e.target.value}))}/></div>
+    </div>
    </div>
    <div className="panel-card mb-3">
     <h5>Checkout & delivery</h5>

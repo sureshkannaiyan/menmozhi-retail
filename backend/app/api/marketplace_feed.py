@@ -4,14 +4,17 @@ Only active, marketplace-visible retailers with an active listing subscription
 are discoverable. The feed contains safe listing previews; full product/service
 details remain on the retailer storefront.
 """
+from datetime import datetime, timezone
+from decimal import Decimal
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models import Tenant, Category
-from app.models.catalog import Product, ProductImage
+from app.models import Tenant, Category, Branch
+from app.models.catalog import Product, ProductImage, Inventory
 from app.models.services import ServiceListing
+from app.models.service_reviews import ServiceReview
 from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
@@ -30,6 +33,11 @@ def marketplace_home_feed(
     state: str | None = None,
     country: str | None = None,
     pincode: str | None = None,
+    min_price: Decimal | None = None,
+    max_price: Decimal | None = None,
+    availability: str | None = None,
+    discount_only: bool = False,
+    virtual_tryon: bool = False,
     page: int = 1,
     page_size: int = 24,
     db: Session = Depends(get_db),
@@ -40,6 +48,10 @@ def marketplace_home_feed(
         raise HTTPException(400, "Invalid listing type.")
     page = max(1, page)
     page_size = min(60, max(1, page_size))
+    if min_price is not None and max_price is not None and min_price > max_price:
+        raise HTTPException(400, "Minimum price cannot exceed maximum price.")
+    if availability not in (None, "", "in_stock", "out_of_stock"):
+        raise HTTPException(400, "Invalid availability filter.")
     term = (q or "").strip().lower()
     category_filter = (category or "").strip().lower()
     brand_filter = (brand or "").strip().lower()
@@ -122,15 +134,49 @@ def marketplace_home_feed(
                     .order_by(ProductImage.is_primary.desc(), ProductImage.sort_order,
                               ProductImage.created_at).limit(1)
                 )
+                stock_query = select(func.coalesce(func.sum(Inventory.quantity - Inventory.reserved_quantity), 0)).select_from(Inventory).outerjoin(
+                    Branch, Branch.id == Inventory.branch_id
+                ).where(
+                    Inventory.product_id == product.id,
+                    or_(
+                        Inventory.branch_id.is_(None),
+                        and_(Branch.tenant_id == tenant.id, Branch.is_active.is_(True)),
+                        and_(Branch.tenant_id.is_(None), Branch.retailer_id == tenant.owner_user_id, Branch.is_active.is_(True)),
+                    ),
+                )
+                available_stock = max(0, int(db.scalar(stock_query) or 0))
+                effective_price = product.discount_price if product.discount_price is not None and product.discount_price < product.selling_price else product.selling_price
+                if min_price is not None and effective_price < min_price:
+                    continue
+                if max_price is not None and effective_price > max_price:
+                    continue
+                if availability == "in_stock" and available_stock <= 0:
+                    continue
+                if availability == "out_of_stock" and available_stock > 0:
+                    continue
+                if discount_only and (product.discount_price is None or product.discount_price >= product.selling_price):
+                    continue
+                if virtual_tryon and not bool(product.vto_eligible and vto_category_allowed(cat)):
+                    continue
                 product_rows.append({
                     "id": product.id, "name": product.name, "brand": product.brand or "",
                     "category": cat_name,
-                    "price": str(product.discount_price or product.selling_price),
+                     "price": str(product.discount_price or product.selling_price),
+                    "original_price": str(product.selling_price),
+                    "selling_price": str(product.selling_price),
+                    "offer_price": str(product.discount_price) if product.discount_price is not None else None,
+                    "offer_percentage": (
+                        round((float(product.selling_price) - float(product.discount_price)) * 100 / float(product.selling_price))
+                        if product.discount_price is not None and float(product.selling_price or 0) > 0
+                        and float(product.discount_price) < float(product.selling_price) else 0
+                    ),
                     "currency": product.currency or "INR",
                     "image_url": image_row.image_url if image_row else None,
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
                     "location": location,
                     "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),
+                    "available_stock": available_stock, "in_stock": available_stock > 0,
+                    "availability_label": "Available in store" if available_stock > 0 else "Not available in this retailer store",
                     "created_at": product.created_at,
                 })
 
@@ -150,10 +196,63 @@ def marketplace_home_feed(
                     continue
                 if term and term not in haystack:
                     continue
+                now = datetime.now(timezone.utc)
+                offer_start = service.offer_starts_at
+                offer_end = service.offer_ends_at
+                if offer_start and offer_start.tzinfo is None:
+                    offer_start = offer_start.replace(tzinfo=timezone.utc)
+                if offer_end and offer_end.tzinfo is None:
+                    offer_end = offer_end.replace(tzinfo=timezone.utc)
+                listing_offer_active = bool(service.offer_enabled and service.offer_price is not None
+                    and service.price is not None and service.offer_price < service.price
+                    and (not offer_start or offer_start <= now)
+                    and (not offer_end or offer_end >= now))
+                offer_active = listing_offer_active
+                offer_source = "service" if listing_offer_active else None
+                display_price = service.offer_price if listing_offer_active else service.price
+                if not listing_offer_active:
+                    defaults = tenant_setting(db, tenant.id, "service_offer_defaults", {})
+                    defaults = defaults if isinstance(defaults, dict) else {}
+                    try:
+                        pct = Decimal(str(defaults.get("discount_percentage", "0")))
+                        default_start = datetime.fromisoformat(str(defaults["starts_at"]).replace("Z","+00:00")) if defaults.get("starts_at") else None
+                        default_end = datetime.fromisoformat(str(defaults["ends_at"]).replace("Z","+00:00")) if defaults.get("ends_at") else None
+                        if default_start and default_start.tzinfo is None: default_start = default_start.replace(tzinfo=timezone.utc)
+                        if default_end and default_end.tzinfo is None: default_end = default_end.replace(tzinfo=timezone.utc)
+                        if (defaults.get("enabled") and Decimal("0.01") <= pct <= Decimal("90")
+                            and service.price is not None and service.price > 0
+                            and (not default_start or default_start <= now)
+                            and (not default_end or default_end >= now)):
+                            candidate = (service.price * (Decimal("100")-pct) / Decimal("100")).quantize(Decimal("0.01"))
+                            if Decimal("0") < candidate < service.price:
+                                display_price = candidate
+                                offer_active = True
+                                offer_source = "store"
+                    except Exception:
+                        pass
+                if min_price is not None and (display_price is None or display_price < min_price):
+                    continue
+                if max_price is not None and (display_price is None or display_price > max_price):
+                    continue
+                if discount_only and not offer_active:
+                    continue
+                if virtual_tryon and not service.vto_eligible:
+                    continue
+                review_stats = db.execute(select(func.avg(ServiceReview.rating), func.count(ServiceReview.id)).where(
+                    ServiceReview.service_id == service.id,
+                    ServiceReview.is_visible.is_(True),
+                    ServiceReview.is_deleted.is_(False),
+                )).one()
                 service_rows.append({
-                    "id": service.id, "name": service.name, "category": cat_name,
+                     "id": service.id, "slug": service.slug, "name": service.name, "category": cat_name,
                     "pricing_mode": service.pricing_mode,
-                    "price": str(service.price) if service.price is not None else None,
+                    "price": str(display_price) if display_price is not None else None,
+                    "original_price": str(service.price) if service.price is not None else None,
+                    "offer_price": str(display_price) if offer_active else (str(service.offer_price) if service.offer_price is not None else None),
+                    "offer_active": offer_active,\n                    "offer_source": offer_source,
+                    "offer_percentage": round((float(service.price)-float(service.offer_price))*100/float(service.price))
+                        if offer_active and float(service.price or 0)>0 else 0,
+                    "images": list(service.images or []),
                     "currency": service.currency or "INR",
                     "image_url": (service.images or [None])[0],
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
@@ -195,5 +294,5 @@ def marketplace_home_feed(
              "country": item[3], "pincode": item[4]}
             for item in sorted(locations)
         ],
-        "details_require_login": True,
+        "details_require_login": False,
     }

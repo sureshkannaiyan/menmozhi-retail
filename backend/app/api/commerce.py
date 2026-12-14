@@ -2,6 +2,8 @@ from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from uuid import uuid4
+from types import SimpleNamespace
+import secrets
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
@@ -12,7 +14,7 @@ from sqlalchemy import select, func, or_, and_, exists
 from sqlalchemy.orm import Session, aliased
 from app.core.config import settings
 from app.core.database import get_db
-from app.api.deps import current_user, allow_roles, has_permission
+from app.api.deps import current_user, optional_current_user, allow_roles, has_permission
 from app.services.payment_accounts import retailer_credentials
 from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
@@ -90,9 +92,11 @@ def order_dict(o,db):
  } for refund,actor in refund_rows]
  processed_refund_total=sum((money(row['amount']) for row in refunds if row['status']=='processed'),Decimal('0.00'))
  tenant=db.get(Tenant,o.tenant_id) if getattr(o,'tenant_id',None) else None
+ buyer=db.get(User,o.user_id) if getattr(o,'user_id',None) else None
  return {
   'id':o.id,'order_number':o.order_number,'tenant_id':getattr(o,'tenant_id',None),
   'store':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,
+  'customer':{'name':buyer.full_name,'email':buyer.email,'phone':buyer.phone} if buyer else {'name':o.guest_name or (o.address_snapshot or {}).get('recipient_name'),'email':o.guest_email,'phone':o.guest_phone or (o.address_snapshot or {}).get('phone')},
   'status':o.status,'payment_status':o.payment_status,
   'payment_method':o.payment_method,'notes':o.notes,
   'buyer_gst_requested':bool(o.buyer_gst_requested),'buyer_gstin':o.buyer_gstin,'buyer_gst_name':o.buyer_gst_name,
@@ -511,10 +515,20 @@ def wishlist_toggle(product_id:str,data:dict|None=None,user:User=Depends(shopper
  db.commit(); return {'saved':saved}
 
 @router.post('/checkout')
-def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db),idempotency_key:str=Header(...,alias='Idempotency-Key')):
- existing=db.scalar(select(RetailOrder).where(RetailOrder.idempotency_key==idempotency_key,RetailOrder.user_id==user.id))
+def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db),idempotency_key:str=Header(...,alias='Idempotency-Key')):
+ if user and user.role.code not in ('customer','admin','end_user','staff','manager','super_admin'):
+  raise HTTPException(403,'This account cannot place marketplace orders.')
+ if not idempotency_key or len(idempotency_key)>100: raise HTTPException(400,'A valid Idempotency-Key is required.')
+ existing=db.scalar(select(RetailOrder).where(RetailOrder.idempotency_key==idempotency_key))
  if existing:
+  if existing.user_id:
+   if not user or existing.user_id!=user.id: raise HTTPException(404,'Order not found.')
+  else:
+   supplied=str(data.get('guest_access_token') or '')
+   expected=hashlib.sha256(supplied.encode()).hexdigest() if supplied else ''
+   if user or not existing.guest_access_token_hash or not hmac.compare_digest(expected,existing.guest_access_token_hash): raise HTTPException(404,'Order not found.')
   result=order_dict(existing,db)
+  if not existing.user_id: result['guest_access_token']=str(data.get('guest_access_token'))
   pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==existing.id))
   if pay and pay.gateway=='razorpay' and pay.gateway_order_id and existing.payment_status=='pending':
    creds=retailer_credentials(db,existing.retailer_id)
@@ -538,10 +552,26 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
   buyer_gstin=None
   buyer_gst_name=None
  address_id=data.get('address_id')
- a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
- if not a:
-  raise HTTPException(400,'Select a valid delivery address')
- all_cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
+ if user:
+  a=db.scalar(select(CustomerAddress).where(CustomerAddress.id==address_id,CustomerAddress.user_id==user.id))
+  if not a: raise HTTPException(400,'Select a valid delivery address')
+  address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']}
+  all_cart=db.scalars(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id)).all()
+ else:
+  guest_address=data.get('address') or {}
+  required=('recipient_name','phone','line1','city','state','pincode')
+  if any(not str(guest_address.get(k) or '').strip() for k in required): raise HTTPException(400,'Enter your name, mobile number and complete delivery address to continue.')
+  address_snapshot={k:str(guest_address.get(k) or '').strip() for k in ('recipient_name','phone','line1','line2','city','state','pincode','country')}
+  address_snapshot['country']=address_snapshot.get('country') or 'India'
+  if len(address_snapshot['recipient_name'])>160 or len(address_snapshot['phone'])>30 or len(address_snapshot['line1'])>255 or len(address_snapshot['city'])>100 or len(address_snapshot['state'])>100 or len(address_snapshot['pincode'])>12: raise HTTPException(400,'One or more delivery address fields are too long.')
+  guest_rows=data.get('items') or []
+  if not isinstance(guest_rows,list) or not guest_rows or len(guest_rows)>100: raise HTTPException(400,'Your cart is empty or contains too many items.')
+  all_cart=[]
+  for item in guest_rows:
+   try: pid=str(item.get('product_id') or item.get('id')); qty=int(item.get('quantity',1)); vid=item.get('variant_id') or None
+   except Exception: raise HTTPException(400,'Invalid guest cart item.')
+   if not pid or qty<1 or qty>50: raise HTTPException(400,'Cart quantity must be between 1 and 50.')
+   all_cart.append(SimpleNamespace(id=None,product_id=pid,variant_id=vid,quantity=qty,tenant_id=None))
  if not all_cart: raise HTTPException(400,'Your cart is empty')
  all_products={ci.product_id:db.get(Product,ci.product_id) for ci in all_cart}
  if any(not p or p.is_archived for p in all_products.values()): raise HTTPException(409,'A cart product is no longer available')
@@ -578,7 +608,7 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  for ci in cart:
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
-  if not p or (ci.variant_id and (not v or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
+  if not p or (ci.variant_id and (not v or v.product_id!=p.id or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
   if p.tenant_id != tenant.id: raise HTTPException(409,'Cart products must belong to this retailer store')
   if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
@@ -594,13 +624,16 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
  order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
  ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
- order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id,retailer_id=seller_id,tenant_id=tenant.id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot={k:getattr(a,k) for k in ['recipient_name','phone','line1','line2','city','state','pincode','country']},subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
+ guest_token=(str(data.get('guest_access_token') or '') if not user else None)
+ if not user and (not guest_token or len(guest_token)<32 or len(guest_token)>200): raise HTTPException(400,'A secure guest access token is required. Please refresh checkout and try again.')
+ order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id if user else None,guest_name=address_snapshot['recipient_name'] if not user else None,guest_email=(str(data.get('email') or '').strip().lower() or None) if not user else None,guest_phone=address_snapshot['phone'] if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,retailer_id=seller_id,tenant_id=tenant.id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot=address_snapshot,subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
+ if not user and (not order.guest_email or '@' not in order.guest_email or len(order.guest_email)>254): raise HTTPException(400,'Enter a valid email address for order updates and secure tracking.')
  db.add(order); db.flush()
- db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status=order.status,note='Order placed'))
+ db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id if user else None,previous_status=None,new_status=order.status,note='Order placed'))
  if buyer_gst_requested:
-  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status='buyer_gst_details_added',note=f'Buyer requested a GST invoice. GSTIN: {buyer_gstin}; billing name: {buyer_gst_name}.'))
+  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id if user else None,previous_status=None,new_status='buyer_gst_details_added',note=f'Buyer requested a GST invoice. GSTIN: {buyer_gstin}; billing name: {buyer_gst_name}.'))
  else:
-  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id,previous_status=None,new_status='buyer_gst_not_requested',note='Buyer chose not to provide GST details.'))
+  db.add(RetailOrderStatusEvent(order_id=order.id,actor_user_id=user.id if user else None,previous_status=None,new_status='buyer_gst_not_requested',note='Buyer chose not to provide GST details.'))
  for ci,p,v,allocations,price,tax,line in lines:
   db.add(RetailOrderItem(order_id=order.id,product_id=p.id,variant_id=v.id if v else None,sku=v.sku if v else p.sku,product_name=p.name,quantity=ci.quantity,unit_price=price,tax_rate=p.tax_rate,tax_amount=tax,line_total=line+tax))
   for inventory,allocated_qty in allocations:
@@ -629,21 +662,110 @@ def checkout(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
-   for ci in cart: db.delete(ci)
+   if user:
+    for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
-   result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
+   result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
   if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
   try:
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
-  for ci in cart: db.delete(ci)
+  if user:
+      for ci in cart: db.delete(ci)
   db.commit(); db.refresh(order)
-  result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
+  result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
  # COD is confirmed but deliberately unpaid
- for ci in cart: db.delete(ci)
- db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
+ if user:
+     for ci in cart: db.delete(ci)
+ db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; return result
+
+def guest_order_for_token(db, order_id, token):
+ if not token or len(token)>200: raise HTTPException(404,'Order not found.')
+ order=db.scalar(select(RetailOrder).where(RetailOrder.id==order_id,RetailOrder.user_id.is_(None)))
+ if not order or not order.guest_access_token_hash or not order.guest_access_expires_at: raise HTTPException(404,'Order not found.')
+ expiry=order.guest_access_expires_at
+ if expiry.tzinfo is None: expiry=expiry.replace(tzinfo=timezone.utc)
+ supplied=hashlib.sha256(token.encode()).hexdigest()
+ if expiry<=datetime.now(timezone.utc) or not hmac.compare_digest(supplied,order.guest_access_token_hash):
+  raise HTTPException(404,'Order not found.')
+ return order
+
+
+@router.get('/guest/orders/{order_id}')
+def guest_order_status(order_id:str,guest_token:str=Header(...,alias='X-Guest-Access-Token'),db:Session=Depends(get_db)):
+ order=guest_order_for_token(db,order_id,guest_token)
+ return order_dict(order,db)
+
+
+@router.post('/guest/payments/verify')
+def guest_verify_payment(data:dict,db:Session=Depends(get_db)):
+ order=guest_order_for_token(db,str(data.get('order_id') or ''),str(data.get('guest_access_token') or ''))
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id).with_for_update())
+ if not pay or pay.gateway!='razorpay': raise HTTPException(404,'Payment not found')
+ payment_id=str(data.get('razorpay_payment_id') or '')
+ if not payment_id: raise HTTPException(400,'Payment reference is required')
+ if pay.gateway_payment_id and pay.gateway_payment_id!=payment_id: raise HTTPException(409,'This order is already linked to a different payment')
+ creds=retailer_credentials(db,order.retailer_id)
+ signature=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{payment_id}".encode(),hashlib.sha256).hexdigest()
+ if not hmac.compare_digest(signature,str(data.get('razorpay_signature') or '')): raise HTTPException(400,'Payment signature verification failed')
+ try:
+  response=requests.get(f"{creds['api_base_url']}/v1/payments/{payment_id}",auth=(creds['key_id'],creds['key_secret']),timeout=15);response.raise_for_status();gateway_payment=response.json()
+ except Exception: raise HTTPException(502,'Unable to confirm payment status with Razorpay; order remains pending')
+ if gateway_payment.get('order_id')!=pay.gateway_order_id or int(gateway_payment.get('amount',-1))!=int(money(pay.amount)*100) or gateway_payment.get('currency')!=pay.currency or gateway_payment.get('status')!='captured':
+  raise HTTPException(409,'Razorpay payment is not captured or does not match this order amount')
+ if pay.status not in ('captured','partially_refunded','refunded'):
+  pay.gateway_payment_id=payment_id;pay.status='captured';order.payment_status='paid';previous=order.status;order.status='confirmed'
+  append_order_status(db,order,None,'confirmed',f'Guest payment captured; status changed from {previous} to confirmed',previous_status=previous)
+  record_order_activity(db,order,'purchase_succeeded')
+  for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+   inventory=db.scalar(select(Inventory).where(Inventory.id==reservation.inventory_id).with_for_update())
+   if inventory: inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity);inventory.quantity=max(0,inventory.quantity-reservation.quantity)
+   reservation.status='consumed'
+  ensure_invoice(db,order);record_marketplace_sale_ledger(db,order);db.commit();notify_new_order(db,order,'order_placed')
+ return {'verified':True,'order':order_dict(order,db)}
+
+
+@router.post('/guest/payments/abandoned')
+def guest_abandon_payment(data:dict,db:Session=Depends(get_db)):
+ order=guest_order_for_token(db,str(data.get('order_id') or ''),str(data.get('guest_access_token') or ''))
+ if order.payment_method!='razorpay' or order.payment_status!='pending': raise HTTPException(409,'Only pending online-payment orders can be marked as abandoned')
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id).with_for_update())
+ if not pay or pay.status in ('captured','failed','refunded','partially_refunded'): raise HTTPException(409,'This payment is no longer pending')
+ record_order_activity(db,order,'payment_abandoned');db.commit();return {'recorded':True,'order_id':order.id}
+
+
+@router.post('/guest/payments/simulate')
+def guest_simulate_payment(data:dict,db:Session=Depends(get_db)):
+ if (settings.PAYMENT_MODE or '').lower()!='simulation' or settings.APP_ENV.lower()=='production': raise HTTPException(404,'Payment simulation is disabled')
+ order=guest_order_for_token(db,str(data.get('order_id') or ''),str(data.get('guest_access_token') or ''))
+ pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==order.id,RetailPayment.gateway=='simulation').with_for_update())
+ if not pay: raise HTTPException(404,'Simulation payment not found')
+ outcome=str(data.get('outcome','success')).lower()
+ if outcome not in ('success','failure'): raise HTTPException(400,'Outcome must be success or failure')
+ if pay.status in ('captured','failed'): return {'simulated':True,'order':order_dict(order,db),'message':'This simulation has already been completed'}
+ if outcome=='success':
+  pay.status='captured';pay.gateway_payment_id='SIM-PAY-'+uuid4().hex.upper();pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'success'}
+  order.payment_status='paid';previous=order.status;order.status='confirmed';append_order_status(db,order,None,'confirmed','Guest simulation payment captured',previous_status=previous)
+  record_order_activity(db,order,'purchase_succeeded',{'payment_mode':'simulation'})
+  for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+   inventory=db.scalar(select(Inventory).where(Inventory.id==reservation.inventory_id).with_for_update())
+   if inventory: inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity);inventory.quantity=max(0,inventory.quantity-reservation.quantity)
+   reservation.status='consumed'
+  ensure_invoice(db,order);record_marketplace_sale_ledger(db,order)
+ else:
+  pay.status='failed';pay.raw_payload={'mode':'simulation','not_a_real_payment':True,'outcome':'failure'}
+  order.payment_status='failed';previous=order.status;order.status='payment_failed';append_order_status(db,order,None,'payment_failed','Guest simulation payment failed',previous_status=previous)
+  record_order_activity(db,order,'payment_failed',{'payment_mode':'simulation'})
+  for reservation in db.scalars(select(OrderInventoryReservation).where(OrderInventoryReservation.order_id==order.id,OrderInventoryReservation.status=='reserved')).all():
+   inventory=db.scalar(select(Inventory).where(Inventory.id==reservation.inventory_id).with_for_update())
+   if inventory: inventory.reserved_quantity=max(0,inventory.reserved_quantity-reservation.quantity)
+   reservation.status='released'
+ db.commit();db.refresh(order)
+ if outcome=='success': notify_new_order(db,order,'order_placed')
+ return {'simulated':True,'order':order_dict(order,db),'message':'Simulation complete; no real payment was processed'}
+
 
 @router.post('/payments/verify')
 def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db)):
@@ -1069,7 +1191,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -1081,7 +1203,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -1156,7 +1278,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
   rows.append([
-   order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
@@ -1570,7 +1692,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
-   for ci in cart: db.delete(ci)
+   if user:
+       for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
@@ -1579,11 +1702,13 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
-  for ci in cart: db.delete(ci)
+  if user:
+      for ci in cart: db.delete(ci)
   db.commit(); db.refresh(order)
   result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
  # COD is confirmed but deliberately unpaid
- for ci in cart: db.delete(ci)
+ if user:
+     for ci in cart: db.delete(ci)
  db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
 
 @router.post('/payments/verify')
@@ -1933,7 +2058,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -1945,7 +2070,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -2019,7 +2144,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   address=order.address_snapshot or {}
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
-  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+  rows.append([order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])
@@ -2357,7 +2482,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
-   for ci in cart: db.delete(ci)
+   if user:
+       for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
@@ -2366,11 +2492,13 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
-  for ci in cart: db.delete(ci)
+  if user:
+      for ci in cart: db.delete(ci)
   db.commit(); db.refresh(order)
   result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
  # COD is confirmed but deliberately unpaid
- for ci in cart: db.delete(ci)
+ if user:
+     for ci in cart: db.delete(ci)
  db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
 
 @router.post('/payments/verify')
@@ -2727,7 +2855,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -2739,7 +2867,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -2814,7 +2942,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
   rows.append([
-   order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+   order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
@@ -3227,7 +3355,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    gateway_id='SIM-'+uuid4().hex.upper()
    pay=RetailPayment(order_id=order.id,gateway='simulation',gateway_order_id=gateway_id,amount=total,currency='INR',status='created',raw_payload={'mode':'simulation','not_a_real_payment':True})
    db.add(pay)
-   for ci in cart: db.delete(ci)
+   if user:
+       for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or retailer_credentials(db,seller_id)
@@ -3236,11 +3365,13 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
-  for ci in cart: db.delete(ci)
+  if user:
+      for ci in cart: db.delete(ci)
   db.commit(); db.refresh(order)
   result=order_dict(order,db); result['razorpay']={'key_id':creds['key_id'],'order_id':gateway['id'],'amount':gateway['amount'],'currency':gateway['currency'],'mode':gateway_mode}; return result
  # COD is confirmed but deliberately unpaid
- for ci in cart: db.delete(ci)
+ if user:
+     for ci in cart: db.delete(ci)
  db.commit(); db.refresh(order); notify_new_order(db, order, 'order_placed'); return order_dict(order,db)
 
 @router.post('/payments/verify')
@@ -3590,7 +3721,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -3602,7 +3733,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -3676,7 +3807,7 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   address=order.address_snapshot or {}
   delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
-  rows.append([order.order_number,created,customer.full_name,customer.email,address.get('phone') or '',
+  rows.append([order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or ''])

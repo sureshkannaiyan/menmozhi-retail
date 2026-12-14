@@ -430,19 +430,15 @@ def serve_product_image(filename:str):
 @router.post('/products/images/upload')
 async def upload_product_image(file:UploadFile=File(...),user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db)
-    allowed={'image/jpeg':'jpg','image/png':'png','image/webp':'webp'}
-    if file.content_type not in allowed: raise HTTPException(415,'Only JPG, PNG and WEBP images are allowed')
-    content=await file.read()
-    max_bytes=12*1024*1024
-    if len(content)>max_bytes: raise HTTPException(413,'Image exceeds 12 MB limit')
-    from PIL import Image
-    import io
-    try:
-        im=Image.open(io.BytesIO(content));im.verify()
-    except Exception: raise HTTPException(400,'Invalid image file')
+    if file.content_type not in {'image/jpeg','image/png','image/webp'}:
+        raise HTTPException(415,'Only JPG, PNG and WEBP images are allowed')
+    from app.services.image_optimizer import optimise_marketplace_image
+    original=await file.read()
+    optimized,width,height=optimise_marketplace_image(original)
     base=PRODUCT_UPLOADS;base.mkdir(parents=True,exist_ok=True)
-    name=f'{uuid.uuid4().hex}.{allowed[file.content_type]}';(base/name).write_bytes(content)
-    return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(content)}
+    name=f'{uuid.uuid4().hex}.webp';(base/name).write_bytes(optimized)
+    return {'image_url':f'/uploads/products/{name}','filename':name,'size':len(optimized),
+            'original_size':len(original),'width':width,'height':height,'format':'webp'}
 
 @router.post('/products/{product_id}/approval')
 def decide_product(product_id:str,data:ApprovalIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):

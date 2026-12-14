@@ -1,16 +1,18 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-import re, uuid
-from fastapi import APIRouter, Depends, HTTPException, Request
+import re, uuid, secrets, hashlib, hmac
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, and_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import User, Tenant, Category
 from app.models.services import ServiceListing, ServiceBooking
-from app.api.deps import current_user, has_permission
-from app.services.tenancy import tenant_for_user, resolve_public_tenant
+from app.api.deps import current_user, optional_current_user, has_permission
+from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting, save_tenant_setting
+from app.core.storage import PRODUCT_UPLOADS
+from app.services.service_booking_notifications import notify_service_booking
 
 router=APIRouter(prefix="/marketplace",tags=["marketplace"])
 
@@ -57,6 +59,10 @@ class ServiceIn(BaseModel):
     service_type: str = Field(default="appointment",pattern="^(appointment|request|on_demand|reservation)$")
     pricing_mode: str = Field(default="fixed",pattern="^(fixed|hourly|starting_at|quote)$")
     price: Decimal | None = Field(default=None,ge=0)
+    offer_price: Decimal | None = Field(default=None,ge=0)
+    offer_enabled: bool = False
+    offer_starts_at: datetime | None = None
+    offer_ends_at: datetime | None = None
     currency: str = Field(default="INR",min_length=3,max_length=3)
     duration_minutes: int | None = Field(default=None,ge=5,le=1440)
     location_mode: str = Field(default="at_provider",pattern="^(at_provider|customer_location|online|flexible)$")
@@ -70,8 +76,11 @@ class ServiceIn(BaseModel):
 
 class BookingIn(BaseModel):
     starts_at: datetime
-    customer_note: str | None = None
-    service_address: str | None = None
+    customer_note: str | None = Field(default=None, max_length=2000)
+    service_address: str = Field(min_length=5, max_length=2000)
+    guest_name: str | None = Field(default=None, max_length=160)
+    guest_email: str | None = Field(default=None, max_length=254)
+    guest_phone: str | None = Field(default=None, max_length=30)
 
 def slugify(value):
     return re.sub(r"[^a-z0-9]+","-",value.lower()).strip("-")[:220] or "service"
@@ -87,14 +96,105 @@ def tenant_scope(db,user,tenant_slug=None):
 def can_manage(db,user):
     return user.role.code in ("admin","super_admin") or has_permission(db,user,"service.manage")
 
-def service_out(row):
+def service_offer_active(row, now=None):
+    now = now or datetime.now(timezone.utc)
+    if not row.offer_enabled or row.offer_price is None or row.price is None:
+        return False
+    if row.offer_price >= row.price:
+        return False
+    starts_at = row.offer_starts_at
+    ends_at = row.offer_ends_at
+    if starts_at and starts_at.tzinfo is None:
+        starts_at = starts_at.replace(tzinfo=timezone.utc)
+    if ends_at and ends_at.tzinfo is None:
+        ends_at = ends_at.replace(tzinfo=timezone.utc)
+    if starts_at and starts_at > now:
+        return False
+    if ends_at and ends_at < now:
+        return False
+    return True
+
+def validate_service_offer(data):
+    if data.offer_enabled:
+        if data.price is None or data.offer_price is None:
+            raise HTTPException(422, "Set both the regular service price and offer price.")
+        if data.offer_price >= data.price:
+            raise HTTPException(422, "Offer price must be lower than the regular price.")
+    for field in (data.offer_starts_at, data.offer_ends_at):
+        if field is not None and field.tzinfo is None:
+            raise HTTPException(422, "Offer dates must include a timezone.")
+    if data.offer_starts_at and data.offer_ends_at and data.offer_ends_at <= data.offer_starts_at:
+        raise HTTPException(422, "Offer end time must be after the start time.")
+
+def service_pricing(row, db=None):
+    now = datetime.now(timezone.utc)
+    if service_offer_active(row, now):
+        return {"price": row.offer_price, "original_price": row.price, "offer_price": row.offer_price,
+                "offer_active": True, "offer_source": "service"}
+    defaults = tenant_setting(db, row.tenant_id, "service_offer_defaults", {}) if db else {}
+    defaults = defaults if isinstance(defaults, dict) else {}
+    pct = defaults.get("discount_percentage")
+    enabled = bool(defaults.get("enabled"))
+    starts = defaults.get("starts_at")
+    ends = defaults.get("ends_at")
+    try:
+        starts_dt = datetime.fromisoformat(starts.replace("Z", "+00:00")) if starts else None
+        ends_dt = datetime.fromisoformat(ends.replace("Z", "+00:00")) if ends else None
+        if starts_dt and starts_dt.tzinfo is None: starts_dt = starts_dt.replace(tzinfo=timezone.utc)
+        if ends_dt and ends_dt.tzinfo is None: ends_dt = ends_dt.replace(tzinfo=timezone.utc)
+        pct = Decimal(str(pct))
+        if not (Decimal("0.01") <= pct <= Decimal("90")): raise ValueError()
+    except Exception:
+        enabled = False
+        pct = Decimal("0")
+        starts_dt = ends_dt = None
+    active = enabled and row.price is not None and row.price > 0 and (not starts_dt or starts_dt <= now) and (not ends_dt or ends_dt >= now)
+    if active:
+        effective = (row.price * (Decimal("100") - pct) / Decimal("100")).quantize(Decimal("0.01"))
+        if effective > 0 and effective < row.price:
+            return {"price": effective, "original_price": row.price, "offer_price": effective,
+                    "offer_active": True, "offer_source": "store"}
+    return {"price": row.price, "original_price": row.price, "offer_price": row.offer_price,
+            "offer_active": False, "offer_source": None}
+
+
+def service_out(row, db=None):
+    pricing = service_pricing(row, db)
+    price = pricing["price"]
+    original = pricing["original_price"]
+    offer = pricing["offer_price"]
+    active = pricing["offer_active"]
     return {"id":row.id,"tenant_id":row.tenant_id,"category_id":row.category_id,"name":row.name,"slug":row.slug,
       "description":row.description,"service_type":row.service_type,"pricing_mode":row.pricing_mode,
-      "price":str(row.price) if row.price is not None else None,"currency":row.currency,
-      "duration_minutes":row.duration_minutes,"location_mode":row.location_mode,"location_text":row.location_text,
+      "price":str(price) if price is not None else None,
+      "original_price":str(original) if original is not None else None,
+      "offer_price":str(offer) if offer is not None else None,"offer_enabled":row.offer_enabled,
+      "offer_active":active,"offer_source":pricing["offer_source"],
+      "offer_starts_at":row.offer_starts_at.isoformat() if row.offer_starts_at else None,
+      "offer_ends_at":row.offer_ends_at.isoformat() if row.offer_ends_at else None,
+      "offer_percentage":round((float(original)-float(price))*100/float(original)) if active and float(original or 0)>0 else 0,
+      "currency":row.currency,"duration_minutes":row.duration_minutes,"location_mode":row.location_mode,"location_text":row.location_text,
       "contact_phone":row.contact_phone,"images":row.images or [],"availability":row.availability or {},
       "booking_enabled":row.booking_enabled,"vto_eligible":row.vto_eligible,"status":row.status,
       "share_path":f"/services/{row.tenant_id}/{row.slug}"}
+
+@router.post("/services/images/upload")
+async def upload_service_image(file: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Optimise and store a service gallery image for an authorised service manager."""
+    if user.role.code not in ("admin", "super_admin") and not has_permission(db, user, "service.manage"):
+        raise HTTPException(403, "Missing permission: service.manage")
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(415, "Only JPG, PNG and WEBP images are allowed")
+    from app.services.image_optimizer import optimise_marketplace_image
+    original = await file.read()
+    optimized, width, height = optimise_marketplace_image(original)
+    base = PRODUCT_UPLOADS / "services"
+    base.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.webp"
+    (base / name).write_bytes(optimized)
+    return {"image_url": f"/uploads/products/services/{name}", "filename": name,
+            "size": len(optimized), "original_size": len(original),
+            "width": width, "height": height, "format": "webp"}
 
 @router.get("/category-catalogue")
 def category_catalogue(listing_type:str="products"):
@@ -129,17 +229,69 @@ def import_category(payload:dict,user:User=Depends(current_user),db:Session=Depe
     db.add(row);db.commit();db.refresh(row)
     return {"id":row.id,"name":row.name,"slug":row.slug,"parent_id":row.parent_id,"listing_type":listing_type}
 
+
+@router.get("/services/offer-defaults")
+def get_service_offer_defaults(tenant_slug: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not can_manage(db, user):
+        raise HTTPException(403, "Service management permission required.")
+    tenant = tenant_scope(db, user, tenant_slug)
+    cfg = tenant_setting(db, tenant.id, "service_offer_defaults", {})
+    cfg = cfg if isinstance(cfg, dict) else {}
+    return {"enabled": bool(cfg.get("enabled", False)),
+            "discount_percentage": str(cfg.get("discount_percentage", "10")),
+            "starts_at": cfg.get("starts_at"), "ends_at": cfg.get("ends_at")}
+
+
+@router.put("/services/offer-defaults")
+def update_service_offer_defaults(data: dict, tenant_slug: str | None = None,
+                                  user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not can_manage(db, user):
+        raise HTTPException(403, "Service management permission required.")
+    if set(data) - {"enabled", "discount_percentage", "starts_at", "ends_at"}:
+        raise HTTPException(400, "Unsupported store-wide offer setting.")
+    enabled = data.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise HTTPException(422, "enabled must be true or false.")
+    try:
+        pct = Decimal(str(data.get("discount_percentage", "10")))
+    except Exception:
+        raise HTTPException(422, "Enter a valid discount percentage.")
+    if pct < Decimal("0.01") or pct > Decimal("90"):
+        raise HTTPException(422, "Store-wide discount must be between 0.01% and 90%.")
+    parsed = {}
+    for key in ("starts_at", "ends_at"):
+        raw = data.get(key)
+        if raw:
+            try:
+                dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            except ValueError:
+                raise HTTPException(422, f"{key} must be a valid ISO date/time.")
+            if dt.tzinfo is None:
+                raise HTTPException(422, f"{key} must include a timezone.")
+            parsed[key] = dt.astimezone(timezone.utc).isoformat()
+        else:
+            parsed[key] = None
+    if parsed["starts_at"] and parsed["ends_at"] and parsed["ends_at"] <= parsed["starts_at"]:
+        raise HTTPException(422, "Offer end time must be after the start time.")
+    tenant = tenant_scope(db, user, tenant_slug)
+    cfg = {"enabled": enabled, "discount_percentage": str(pct),
+           "starts_at": parsed["starts_at"], "ends_at": parsed["ends_at"]}
+    save_tenant_setting(db, tenant.id, "service_offer_defaults", cfg)
+    db.commit()
+    return cfg
+
 @router.get("/services")
 def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
     tenant=tenant_scope(db,user,tenant_slug)
     rows=db.scalars(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id).order_by(ServiceListing.created_at.desc())).all()
-    return {"items":[service_out(x) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
+    return {"items":[service_out(x,db) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
 
 @router.post("/services")
 def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
     tenant=tenant_scope(db,user,tenant_slug)
+    validate_service_offer(data)
     if data.category_id:
         cat=db.get(Category,data.category_id)
         if not cat or cat.tenant_id not in (None,tenant.id) or getattr(cat,"listing_type","products")!="services":
@@ -151,12 +303,13 @@ def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user
     eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")) )
     row=ServiceListing(tenant_id=tenant.id,provider_user_id=user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
     db.add(row);db.commit();db.refresh(row)
-    return service_out(row)
+    return service_out(row,db)
 
 @router.patch("/services/{service_id}")
 def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
     tenant=tenant_scope(db,user,tenant_slug)
+    validate_service_offer(data)
     row=db.get(ServiceListing,service_id)
     if not row or row.tenant_id!=tenant.id: raise HTTPException(404,"Service not found.")
     if data.category_id:
@@ -166,27 +319,52 @@ def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user)
     for key,value in data.model_dump().items(): setattr(row,key,value)
     category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
     row.vto_eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")))
-    db.commit();db.refresh(row);return service_out(row)
+    db.commit();db.refresh(row);return service_out(row,db)
 
 @router.get("/storefront/services")
-def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,category_id:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     query=select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.status=="published")
     if category_id: query=query.where(ServiceListing.category_id==category_id)
     if q: query=query.where(ServiceListing.name.ilike(f"%{q.strip()}%"))
     rows=db.scalars(query.order_by(ServiceListing.created_at.desc())).all()
-    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x) for x in rows]}
+    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x,db) for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
-def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")
-    return service_out(row)
+    result = service_out(row, db)
+    profile = tenant_setting(db, tenant.id, "business_profile", {})
+    branding = tenant_setting(db, tenant.id, "business_branding", {})
+    profile = profile if isinstance(profile, dict) else {}
+    branding = branding if isinstance(branding, dict) else {}
+    result["provider"] = {
+        "tenant_slug": tenant.slug, "display_name": profile.get("display_name") or tenant.display_name,
+        "legal_name": profile.get("legal_name") or "", "tagline": profile.get("tagline") or "",
+        "description": profile.get("description") or profile.get("about") or "",
+        "email": profile.get("email") or "", "phone": profile.get("phone") or row.contact_phone or "",
+        "website": profile.get("website") or "", "logo_url": branding.get("logo_url"),
+        "cover_image_url": branding.get("cover_image_url") or profile.get("cover_image_url"),
+        "address": profile.get("address") or profile.get("address_line1") or "",
+        "city": profile.get("city") or "", "state": profile.get("state") or "",
+        "pincode": profile.get("pincode") or profile.get("postal_code") or "",
+    }
+    return result
 
 @router.post("/storefront/services/{service_id}/book")
-def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    if user.role.code!="customer": raise HTTPException(403,"Sign in with a customer account to book a service.")
+def book_service(service_id:str,data:BookingIn,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
+    if user and user.role.code!="customer": raise HTTPException(403,"Use a customer account to book a service.")
+    if not str(data.service_address or "").strip(): raise HTTPException(400,"Enter the address where the service will be delivered.")
+    guest_token=None
+    if not user:
+        name=str(data.guest_name or "").strip()
+        email=str(data.guest_email or "").strip().lower()
+        phone=str(data.guest_phone or "").strip()
+        if len(name)<2 or not email or "@" not in email or len(email)>254 or len(phone)<7:
+            raise HTTPException(400,"Enter your name, valid email address and mobile number to book this service.")
+        guest_token=secrets.token_urlsafe(32)
     row=db.scalar(select(ServiceListing).where(ServiceListing.id==service_id).with_for_update())
     if not row or row.status!="published" or not row.booking_enabled: raise HTTPException(404,"This service is not available for booking.")
     start=data.starts_at
@@ -195,23 +373,30 @@ def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),d
     if start<datetime.now(timezone.utc)-timedelta(minutes=1): raise HTTPException(400,"Choose a future booking time.")
     end=start+timedelta(minutes=row.duration_minutes or 60)
     availability=row.availability or {}
-    try:
-        local_start=start.astimezone(ZoneInfo(str(availability.get("timezone") or "Asia/Kolkata")))
-    except Exception:
-        raise HTTPException(400,"Service availability has an invalid timezone.")
+    try: local_start=start.astimezone(ZoneInfo(str(availability.get("timezone") or "Asia/Kolkata")))
+    except Exception: raise HTTPException(400,"Service availability has an invalid timezone.")
     allowed_days=availability.get("days")
-    if isinstance(allowed_days,list) and local_start.isoweekday() not in allowed_days:
-        raise HTTPException(400,"This service is not available on the selected day.")
+    if isinstance(allowed_days,list) and local_start.isoweekday() not in allowed_days: raise HTTPException(400,"This service is not available on the selected day.")
     local_clock=local_start.strftime("%H:%M")
-    opens=str(availability.get("start") or "00:00")
-    closes=str(availability.get("end") or "23:59")
-    if not opens<=local_clock<closes:
-        raise HTTPException(400,"Choose a time within the provider's available hours.")
+    if not str(availability.get("start") or "00:00")<=local_clock<str(availability.get("end") or "23:59"): raise HTTPException(400,"Choose a time within the provider's available hours.")
     overlap=db.scalar(select(ServiceBooking.id).where(ServiceBooking.service_id==row.id,ServiceBooking.status.in_(("requested","confirmed")),ServiceBooking.starts_at<end,ServiceBooking.ends_at>start).limit(1))
     if overlap: raise HTTPException(409,"That time is no longer available. Please choose another time.")
-    booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id,starts_at=start,ends_at=end,quoted_price=row.price,currency=row.currency,customer_note=data.customer_note,service_address=data.service_address)
-    db.add(booking);db.commit();db.refresh(booking)
-    return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name}
+    booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id if user else None,guest_name=str(data.guest_name or "").strip() if not user else None,guest_email=str(data.guest_email or "").strip().lower() if not user else None,guest_phone=str(data.guest_phone or "").strip() if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,starts_at=start,ends_at=end,quoted_price=service_pricing(row,db)["price"],currency=row.currency,customer_note=data.customer_note,service_address=data.service_address.strip())
+    db.add(booking);db.commit();db.refresh(booking);notify_service_booking(db,booking)
+    return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name,"guest_access_token":guest_token}
+
+
+@router.get("/guest/bookings/{booking_id}")
+def guest_booking_status(booking_id:str,guest_token:str=Header(...,alias="X-Guest-Access-Token"),db:Session=Depends(get_db)):
+    booking=db.scalar(select(ServiceBooking).where(ServiceBooking.id==booking_id,ServiceBooking.customer_id.is_(None)))
+    if not booking or not booking.guest_access_token_hash or not booking.guest_access_expires_at: raise HTTPException(404,"Booking not found.")
+    expiry=booking.guest_access_expires_at
+    if expiry.tzinfo is None: expiry=expiry.replace(tzinfo=timezone.utc)
+    supplied=hashlib.sha256(guest_token.encode()).hexdigest()
+    if expiry<=datetime.now(timezone.utc) or not hmac.compare_digest(supplied,booking.guest_access_token_hash): raise HTTPException(404,"Booking not found.")
+    service=db.get(ServiceListing,booking.service_id)
+    return {"id":booking.id,"booking_number":booking.booking_number,"service_id":booking.service_id,"service_name":service.name if service else "Service","starts_at":booking.starts_at,"ends_at":booking.ends_at,"status":booking.status,"payment_status":booking.payment_status,"quoted_price":str(booking.quoted_price) if booking.quoted_price is not None else None,"currency":booking.currency,"customer_name":booking.guest_name,"service_address":booking.service_address,"customer_note":booking.customer_note}
+
 
 @router.get("/bookings")
 def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
@@ -221,8 +406,8 @@ def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),ten
         if not can_manage(db,user): raise HTTPException(403,"Booking access denied.")
         tenant=tenant_scope(db,user,tenant_slug)
         filters=[ServiceBooking.tenant_id==tenant.id]
-    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).join(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
-    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name,"customer_email":u.email,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
+    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).outerjoin(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
+    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name if u else b.guest_name,"customer_email":u.email if u else b.guest_email,"customer_phone":u.phone if u else b.guest_phone,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
 
 @router.patch("/bookings/{booking_id}")
 def update_booking(booking_id:str,payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
