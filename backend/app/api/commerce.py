@@ -92,9 +92,11 @@ def order_dict(o,db):
  } for refund,actor in refund_rows]
  processed_refund_total=sum((money(row['amount']) for row in refunds if row['status']=='processed'),Decimal('0.00'))
  tenant=db.get(Tenant,o.tenant_id) if getattr(o,'tenant_id',None) else None
+ buyer=db.get(User,o.user_id) if getattr(o,'user_id',None) else None
  return {
   'id':o.id,'order_number':o.order_number,'tenant_id':getattr(o,'tenant_id',None),
   'store':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,
+  'customer':{'name':buyer.full_name,'email':buyer.email,'phone':buyer.phone} if buyer else {'name':o.guest_name or (o.address_snapshot or {}).get('recipient_name'),'email':o.guest_email,'phone':o.guest_phone or (o.address_snapshot or {}).get('phone')},
   'status':o.status,'payment_status':o.payment_status,
   'payment_method':o.payment_method,'notes':o.notes,
   'buyer_gst_requested':bool(o.buyer_gst_requested),'buyer_gstin':o.buyer_gstin,'buyer_gst_name':o.buyer_gst_name,
@@ -1182,7 +1184,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -1194,7 +1196,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -2049,7 +2051,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -2061,7 +2063,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -2846,7 +2848,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -2858,7 +2860,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
@@ -3712,7 +3714,7 @@ def order_is_in_scope(db,user,order_id):
 
 
 def build_admin_order_query(db,user,status=None,payment_status=None,payment_method=None,date_from=None,date_to=None,search=None):
- q=select(RetailOrder,User).join(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
+ q=select(RetailOrder,User).outerjoin(User,User.id==RetailOrder.user_id).where(*order_scope_filters(db,user))
  if status: q=q.where(RetailOrder.status==status)
  if payment_status: q=q.where(RetailOrder.payment_status==payment_status)
  if payment_method: q=q.where(RetailOrder.payment_method==payment_method)
@@ -3724,7 +3726,7 @@ def build_admin_order_query(db,user,status=None,payment_status=None,payment_meth
   q=q.where(RetailOrder.created_at<end)
  if search and search.strip():
   needle='%'+search.strip()+'%'
-  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle)))
+  q=q.where(or_(RetailOrder.order_number.ilike(needle),User.full_name.ilike(needle),User.email.ilike(needle),RetailOrder.guest_name.ilike(needle),RetailOrder.guest_email.ilike(needle),RetailOrder.guest_phone.ilike(needle)))
  return q
 
 
