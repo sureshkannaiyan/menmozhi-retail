@@ -46,7 +46,7 @@ class ServiceBooking(Base):
     booking_number: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
     service_id: Mapped[str] = mapped_column(ForeignKey("service_listings.id", ondelete="CASCADE"), index=True)
-    customer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    customer_id: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
     guest_name: Mapped[str | None] = mapped_column(String(160), nullable=True)
     guest_email: Mapped[str | None] = mapped_column(String(254), nullable=True, index=True)
     guest_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
