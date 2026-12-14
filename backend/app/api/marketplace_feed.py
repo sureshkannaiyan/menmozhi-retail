@@ -249,7 +249,8 @@ def marketplace_home_feed(
                     "price": str(display_price) if display_price is not None else None,
                     "original_price": str(service.price) if service.price is not None else None,
                     "offer_price": str(display_price) if offer_active else (str(service.offer_price) if service.offer_price is not None else None),
-                    "offer_active": offer_active,\n                    "offer_source": offer_source,
+                    "offer_active": offer_active,
+                    "offer_source": offer_source,
                     "offer_percentage": round((float(service.price)-float(service.offer_price))*100/float(service.price))
                         if offer_active and float(service.price or 0)>0 else 0,
                     "images": list(service.images or []),
