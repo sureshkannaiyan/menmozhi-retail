@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {CalendarDays,ArrowLeft,CheckCircle2,Share2,Download,Star} from 'lucide-react';
-export default function PublicServicePage({tenantSlug,serviceSlug}){\n const token=useAuth(s=>s.token);
+export default function PublicServicePage({tenantSlug,serviceSlug}){
+ const token=useAuth(s=>s.token);
  const [service,setService]=useState(null),[date,setDate]=useState(''),[time,setTime]=useState('10:00'),[note,setNote]=useState(''),[address,setAddress]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reviews,setReviews]=useState({items:[],total:0,average_rating:0,rating_counts:{}}),[reviewError,setReviewError]=useState('');
  useEffect(()=>{api.get('/marketplace/storefront/services/'+encodeURIComponent(serviceSlug),{params:{tenant_slug:tenantSlug}}).then(r=>setService(r.data)).catch(e=>setError(e.response?.data?.detail||'Service not found.'))},[tenantSlug,serviceSlug]);
  useEffect(()=>{if(service?.id)api.get('/reviews/services/'+service.id).then(r=>setReviews(r.data)).catch(()=>setReviewError('Reviews are temporarily unavailable.'))},[service?.id]);
