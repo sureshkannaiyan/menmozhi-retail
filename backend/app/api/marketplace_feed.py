@@ -197,10 +197,16 @@ def marketplace_home_feed(
                 if term and term not in haystack:
                     continue
                 now = datetime.now(timezone.utc)
+                offer_start = service.offer_starts_at
+                offer_end = service.offer_ends_at
+                if offer_start and offer_start.tzinfo is None:
+                    offer_start = offer_start.replace(tzinfo=timezone.utc)
+                if offer_end and offer_end.tzinfo is None:
+                    offer_end = offer_end.replace(tzinfo=timezone.utc)
                 offer_active = bool(service.offer_enabled and service.offer_price is not None
                     and service.price is not None and service.offer_price < service.price
-                    and (not service.offer_starts_at or service.offer_starts_at <= now)
-                    and (not service.offer_ends_at or service.offer_ends_at >= now))
+                    and (not offer_start or offer_start <= now)
+                    and (not offer_end or offer_end >= now))
                 display_price = service.offer_price if offer_active else service.price
                 if min_price is not None and (display_price is None or display_price < min_price):
                     continue
