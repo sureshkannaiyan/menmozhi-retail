@@ -90,3 +90,7 @@ body{background:var(--mm-ivory)!important;color:var(--mm-ink)!important}
  .mm-results-top h2{font-size:1.45rem}
  .mm-hero-copy h1{font-size:2.1rem}
 }
+
+.mm-card-actions button:disabled{opacity:.48;cursor:not-allowed;filter:grayscale(.2)}
+.mm-filter-check{display:flex;align-items:center;gap:.55rem;padding:.55rem 0;font-size:.9rem;color:var(--mm-ink,#142236)}
+.mm-filter-check input{width:17px;height:17px;accent-color:var(--mm-navy,#09233e)}
