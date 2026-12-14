@@ -15,8 +15,10 @@ function GuestCheckout({tenantSlug,cartStorageKey}){
   if(Object.values(form).some((v)=>typeof v==='string'&&v.trim()==='')||!form.email.includes('@')){setError('Enter your name, valid email, mobile number and complete delivery address.');return}
   setBusy(true);
   try{
-   const idempotencyKey=crypto.randomUUID();
-   const {data}=await api.post('/commerce/checkout',{tenant_slug:tenantSlug||undefined,items:items.map(x=>({product_id:x.id||x.product_id,variant_id:x.variant_id||null,quantity:Number(x.quantity||1)})),address:form,email:form.email,payment_method:method,notes:notes.trim()||null},{headers:{'Idempotency-Key':idempotencyKey}});
+   const idempotencyKey=sessionStorage.getItem('menmozhi_guest_checkout_idem')||crypto.randomUUID();
+   const accessToken=sessionStorage.getItem('menmozhi_guest_checkout_token')|| (crypto.randomUUID()+crypto.randomUUID());
+   sessionStorage.setItem('menmozhi_guest_checkout_idem',idempotencyKey);sessionStorage.setItem('menmozhi_guest_checkout_token',accessToken);
+   const {data}=await api.post('/commerce/checkout',{tenant_slug:tenantSlug||undefined,items:items.map(x=>({product_id:x.id||x.product_id,variant_id:x.variant_id||null,quantity:Number(x.quantity||1)})),address:form,email:form.email,guest_access_token:accessToken,payment_method:method,notes:notes.trim()||null},{headers:{'Idempotency-Key':idempotencyKey}});
    setOrder(data);const access=data.guest_access_token||'';setGuestToken(access);
    if(access)sessionStorage.setItem('menmozhi_guest_order:'+data.id,access);
    if(method==='razorpay'&&config.payment_mode==='simulation'){setSimulation(true);setMessage('Test simulation only. No money will be collected.');return}
