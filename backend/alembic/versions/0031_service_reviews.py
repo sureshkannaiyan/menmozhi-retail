@@ -26,7 +26,6 @@ def upgrade():
         sa.UniqueConstraint("booking_id", name="uq_service_review_booking"),
     )
     op.create_index("ix_service_reviews_service_id", "service_reviews", ["service_id"])
-    op.create_index("ix_service_reviews_booking_id", "service_reviews", ["booking_id"], unique=True)
     op.create_index("ix_service_reviews_customer_id", "service_reviews", ["customer_id"])
     op.create_index("ix_service_reviews_tenant_id", "service_reviews", ["tenant_id"])
     op.create_index("ix_service_reviews_is_visible", "service_reviews", ["is_visible"])
