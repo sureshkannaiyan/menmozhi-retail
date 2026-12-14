@@ -44,7 +44,7 @@ class RetailOrder(Base):
     __tablename__='retail_orders'
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=uid)
     order_number: Mapped[str]=mapped_column(String(40),unique=True,index=True)
-    user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id',ondelete='SET NULL'),nullable=True,index=True)
+    user_id: Mapped[str|None]=mapped_column(ForeignKey('users.id'),nullable=True,index=True)
     guest_name: Mapped[str|None]=mapped_column(String(160),nullable=True)
     guest_email: Mapped[str|None]=mapped_column(String(254),nullable=True,index=True)
     guest_phone: Mapped[str|None]=mapped_column(String(30),nullable=True)
