@@ -484,7 +484,7 @@ def storefront_product(
     request: Request,
     tenant_slug: str | None = None,
     branch_id: str | None = None,
-    user: User = Depends(current_user),
+    user: User | None = Depends(optional_current_user),
     db: Session = Depends(get_db),
 ):
     tenant = public_tenant(db, request, tenant_slug)
