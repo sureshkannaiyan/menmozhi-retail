@@ -159,6 +159,7 @@ def storefront_admin_tenants(
             "status":tenant.status,
             "marketplace_visible":tenant.marketplace_visible,
             "marketplace_featured":tenant.marketplace_featured,
+            "marketplace_subscription_exempt":tenant.marketplace_subscription_exempt,
             "deleted_at":tenant.deleted_at.isoformat() if tenant.deleted_at else None,
             "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
@@ -843,22 +844,28 @@ def update_tenant_marketplace_visibility(tenant_id: str, data: dict, request: Re
     tenant = db.get(Tenant, tenant_id)
     if not tenant or tenant.deleted_at:
         raise HTTPException(404, "Active retailer tenant not found.")
-    allowed = {"marketplace_visible", "marketplace_featured"}
+    allowed = {"marketplace_visible", "marketplace_featured", "marketplace_subscription_exempt"}
     if set(data) - allowed or not data:
-        raise HTTPException(400, "Only marketplace visibility and featured settings can be changed.")
-    before = {"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured}
+        raise HTTPException(400, "Only marketplace visibility, featured placement and subscription exemption can be changed.")
+    before = {"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured,
+              "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt}
     if "marketplace_visible" in data:
         tenant.marketplace_visible = bool(data["marketplace_visible"])
     if "marketplace_featured" in data:
         tenant.marketplace_featured = bool(data["marketplace_featured"])
         if tenant.marketplace_featured:
             tenant.marketplace_visible = True
+    if "marketplace_subscription_exempt" in data:
+        tenant.marketplace_subscription_exempt = bool(data["marketplace_subscription_exempt"])
     db.add(AuditLog(actor_user_id=user.id, action="tenant.marketplace_curation", resource_type="tenant",
         resource_id=tenant.id, before_data=before,
-        after_data={"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured},
+        after_data={"marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured,
+                    "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt},
         ip_address=request.client.host if request.client else None))
     db.commit()
-    return {"id": tenant.id, "marketplace_visible": tenant.marketplace_visible, "marketplace_featured": tenant.marketplace_featured}
+    return {"id": tenant.id, "marketplace_visible": tenant.marketplace_visible,
+            "marketplace_featured": tenant.marketplace_featured,
+            "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt}
 
 
 @router.post("/admin/tenants/{tenant_id}/soft-delete")
