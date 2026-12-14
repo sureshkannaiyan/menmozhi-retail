@@ -12,6 +12,7 @@ from app.models.services import ServiceListing, ServiceBooking
 from app.api.deps import current_user, optional_current_user, has_permission
 from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting, save_tenant_setting
 from app.core.storage import PRODUCT_UPLOADS
+from app.services.service_booking_notifications import notify_service_booking
 
 router=APIRouter(prefix="/marketplace",tags=["marketplace"])
 
@@ -381,7 +382,7 @@ def book_service(service_id:str,data:BookingIn,user:User|None=Depends(optional_c
     overlap=db.scalar(select(ServiceBooking.id).where(ServiceBooking.service_id==row.id,ServiceBooking.status.in_(("requested","confirmed")),ServiceBooking.starts_at<end,ServiceBooking.ends_at>start).limit(1))
     if overlap: raise HTTPException(409,"That time is no longer available. Please choose another time.")
     booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id if user else None,guest_name=str(data.guest_name or "").strip() if not user else None,guest_email=str(data.guest_email or "").strip().lower() if not user else None,guest_phone=str(data.guest_phone or "").strip() if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,starts_at=start,ends_at=end,quoted_price=service_pricing(row,db)["price"],currency=row.currency,customer_note=data.customer_note,service_address=data.service_address.strip())
-    db.add(booking);db.commit();db.refresh(booking)
+    db.add(booking);db.commit();db.refresh(booking);notify_service_booking(db,booking)
     return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name,"guest_access_token":guest_token}
 
 
