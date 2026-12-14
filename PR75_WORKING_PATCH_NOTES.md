@@ -5,7 +5,7 @@ Branch: pr-75-marketplace-redesign
 
 ## Implemented in the current branch
 - Premium Menmozhi marketplace directory and shared navy/gold/ivory design tokens.
-- Desktop filters and mobile slide-in filter drawer.
+- Desktop filters and mobile slide-in filter drawer, including category, brand, location, price range, stock availability, discounted listings and Virtual Try-On availability.
 - Public marketplace product and service listing cards; guest users can browse retailer product and service detail pages without authentication.
 - Public service provider profile details from tenant business profile and branding settings.
 - Seller-controlled service offer pricing per service, including enable/disable, optional start/end dates, price validation and effective offer pricing in listings, detail pages and bookings.
@@ -14,7 +14,7 @@ Branch: pr-75-marketplace-redesign
 - Product and service upload optimisation to WebP, max 1920px longest edge, high-quality compression targeting <1 MB, transparency preservation and orientation correction.
 - Dry-run/apply script for existing uploaded product, variant and service gallery images. Original files are retained; database references update only when run with --apply.
 - Marketplace product cards show retailer-store stock availability, including “Not available in this retailer store” when no available stock is recorded.
-- Guest product browsing/cart is retained in local storage. Checkout currently requires sign-in/customer account; after sign-in, guest cart transfers to server cart and checkout resumes. This is not anonymous order creation.
+- Guest product browsing/cart is retained in local storage; unavailable products remain discoverable but purchase actions are disabled. Checkout currently requires sign-in/customer account; after sign-in, guest cart transfers to server cart and checkout resumes. This is not anonymous order creation.
 - Public product/service listing/detail APIs accept anonymous access; booking, order placement, cart sync and review/report actions still enforce authenticated customer permissions.
 
 ## Database migrations added
