@@ -9,8 +9,8 @@ from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models import Tenant, Category
-from app.models.catalog import Product, ProductImage
+from app.models import Tenant, Category, Branch
+from app.models.catalog import Product, ProductImage, Inventory
 from app.models.services import ServiceListing
 from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import tenant_setting
@@ -122,6 +122,17 @@ def marketplace_home_feed(
                     .order_by(ProductImage.is_primary.desc(), ProductImage.sort_order,
                               ProductImage.created_at).limit(1)
                 )
+                stock_query = select(func.coalesce(func.sum(Inventory.quantity - Inventory.reserved_quantity), 0)).select_from(Inventory).outerjoin(
+                    Branch, Branch.id == Inventory.branch_id
+                ).where(
+                    Inventory.product_id == product.id,
+                    or_(
+                        Inventory.branch_id.is_(None),
+                        Branch.tenant_id == tenant.id,
+                        and_(Branch.tenant_id.is_(None), Branch.retailer_id == tenant.owner_user_id),
+                    ),
+                )
+                available_stock = max(0, int(db.scalar(stock_query) or 0))
                 product_rows.append({
                     "id": product.id, "name": product.name, "brand": product.brand or "",
                     "category": cat_name,
@@ -138,7 +149,7 @@ def marketplace_home_feed(
                     "image_url": image_row.image_url if image_row else None,
                     "store": {"id": tenant.id, "name": store_name, "slug": tenant.slug},
                     "location": location,
-                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),
+                    "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat)),\n                    "available_stock": available_stock, "in_stock": available_stock > 0,\n                    "availability_label": "Available in store" if available_stock > 0 else "Not available in this retailer store",
                     "created_at": product.created_at,
                 })
 
