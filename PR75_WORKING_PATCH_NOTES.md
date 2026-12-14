@@ -9,6 +9,8 @@ Branch: pr-75-marketplace-redesign
 - Public marketplace product and service listing cards; guest users can browse retailer product and service detail pages without authentication.
 - Public service provider profile details from tenant business profile and branding settings.
 - Seller-controlled service offer pricing per service, including enable/disable, optional start/end dates, price validation and effective offer pricing in listings, detail pages and bookings.
+- Tenant-level store-wide service offer defaults with discount percentage and optional schedule, managed in Storefront Settings. Active per-service offers take precedence over store defaults. Marketplace feed, public service details and booking quotes use the effective offer price.
+- Unit tests for store-wide offer precedence, expiry and disabled-state behavior in backend/tests/test_service_offer_pricing.py.
 - Service reviews linked to completed customer bookings, one review per booking, customer edit/delete, public rating aggregates, reporting and Super Admin moderation/report queue.
 - Service gallery upload, primary image ordering controls, reorder/remove UI.
 - Product and service upload optimisation to WebP, max 1920px longest edge, high-quality compression targeting <1 MB, transparency preservation and orientation correction.
@@ -27,10 +29,10 @@ All migrations remain unapplied to production.
 ## Verification status
 - Added unit tests for image optimisation, transparency preservation and upload size limits in backend/tests/test_image_optimizer.py.
 - Static integration review confirms the service-review router is registered, service review model is imported by the model package, and Alembic loads model metadata.
-- GitHub Actions reports no workflow runs for this branch. No remote CI result is available.
+- GitHub Actions workflow `.github/workflows/retail-ci.yml` exists and defines frontend build, backend compile/tests and app import checks. GitHub API reports the workflow is `disabled_manually`; this is why no runs are being created. It must be re-enabled in repository Actions settings before CI can execute. No remote CI result is available.
 - Full frontend production build, backend test suite, runtime API tests and migration dry-run have NOT been executed in this environment. Local/staging verification is still required before merge/deploy.
-- Store-wide service offer defaults are not implemented; current offer controls are per service listing.
-- Guest cart handoff to authenticated checkout is implemented; fully anonymous guest order creation is not implemented.
+- Store-wide service offer defaults are implemented in this branch. Runtime API/UI verification is still pending.
+- Guest cart handoff to authenticated checkout is implemented; fully anonymous guest order creation remains unimplemented. The current order model and checkout path require a registered customer identity and saved delivery address. Anonymous checkout needs a separate secure guest-order identity/access mechanism and corresponding changes to order lookup, payment verification, notifications and retailer order views; it must not be implemented by weakening order ownership checks.
 
 ## Safe existing-image migration
 Run from backend/:
