@@ -203,11 +203,33 @@ def marketplace_home_feed(
                     offer_start = offer_start.replace(tzinfo=timezone.utc)
                 if offer_end and offer_end.tzinfo is None:
                     offer_end = offer_end.replace(tzinfo=timezone.utc)
-                offer_active = bool(service.offer_enabled and service.offer_price is not None
+                listing_offer_active = bool(service.offer_enabled and service.offer_price is not None
                     and service.price is not None and service.offer_price < service.price
                     and (not offer_start or offer_start <= now)
                     and (not offer_end or offer_end >= now))
-                display_price = service.offer_price if offer_active else service.price
+                offer_active = listing_offer_active
+                offer_source = "service" if listing_offer_active else None
+                display_price = service.offer_price if listing_offer_active else service.price
+                if not listing_offer_active:
+                    defaults = tenant_setting(db, tenant.id, "service_offer_defaults", {})
+                    defaults = defaults if isinstance(defaults, dict) else {}
+                    try:
+                        pct = Decimal(str(defaults.get("discount_percentage", "0")))
+                        default_start = datetime.fromisoformat(str(defaults["starts_at"]).replace("Z","+00:00")) if defaults.get("starts_at") else None
+                        default_end = datetime.fromisoformat(str(defaults["ends_at"]).replace("Z","+00:00")) if defaults.get("ends_at") else None
+                        if default_start and default_start.tzinfo is None: default_start = default_start.replace(tzinfo=timezone.utc)
+                        if default_end and default_end.tzinfo is None: default_end = default_end.replace(tzinfo=timezone.utc)
+                        if (defaults.get("enabled") and Decimal("0.01") <= pct <= Decimal("90")
+                            and service.price is not None and service.price > 0
+                            and (not default_start or default_start <= now)
+                            and (not default_end or default_end >= now)):
+                            candidate = (service.price * (Decimal("100")-pct) / Decimal("100")).quantize(Decimal("0.01"))
+                            if Decimal("0") < candidate < service.price:
+                                display_price = candidate
+                                offer_active = True
+                                offer_source = "store"
+                    except Exception:
+                        pass
                 if min_price is not None and (display_price is None or display_price < min_price):
                     continue
                 if max_price is not None and (display_price is None or display_price > max_price):
@@ -226,8 +248,8 @@ def marketplace_home_feed(
                     "pricing_mode": service.pricing_mode,
                     "price": str(display_price) if display_price is not None else None,
                     "original_price": str(service.price) if service.price is not None else None,
-                    "offer_price": str(service.offer_price) if service.offer_price is not None else None,
-                    "offer_active": offer_active,
+                    "offer_price": str(display_price) if offer_active else (str(service.offer_price) if service.offer_price is not None else None),
+                    "offer_active": offer_active,\n                    "offer_source": offer_source,
                     "offer_percentage": round((float(service.price)-float(service.offer_price))*100/float(service.price))
                         if offer_active and float(service.price or 0)>0 else 0,
                     "images": list(service.images or []),
