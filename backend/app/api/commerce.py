@@ -34,7 +34,11 @@ def commerce_settings_access(user:User=Depends(current_user),db:Session=Depends(
  raise HTTPException(403,'Missing permission: storefront.manage')
 
 def shopper_user(user:User=Depends(current_user)):
- if user.role.code!='customer': raise HTTPException(403,'Customer account required')
+ # Retailer accounts may also act as buyers in the cross-tenant marketplace.
+ # Order and cart records remain scoped to the authenticated user and selected seller.
+ allowed_roles = ('customer', 'admin', 'end_user', 'staff', 'manager', 'super_admin')
+ if user.role.code not in allowed_roles:
+  raise HTTPException(403,'A customer or retailer account is required')
  return user
 
 def resolve_checkout_retailer_id(db,user,product_retailer_ids):
