@@ -11,6 +11,7 @@ depends_on = None
 
 def upgrade():
     # Existing registered-customer rows remain unchanged.
+    op.alter_column("commerce_activity_events", "user_id", existing_type=sa.String(length=36), nullable=True)
     op.alter_column("retail_orders", "user_id", existing_type=sa.String(length=36), nullable=True)
     op.add_column("retail_orders", sa.Column("guest_name", sa.String(length=160), nullable=True))
     op.add_column("retail_orders", sa.Column("guest_email", sa.String(length=254), nullable=True))
@@ -48,3 +49,4 @@ def downgrade():
     op.drop_column("retail_orders", "guest_email")
     op.drop_column("retail_orders", "guest_name")
     op.alter_column("retail_orders", "user_id", existing_type=sa.String(length=36), nullable=False)
+    op.alter_column("commerce_activity_events", "user_id", existing_type=sa.String(length=36), nullable=False)
