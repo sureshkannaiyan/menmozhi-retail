@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import Tenant, Category, Branch
 from app.models.catalog import Product, ProductImage, Inventory
-from app.models.services import ServiceListing
+from app.models.services import ServiceListing\nfrom app.models.service_reviews import ServiceReview
 from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
@@ -175,6 +175,11 @@ def marketplace_home_feed(
                     and (not service.offer_starts_at or service.offer_starts_at <= now)
                     and (not service.offer_ends_at or service.offer_ends_at >= now))
                 display_price = service.offer_price if offer_active else service.price
+                review_stats = db.execute(select(func.avg(ServiceReview.rating), func.count(ServiceReview.id)).where(
+                    ServiceReview.service_id == service.id,
+                    ServiceReview.is_visible.is_(True),
+                    ServiceReview.is_deleted.is_(False),
+                )).one()
                 service_rows.append({
                      "id": service.id, "slug": service.slug, "name": service.name, "category": cat_name,
                     "pricing_mode": service.pricing_mode,
