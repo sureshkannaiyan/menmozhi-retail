@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-import re, uuid
+import re, uuid, secrets, hashlib, hmac
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, and_
@@ -75,8 +75,11 @@ class ServiceIn(BaseModel):
 
 class BookingIn(BaseModel):
     starts_at: datetime
-    customer_note: str | None = None
-    service_address: str | None = None
+    customer_note: str | None = Field(default=None, max_length=2000)
+    service_address: str = Field(min_length=5, max_length=2000)
+    guest_name: str | None = Field(default=None, max_length=160)
+    guest_email: str | None = Field(default=None, max_length=254)
+    guest_phone: str | None = Field(default=None, max_length=30)
 
 def slugify(value):
     return re.sub(r"[^a-z0-9]+","-",value.lower()).strip("-")[:220] or "service"
@@ -350,8 +353,17 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
     return result
 
 @router.post("/storefront/services/{service_id}/book")
-def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
-    if user.role.code!="customer": raise HTTPException(403,"Sign in with a customer account to book a service.")
+def book_service(service_id:str,data:BookingIn,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
+    if user and user.role.code!="customer": raise HTTPException(403,"Use a customer account to book a service.")
+    if not str(data.service_address or "").strip(): raise HTTPException(400,"Enter the address where the service will be delivered.")
+    guest_token=None
+    if not user:
+        name=str(data.guest_name or "").strip()
+        email=str(data.guest_email or "").strip().lower()
+        phone=str(data.guest_phone or "").strip()
+        if len(name)<2 or not email or "@" not in email or len(email)>254 or len(phone)<7:
+            raise HTTPException(400,"Enter your name, valid email address and mobile number to book this service.")
+        guest_token=secrets.token_urlsafe(32)
     row=db.scalar(select(ServiceListing).where(ServiceListing.id==service_id).with_for_update())
     if not row or row.status!="published" or not row.booking_enabled: raise HTTPException(404,"This service is not available for booking.")
     start=data.starts_at
@@ -360,23 +372,30 @@ def book_service(service_id:str,data:BookingIn,user:User=Depends(current_user),d
     if start<datetime.now(timezone.utc)-timedelta(minutes=1): raise HTTPException(400,"Choose a future booking time.")
     end=start+timedelta(minutes=row.duration_minutes or 60)
     availability=row.availability or {}
-    try:
-        local_start=start.astimezone(ZoneInfo(str(availability.get("timezone") or "Asia/Kolkata")))
-    except Exception:
-        raise HTTPException(400,"Service availability has an invalid timezone.")
+    try: local_start=start.astimezone(ZoneInfo(str(availability.get("timezone") or "Asia/Kolkata")))
+    except Exception: raise HTTPException(400,"Service availability has an invalid timezone.")
     allowed_days=availability.get("days")
-    if isinstance(allowed_days,list) and local_start.isoweekday() not in allowed_days:
-        raise HTTPException(400,"This service is not available on the selected day.")
+    if isinstance(allowed_days,list) and local_start.isoweekday() not in allowed_days: raise HTTPException(400,"This service is not available on the selected day.")
     local_clock=local_start.strftime("%H:%M")
-    opens=str(availability.get("start") or "00:00")
-    closes=str(availability.get("end") or "23:59")
-    if not opens<=local_clock<closes:
-        raise HTTPException(400,"Choose a time within the provider's available hours.")
+    if not str(availability.get("start") or "00:00")<=local_clock<str(availability.get("end") or "23:59"): raise HTTPException(400,"Choose a time within the provider's available hours.")
     overlap=db.scalar(select(ServiceBooking.id).where(ServiceBooking.service_id==row.id,ServiceBooking.status.in_(("requested","confirmed")),ServiceBooking.starts_at<end,ServiceBooking.ends_at>start).limit(1))
     if overlap: raise HTTPException(409,"That time is no longer available. Please choose another time.")
-    booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id,starts_at=start,ends_at=end,quoted_price=service_pricing(row,db)["price"],currency=row.currency,customer_note=data.customer_note,service_address=data.service_address)
+    booking=ServiceBooking(booking_number="SB-"+uuid.uuid4().hex[:10].upper(),tenant_id=row.tenant_id,service_id=row.id,customer_id=user.id if user else None,guest_name=str(data.guest_name or "").strip() if not user else None,guest_email=str(data.guest_email or "").strip().lower() if not user else None,guest_phone=str(data.guest_phone or "").strip() if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,starts_at=start,ends_at=end,quoted_price=service_pricing(row,db)["price"],currency=row.currency,customer_note=data.customer_note,service_address=data.service_address.strip())
     db.add(booking);db.commit();db.refresh(booking)
-    return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name}
+    return {"id":booking.id,"booking_number":booking.booking_number,"status":booking.status,"starts_at":booking.starts_at,"ends_at":booking.ends_at,"service_name":row.name,"guest_access_token":guest_token}
+
+
+@router.get("/guest/bookings/{booking_id}")
+def guest_booking_status(booking_id:str,guest_token:str=Header(...,alias="X-Guest-Access-Token"),db:Session=Depends(get_db)):
+    booking=db.scalar(select(ServiceBooking).where(ServiceBooking.id==booking_id,ServiceBooking.customer_id.is_(None)))
+    if not booking or not booking.guest_access_token_hash or not booking.guest_access_expires_at: raise HTTPException(404,"Booking not found.")
+    expiry=booking.guest_access_expires_at
+    if expiry.tzinfo is None: expiry=expiry.replace(tzinfo=timezone.utc)
+    supplied=hashlib.sha256(guest_token.encode()).hexdigest()
+    if expiry<=datetime.now(timezone.utc) or not hmac.compare_digest(supplied,booking.guest_access_token_hash): raise HTTPException(404,"Booking not found.")
+    service=db.get(ServiceListing,booking.service_id)
+    return {"id":booking.id,"booking_number":booking.booking_number,"service_id":booking.service_id,"service_name":service.name if service else "Service","starts_at":booking.starts_at,"ends_at":booking.ends_at,"status":booking.status,"payment_status":booking.payment_status,"quoted_price":str(booking.quoted_price) if booking.quoted_price is not None else None,"currency":booking.currency,"customer_name":booking.guest_name,"service_address":booking.service_address,"customer_note":booking.customer_note}
+
 
 @router.get("/bookings")
 def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
@@ -386,8 +405,8 @@ def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),ten
         if not can_manage(db,user): raise HTTPException(403,"Booking access denied.")
         tenant=tenant_scope(db,user,tenant_slug)
         filters=[ServiceBooking.tenant_id==tenant.id]
-    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).join(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
-    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name,"customer_email":u.email,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
+    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).outerjoin(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
+    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name if u else b.guest_name,"customer_email":u.email if u else b.guest_email,"customer_phone":u.phone if u else b.guest_phone,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
 
 @router.patch("/bookings/{booking_id}")
 def update_booking(booking_id:str,payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
