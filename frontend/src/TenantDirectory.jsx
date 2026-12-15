@@ -8,6 +8,16 @@ import './menmozhi-marketplace.css';
 
 const image=productImageUrl;
 const empty={q:'',listing_type:'all',category:'',brand:'',village:'',city:'',state:'',country:'',pincode:'',min_price:'',max_price:'',availability:'',discount_only:false,virtual_tryon:false};
+const apiErrorMessage=(error,fallback='Unable to load marketplace listings.')=>{
+ const detail=error?.response?.data?.detail;
+ if(typeof detail==='string')return detail;
+ if(Array.isArray(detail)){
+  const messages=detail.map(item=>typeof item==='string'?item:(item?.msg||item?.message||'')).filter(Boolean);
+  return messages.join('; ')||fallback;
+ }
+ if(detail&&typeof detail==='object')return detail.message||detail.msg||fallback;
+ return fallback;
+};
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
 const stories=[
  {eyebrow:'ROOTED IN INDIA',title:'Local stories. Limitless possibilities.',text:'Discover the people, craft and businesses shaping the places we call home.',image:'/marketplace-assets/india-heritage-crafts.jpg'},
@@ -18,8 +28,26 @@ export default function TenantDirectory(){
  const token=useAuth(s=>s.token);
  const [data,setData]=useState({stores:[],featured_stores:[],products:[],services:[],categories:{products:[],services:[]},locations:[]});
  const [filters,setFilters]=useState(empty),[loading,setLoading]=useState(true),[error,setError]=useState(''),[page,setPage]=useState(1),[mobileFilters,setMobileFilters]=useState(false);
- useEffect(()=>{let active=true;api.get('/storefront/config').then(({data})=>{const slug=data?.tenant?.slug;if(active&&slug)window.location.replace('/shop/'+encodeURIComponent(slug))}).catch(()=>{});return()=>{active=false}},[]);
- useEffect(()=>{let active=true;setLoading(true);api.get('/marketplace/home-feed',{params:{...filters,page,page_size:24}}).then(({data})=>{if(active)setData(previous=>page===1?({...data}):({...data,products:[...(previous.products||[]),...(data.products||[])],services:[...(previous.services||[]),...(data.services||[])]}))}).catch(e=>{if(active)setError(e.response?.data?.detail||'Unable to load marketplace listings.')}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[filters,page]);
+ useEffect(()=>{
+  let active=true;
+  setLoading(true);
+  setError('');
+  const params=Object.fromEntries(
+   Object.entries({...filters,page,page_size:24})
+    .filter(([key,value])=>value!==''&&value!==null&&value!==undefined)
+  );
+  api.get('/marketplace/home-feed',{params})
+   .then(({data})=>{
+    if(active)setData(previous=>page===1?({...data}):({...data,products:[...(previous.products||[]),...(data.products||[])],services:[...(previous.services||[]),...(data.services||[])]}));
+   })
+   .catch(error=>{
+    if(active)setError(apiErrorMessage(error));
+   })
+   .finally(()=>{
+    if(active)setLoading(false);
+   });
+  return()=>{active=false};
+ },[filters,page]);
  const locations=data.locations||[];
  const options=key=>[...new Set(locations.map(x=>x[key]).filter(Boolean))].sort();
  const categories=filters.listing_type==='services'?(data.categories?.services||[]):(data.categories?.products||[]);
