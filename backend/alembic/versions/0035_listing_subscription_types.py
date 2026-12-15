@@ -22,10 +22,11 @@ def upgrade():
         sa.Column("gst_rate", sa.Numeric(5, 2), nullable=False, server_default="18.00"),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     )
+    seeded_at = datetime.now(timezone.utc)
     op.bulk_insert(sa.table("marketplace_listing_pricing",
         sa.column("listing_type", sa.String), sa.column("fee", sa.Numeric), sa.column("gst_rate", sa.Numeric), sa.column("updated_at", sa.DateTime(timezone=True))),
-        [{"listing_type":"products","fee":49,"gst_rate":18,"updated_at":datetime.now(timezone.utc)},
-         {"listing_type":"services","fee":99,"gst_rate":18,"updated_at":sa.func.now()}])
+        [{"listing_type":"products","fee":49,"gst_rate":18,"updated_at":seeded_at},
+         {"listing_type":"services","fee":99,"gst_rate":18,"updated_at":seeded_at}])
 
 
 def downgrade():
