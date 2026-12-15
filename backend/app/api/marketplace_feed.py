@@ -56,16 +56,31 @@ def marketplace_home_feed(
     category_filter = (category or "").strip().lower()
     brand_filter = (brand or "").strip().lower()
 
-    paid_listing = select(MarketplaceListingSubscription.id).where(
-        MarketplaceListingSubscription.tenant_id == Tenant.id,
-        MarketplaceListingSubscription.status == "active",
-    ).exists()
+    active_listing_types = (
+        select(MarketplaceListingSubscription.tenant_id, MarketplaceListingSubscription.listing_type)
+        .join(Tenant, Tenant.id == MarketplaceListingSubscription.tenant_id)
+        .where(
+            MarketplaceListingSubscription.status == "active",
+            Tenant.status == "active",
+            Tenant.deleted_at.is_(None),
+            Tenant.marketplace_visible.is_(True),
+        )
+    )
+    paid_by_tenant = {}
+    for tenant_id, kind in db.execute(active_listing_types).all():
+        paid_by_tenant.setdefault(tenant_id, set()).add(kind)
+
     tenants = db.scalars(
         select(Tenant).where(
             Tenant.status == "active",
             Tenant.deleted_at.is_(None),
             Tenant.marketplace_visible.is_(True),
-            or_(Tenant.marketplace_subscription_exempt.is_(True), paid_listing),
+            or_(
+                Tenant.marketplace_subscription_exempt.is_(True),
+                Tenant.id.in_(select(MarketplaceListingSubscription.tenant_id).where(
+                    MarketplaceListingSubscription.status == "active"
+                )),
+            ),
         ).order_by(Tenant.display_name.asc(), Tenant.id.asc())
     ).all()
 
@@ -104,7 +119,7 @@ def marketplace_home_feed(
         }
         stores.append(store)
 
-        if listing_type in ("all", "products"):
+        if listing_type in ("all", "products") and (tenant.marketplace_subscription_exempt or "products" in paid_by_tenant.get(tenant.id, set())):
             product_query = select(Product).where(
                 Product.is_archived.is_(False),
                 Product.is_published.is_(True),
@@ -180,7 +195,7 @@ def marketplace_home_feed(
                     "created_at": product.created_at,
                 })
 
-        if listing_type in ("all", "services"):
+        if listing_type in ("all", "services") and (tenant.marketplace_subscription_exempt or "services" in paid_by_tenant.get(tenant.id, set())):
             service_query = select(ServiceListing).where(
                 ServiceListing.tenant_id == tenant.id,
                 ServiceListing.status == "published",

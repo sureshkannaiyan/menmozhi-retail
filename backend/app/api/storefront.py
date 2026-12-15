@@ -987,13 +987,27 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
     listing_type = (listing_type or "all").strip().lower()
     if listing_type not in ("all", "products", "services"):
         raise HTTPException(400, "Invalid listing type.")
-    # A retailer must be explicitly curated AND have an active annual listing subscription.
-    paid_listing = select(MarketplaceListingSubscription.id).where(
-        MarketplaceListingSubscription.tenant_id == Tenant.id,
-        MarketplaceListingSubscription.status == "active",
-    ).exists()
+    # A retailer must be explicitly curated and exempt or subscribed for at least
+    # one listing category. Product and service visibility is checked independently below.
+    active_listing_types = (
+        select(MarketplaceListingSubscription.tenant_id, MarketplaceListingSubscription.listing_type)
+        .join(Tenant, Tenant.id == MarketplaceListingSubscription.tenant_id)
+        .where(
+            MarketplaceListingSubscription.status == "active",
+            Tenant.status == "active",
+            Tenant.deleted_at.is_(None),
+            Tenant.marketplace_visible.is_(True),
+        )
+    )
+    paid_by_tenant = {}
+    for tenant_id, kind in db.execute(active_listing_types).all():
+        paid_by_tenant.setdefault(tenant_id, set()).add(kind)
+
     tenants = db.scalars(select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None),
-        Tenant.marketplace_visible.is_(True), paid_listing)
+        Tenant.marketplace_visible.is_(True),
+        or_(Tenant.marketplace_subscription_exempt.is_(True),
+            Tenant.id.in_(select(MarketplaceListingSubscription.tenant_id).where(
+                MarketplaceListingSubscription.status == "active"))))
         .order_by(Tenant.marketplace_featured.desc(), Tenant.display_name)).all()
     intent = understand_marketplace_query((q or "").strip()) if q else {"terms": [], "category": None, "brand": None, "village": None, "city": None, "state": None, "country": None, "pincode": None}
     tokens = intent["terms"]
@@ -1030,7 +1044,7 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
             "primary_color": branding.get("primary_color") or "#2456a6",
             "featured": bool(tenant.marketplace_featured), "location": location,
             "tagline": profile.get("tagline") or ""})
-        if listing_type in ("all", "products"):
+        if listing_type in ("all", "products") and (tenant.marketplace_subscription_exempt or "products" in paid_by_tenant.get(tenant.id, set())):
             rows = db.scalars(select(Product).where(storefront_product_tenant_scope(tenant.id, tenant.owner_user_id),
                 Product.is_archived.is_(False), Product.is_published.is_(True), Product.status == "approved")
                 .order_by(Product.created_at.desc()).limit(100)).all()
@@ -1050,7 +1064,7 @@ def public_marketplace(request: Request, q: str | None = None, listing_type: str
                     "currency": product.currency or "INR", "image_url": image_row.image_url if image_row else None,
                     "store": {"name": tenant.display_name, "slug": tenant.slug}, "location": location,
                     "tryon_available": bool(product.vto_eligible and vto_category_allowed(cat))})
-        if listing_type in ("all", "services"):
+        if listing_type in ("all", "services") and (tenant.marketplace_subscription_exempt or "services" in paid_by_tenant.get(tenant.id, set())):
             services = db.scalars(select(ServiceListing).where(ServiceListing.tenant_id == tenant.id,
                 ServiceListing.status == "published").order_by(ServiceListing.created_at.desc()).limit(100)).all()
             for service in services:
