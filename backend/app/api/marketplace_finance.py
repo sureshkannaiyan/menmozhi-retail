@@ -41,6 +41,15 @@ def _profile(db: Session, tenant_id: str):
     return row
 
 
+def _saved_upi(row: MarketplaceSellerProfile):
+    if not row.bank_details_enc:
+        return ""
+    try:
+        return json.loads(_fernet().decrypt(row.bank_details_enc.encode()).decode()).get("upi_id", "")
+    except Exception:
+        return ""
+
+
 def _out(row: MarketplaceSellerProfile):
     return {
         "legal_name": row.legal_name,
@@ -52,6 +61,7 @@ def _out(row: MarketplaceSellerProfile):
         "bank_details_configured": bool(row.bank_details_enc),
         "bank_verified": bool(row.bank_verified),
         "bank_account_type": row.bank_account_type,
+        "upi_id": _saved_upi(row),
         "office_address": row.office_address or {},
     }
 
@@ -104,13 +114,20 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         row.office_address = {key: str(value).strip() for key, value in office.items() if key in (*required_address, "address_line_2")}
 
     bank_keys = ("bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name")
-    supplied = any(key in data for key in bank_keys)
+    supplied = any(key in data for key in bank_keys) or "upi_id" in data
     if supplied:
-        holder = str(data.get("bank_account_holder") or "").strip()
-        account = re.sub(r"\s+", "", str(data.get("bank_account_number") or ""))
-        ifsc = str(data.get("bank_ifsc") or "").strip().upper()
-        bank_name = str(data.get("bank_name") or "").strip()
-        account_type = str(data.get("bank_account_type") or row.bank_account_type or "").strip().lower()
+        saved = {}
+        if row.bank_details_enc:
+            try:
+                saved = json.loads(_fernet().decrypt(row.bank_details_enc.encode()).decode())
+            except Exception:
+                saved = {}
+        holder = str(data.get("bank_account_holder") or saved.get("account_holder") or "").strip()
+        account = re.sub(r"\s+", "", str(data.get("bank_account_number") or saved.get("account_number") or ""))
+        ifsc = str(data.get("bank_ifsc") or saved.get("ifsc") or "").strip().upper()
+        bank_name = str(data.get("bank_name") or saved.get("bank_name") or "").strip()
+        upi_id = str(data.get("upi_id") if "upi_id" in data else saved.get("upi_id") or "").strip().lower()
+        account_type = str(data.get("bank_account_type") or row.bank_account_type or saved.get("account_type") or "").strip().lower()
         if account_type not in ("savings", "current"):
             raise HTTPException(400, "Choose Savings or Current account type.")
         if account_type == "current" and (not gst_registered or not gstin):
