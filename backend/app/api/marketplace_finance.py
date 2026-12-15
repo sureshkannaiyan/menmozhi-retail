@@ -136,8 +136,11 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
             raise HTTPException(400, "Enter the account holder, bank name and a valid 8–18 digit account number.")
         if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", ifsc):
             raise HTTPException(400, "Enter a valid IFSC code.")
+        if upi_id and not re.fullmatch(r"[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}", upi_id):
+            raise HTTPException(400, "Enter a valid UPI ID.")
         encrypted = _fernet().encrypt(json.dumps({
-            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name, "account_type": account_type, "upi_id": str(data.get("upi_id") or "").strip().lower(),
+            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name,
+            "account_type": account_type, "upi_id": upi_id,
         }, separators=(",", ":")).encode()).decode()
         row.bank_details_enc = encrypted
         row.bank_account_last4 = account[-4:]
