@@ -278,17 +278,17 @@ def ensure_invoice(db, order):
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
 def effective_product_tenant_id(db, product):
- # Older marketplace rows may still have retailer_id populated while tenant_id
- # was left NULL by an earlier import. Resolve only through the retailer owner
- # relationship; never infer ownership from the shopper's requested tenant.
+ # Resolve product ownership against the retailer owner relationship. Older
+ # imports can carry a stale tenant_id while retailer_id still identifies the
+ # current tenant owner; prefer that authoritative owner mapping when present.
  if not product:
   return None
- if product.tenant_id:
-  return product.tenant_id
  if db is not None and product.retailer_id:
-  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id, Tenant.deleted_at.is_(None)))
   if owner_tenant:
    return owner_tenant
+ if product.tenant_id:
+  return product.tenant_id
  return None
 
 
