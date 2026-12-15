@@ -900,6 +900,26 @@ async def tryon_credit_webhook(request:Request,db:Session=Depends(get_db),signat
         "output_images_balance":wallet.output_images_balance}
 
 
+@router.get("/admin/quota")
+def get_tryon_quota(user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    cfg=quota_config(db)
+    return {"daily_limit":int(cfg.daily_limit),"enabled":bool(cfg.enabled)}
+
+
+@router.put("/admin/quota")
+def update_tryon_quota(payload:dict,user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    try:
+        daily_limit=int(payload.get("daily_limit",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Free Try-On allowance must be a whole number")
+    if daily_limit<0 or daily_limit>1000:
+        raise HTTPException(400,"Free Try-On allowance must be between 0 and 1,000 per customer per day")
+    cfg=quota_config(db)
+    cfg.daily_limit=daily_limit
+    db.commit()
+    return {"saved":True,"daily_limit":int(cfg.daily_limit),"enabled":bool(cfg.enabled)}
+
+
 @router.get("/admin/credits/defaults")
 def get_ai_credit_defaults(user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
     row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=="ai_credit_defaults"))
