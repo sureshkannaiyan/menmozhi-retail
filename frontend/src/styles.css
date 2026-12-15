@@ -3337,3 +3337,36 @@ body { overflow-x: hidden; }
 .mm-dashboard-purchase-actions{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:4px}.mm-dashboard-purchase-actions button{min-width:0;display:flex;align-items:center;justify-content:center;gap:5px;padding:9px 6px;border:1px solid #123d60;border-radius:9px;background:#0b2d4c;color:#fff;font-size:10px;font-weight:800}.mm-dashboard-purchase-actions button:last-child{background:linear-gradient(110deg,#b88b36,#e0bd69);border-color:#c49a49;color:#142c46}.mm-dashboard-purchase-actions button:disabled{opacity:.45;cursor:not-allowed}
 .mm-hero-cta-row{display:flex;flex-wrap:wrap;gap:10px;margin-top:20px}.mm-hero-cta-row a{display:inline-flex;align-items:center;gap:8px;text-decoration:none}.mm-hero-shortcuts>div{display:flex;align-items:center;gap:9px}.mm-hero-shortcuts svg{color:#d9b45d;flex:0 0 auto}.mm-hero-shortcuts span{font-size:11px;font-weight:750;line-height:1.25}
 @media(max-width:600px){.mm-dashboard-purchase-actions{grid-template-columns:1fr}.mm-dashboard-purchase-actions button{min-height:38px;font-size:10px}.mm-hero-cta-row{gap:8px}.mm-hero-cta-row a{font-size:11px}}
+
+
+/* Customer account has no workspace navigation; keep its dashboard full width. */
+.app-shell.customer-shell .sidebar,
+.app-shell.customer-shell .mobile-nav-backdrop,
+.app-shell.customer-shell .mobile-menu-toggle { display:none !important; }
+.app-shell.customer-shell .main-area { margin-left:0 !important; width:100% !important; }
+
+/* Compact mobile Try-On workspace: keep capture actions visible in the first viewport. */
+@media (max-width: 575px) {
+  .tryon-pro { padding: 10px 10px calc(18px + env(safe-area-inset-bottom)) !important; }
+  .tryon-pro-header { margin-bottom: 9px !important; gap: 8px !important; }
+  .tryon-pro-header h1 { font-size: 22px !important; }
+  .tryon-credit-pill { padding: 7px 10px !important; }
+  .tryon-pro-grid { display:flex !important; flex-direction:column !important; gap:9px !important; }
+  .tryon-pro-main, .tryon-pro-side { width:100% !important; }
+  .tryon-pro-main form { gap:8px !important; }
+  .tryon-pro-card { padding:10px !important; border-radius:13px !important; }
+  .tryon-section-head { margin-bottom:8px !important; }
+  .tryon-section-head p { display:none !important; }
+  .tryon-field { margin-top:8px !important; gap:4px !important; }
+  .tryon-field select { height:40px !important; }
+  .tryon-capture-panel { padding:9px !important; gap:6px !important; }
+  .tryon-view-options { gap:5px !important; }
+  .tryon-view-options label { padding:7px 5px !important; font-size:11px !important; }
+  .tryon-camera-box { padding:8px !important; }
+  .tryon-camera-box video { max-height:clamp(130px, 25dvh, 220px) !important; margin:6px 0 !important; }
+  .tryon-capture-panel .tryon-capture-btn,
+  .tryon-capture-panel .tryon-secondary-btn { min-height:38px !important; padding:0 8px !important; font-size:11px !important; }
+  .tryon-submit-btn, .tryon-primary-btn { min-height:46px !important; }
+  .tryon-pro-side { order:5 !important; }
+  .tryon-pro-side .tryon-pro-card { margin-top:2px !important; }
+}
