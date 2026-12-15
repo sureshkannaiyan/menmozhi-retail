@@ -129,7 +129,7 @@ export default function Storefront({tenantSlug=null}){
   }catch{setSelected(p)}
  }
  useEffect(()=>{const id=sharedProductId.current;if(!id)return;sharedProductId.current='';api.get('/storefront/products/'+encodeURIComponent(id),{params:storefrontParams}).then(r=>openProduct(r.data)).catch(()=>setNotice('This shared product is no longer available.'))},[tenantSlug]);
- function addCart(p,n=qty,confirmed=false){if(Number(n)>5&&!confirmed&&confirmedQuantity!==Number(n)){setQuantityConfirm({quantity:Number(n),product:p,action:'add'});return}const variant=selected?.id===p.id?selectedVariant:null;if(token){api.post('/commerce/cart/items',{product_id:p.id,variant_id:variant?.id||null,quantity:n,tenant_slug:tenantSlug}).catch(e=>setNotice(e.response?.data?.detail||'Unable to sync cart'));}setCart(old=>{const key=`${p.id}:${variant?.id||'base'}`;const found=old.find(x=>x.key===key);return found?old.map(x=>x.key===key?{...x,quantity:x.quantity+n}:x):[...old,{key,id:p.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:p.name,sku:variant?.sku||p.sku,price:variant?.selling_price||p.selling_price,image:variant?.image_url||p.images?.[0]?.image_url||'',quantity:n}]});setNotice(`${p.name} added to cart`);closeProductDetails()}
+ function addCart(p,n=qty,confirmed=false){if(Number(n)>5&&!confirmed&&confirmedQuantity!==Number(n)){setQuantityConfirm({quantity:Number(n),product:p,action:'add'});return}const variant=selected?.id===p.id?selectedVariant:null;setCart(old=>{const key=`${p.id}:${variant?.id||'base'}`;const found=old.find(x=>x.key===key);const next=found?old.map(x=>x.key===key?{...x,quantity:x.quantity+n}:x):[...old,{key,id:p.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:p.name,sku:variant?.sku||p.sku,price:variant?.selling_price||p.selling_price,image:variant?.image_url||p.images?.[0]?.image_url||'',quantity:n}];localStorage.setItem(cartStorageKey,JSON.stringify(next));return next});setNotice(`${p.name} added to cart`);closeProductDetails()}
  function toggleWish(p){if(token){api.post(`/commerce/wishlist/${p.id}`,{tenant_slug:tenantSlug}).then(({data})=>setWishlist(old=>data.saved?[...old,p.id]:old.filter(x=>x!==p.id))).catch(()=>setNotice('Please sign in to sync your wishlist.'));return;}setWishlist(old=>old.includes(p.id)?old.filter(x=>x!==p.id):[...old,p.id])}
  function buyNow(p,n=1,confirmed=false){
   const hasOptions=p.variants?.some(v=>v.attributes?.color||v.attributes?.color_label||v.attributes?.size||v.attributes?.size_label);
@@ -142,7 +142,6 @@ export default function Storefront({tenantSlug=null}){
   const next=existing?current.map(x=>x.key===line.key?{...x,quantity:x.quantity+n}:x):[...current,line];
   localStorage.setItem(cartStorageKey,JSON.stringify(next));
   setCart(next);
-  if(token)api.post('/commerce/cart/items',{product_id:p.id,variant_id:variant?.id||null,quantity:n,tenant_slug:tenantSlug}).catch(()=>{});
   window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'');
  }
  const featured=products.slice(0,4);

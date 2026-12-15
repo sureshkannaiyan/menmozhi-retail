@@ -26,9 +26,9 @@ export default function MarketplaceDashboard(){
   {loading?<div className="text-muted py-3"><RefreshCw size={16} className="spin me-2"/>Loading marketplace listings…</div>:<>
    <div className="d-flex align-items-center justify-content-between mb-2"><h5 className="mb-0"><ShoppingBag size={17} className="me-2"/>Latest products</h5><small className="text-muted">{data.counts?.products||0} available</small></div>
    <div className="row g-3 mb-4">
-    {products.map(item=><div className="col-6 col-md-4 col-xl-3" key={item.id}><a href={'/shop/'+encodeURIComponent(item.store.slug)+'?product_id='+encodeURIComponent(item.id)} className="text-decoration-none text-reset h-100 d-block border rounded-3 overflow-hidden">
-     <div style={{height:150,background:'#f3ecdf',display:'grid',placeItems:'center'}}>{item.image_url?<img src={productImageUrl(item.image_url)} alt={item.name} style={{width:'100%',height:'100%',objectFit:'contain'}}/>:<Store size={30} className="text-muted"/>}</div>
-     <div className="p-2"><b className="d-block text-truncate">{item.name}</b><strong>{money(item.price,item.currency)}</strong><small className={item.in_stock?"d-block text-success":"d-block text-danger"}>{item.in_stock?`Available in store · ${item.available_stock}`:"Not available in this retailer store"}</small></div>
+    {products.map(item=><div className="col-6 col-md-4 col-xl-3" key={item.id}><a href={'/shop/'+encodeURIComponent(item.store.slug)+'?product_id='+encodeURIComponent(item.id)} className="text-decoration-none text-reset h-100 d-block border rounded-4 overflow-hidden shadow-sm mm-retailer-product-tile">
+     <div style={{height:190,background:'#f5f2ec',display:'grid',placeItems:'center',padding:12}}>{item.image_url?<img src={productImageUrl(item.image_url)} alt={item.name} style={{width:'100%',height:'100%',objectFit:'contain',objectPosition:'center'}}/>:<Store size={30} className="text-muted"/>}</div>
+     <div className="p-3"><b className="d-block text-truncate mb-1">{item.name}</b><strong className="d-block mb-2">{money(item.price,item.currency)}</strong><small className={item.in_stock?"d-block text-success":"d-block text-danger"}>{item.in_stock?`Available · ${item.available_stock} in stock`:"Currently unavailable"}</small></div>
     </a></div>)}
     {!products.length&&<div className="col-12"><p className="text-muted mb-0">No products are currently available.</p></div>}
    </div>

@@ -277,11 +277,27 @@ def ensure_invoice(db, order):
  SimpleDocTemplate(str(path),pagesize=A4,rightMargin=15*mm,leftMargin=15*mm,topMargin=15*mm,bottomMargin=15*mm).build(story)
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
-def cart_items_for_tenant(cart_rows,products_by_id,tenant_id):
+def effective_product_tenant_id(db, product):
+ # Older marketplace rows may still have retailer_id populated while tenant_id
+ # was left NULL by an earlier import. Resolve only through the retailer owner
+ # relationship; never infer ownership from the shopper's requested tenant.
+ if not product:
+  return None
+ if product.tenant_id:
+  return product.tenant_id
+ if db is not None and product.retailer_id:
+  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+  if owner_tenant:
+   return owner_tenant
+ return None
+
+
+def cart_items_for_tenant(cart_rows,products_by_id,tenant_id,db=None):
  selected=[]
  for row in cart_rows:
   product=products_by_id.get(row.product_id)
-  if not product or product.tenant_id!=tenant_id:
+  product_tenant_id=effective_product_tenant_id(db,product) if db is not None else getattr(product,'tenant_id',None)
+  if not product or product_tenant_id!=tenant_id:
    continue
   if row.tenant_id not in (None,tenant_id):
    raise HTTPException(409,'Cart ownership does not match the selected retailer store.')
@@ -300,8 +316,8 @@ def get_cart(db,user_id,tenant_id=None):
   v=db.get(ProductVariant,row.variant_id) if row.variant_id else None
   if not p or not p.is_published or p.status!='approved' or p.is_archived:
    continue
-  if row.tenant_id is None and p.tenant_id:
-   row.tenant_id=p.tenant_id
+  if row.tenant_id is None and effective_product_tenant_id(db,p):
+   row.tenant_id=effective_product_tenant_id(db,p)
   if tenant_id and row.tenant_id != tenant_id:
    continue
   if row.variant_id and (not v or not v.is_active):
@@ -452,10 +468,11 @@ def cart_add(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  pid=data.get('product_id'); vid=data.get('variant_id'); qty=int(data.get('quantity',1))
  if qty<1 or qty>50: raise HTTPException(400,'Quantity must be between 1 and 50')
  p=db.scalar(select(Product).where(Product.id==pid,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)))
- if not p or not p.tenant_id: raise HTTPException(404,'Product is not available in a retailer store')
+ if not p: raise HTTPException(404,'Product is not available in a retailer store')
+ product_tenant_id=effective_product_tenant_id(db,p)
  tenant_slug=str(data.get('tenant_slug') or '').strip() or None
- tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else db.get(Tenant,p.tenant_id)
- if not tenant or tenant.id!=p.tenant_id or tenant.status!='active': raise HTTPException(404,'Product is not available in this store')
+ tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else (db.get(Tenant,product_tenant_id) if product_tenant_id else None)
+ if not tenant or (product_tenant_id and tenant.id!=product_tenant_id) or (not product_tenant_id and p.retailer_id!=tenant.owner_user_id) or tenant.status!='active': raise HTTPException(404,'Product is not available in this store')
  if vid and not db.scalar(select(ProductVariant).where(ProductVariant.id==vid,ProductVariant.product_id==pid,ProductVariant.tenant_id==tenant.id,ProductVariant.is_active.is_(True))): raise HTTPException(400,'Invalid product variant')
  row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id,ShoppingCartItem.tenant_id==tenant.id,ShoppingCartItem.product_id==pid,ShoppingCartItem.variant_id==vid))
  if row:
@@ -577,7 +594,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  if any(not p or p.is_archived for p in all_products.values()): raise HTTPException(409,'A cart product is no longer available')
  requested_slug=str(data.get('tenant_slug') or '').strip() or None
  requested_tenant=resolve_public_tenant(db,requested_slug) if requested_slug else None
- product_tenant_ids={p.tenant_id for p in all_products.values() if p and p.tenant_id}
+ product_tenant_ids={effective_product_tenant_id(db,p) for p in all_products.values() if p and effective_product_tenant_id(db,p)}
  if requested_tenant:
   tenant_id=requested_tenant.id
  else:
@@ -590,7 +607,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  if not tenant or tenant.status!='active': raise HTTPException(404,'Retailer store is unavailable.')
  if tenant.id not in product_tenant_ids:
   raise HTTPException(409,'Your cart has no products from the selected retailer store.')
- cart=cart_items_for_tenant(all_cart,all_products,tenant.id)
+ cart=cart_items_for_tenant(all_cart,all_products,tenant.id,db=db)
  cart_products={ci.product_id:all_products[ci.product_id] for ci in cart}
  seller_id=tenant.owner_user_id
  seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==tenant.id))
@@ -609,7 +626,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
   p=db.scalar(select(Product).where(Product.id==ci.product_id,Product.is_published.is_(True),Product.status=='approved',Product.is_archived.is_(False)).with_for_update())
   v=db.get(ProductVariant,ci.variant_id) if ci.variant_id else None
   if not p or (ci.variant_id and (not v or v.product_id!=p.id or not v.is_active)): raise HTTPException(409,'A cart product or variant is no longer available')
-  if p.tenant_id != tenant.id: raise HTTPException(409,'Cart products must belong to this retailer store')
+  if effective_product_tenant_id(db,p) != tenant.id: raise HTTPException(409,'Cart products must belong to this retailer store')
   if method=='cod' and not cod_is_available(commerce,p): raise HTTPException(400,f'Cash on Delivery is not available for {p.name}')
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
   try:
