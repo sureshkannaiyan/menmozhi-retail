@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0030_marketplace_subscription_exemption"
+revision = "0030_marketplace_sub_exempt"
 down_revision = "0029_marketplace_billing"
 branch_labels = None
 depends_on = None
