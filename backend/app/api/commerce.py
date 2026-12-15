@@ -285,18 +285,18 @@ def effective_product_tenant_id(db, product):
   return None
  if product.tenant_id:
   return product.tenant_id
- if product.retailer_id:
+ if db is not None and product.retailer_id:
   owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
   if owner_tenant:
    return owner_tenant
  return None
 
 
-def cart_items_for_tenant(db,cart_rows,products_by_id,tenant_id):
+def cart_items_for_tenant(cart_rows,products_by_id,tenant_id,db=None):
  selected=[]
  for row in cart_rows:
   product=products_by_id.get(row.product_id)
-  product_tenant_id=effective_product_tenant_id(db,product)
+  product_tenant_id=effective_product_tenant_id(db,product) if db is not None else getattr(product,'tenant_id',None)
   if not product or product_tenant_id!=tenant_id:
    continue
   if row.tenant_id not in (None,tenant_id):
@@ -607,7 +607,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  if not tenant or tenant.status!='active': raise HTTPException(404,'Retailer store is unavailable.')
  if tenant.id not in product_tenant_ids:
   raise HTTPException(409,'Your cart has no products from the selected retailer store.')
- cart=cart_items_for_tenant(db,all_cart,all_products,tenant.id)
+ cart=cart_items_for_tenant(all_cart,all_products,tenant.id,db=db)
  cart_products={ci.product_id:all_products[ci.product_id] for ci in cart}
  seller_id=tenant.owner_user_id
  seller_profile=db.scalar(select(MarketplaceSellerProfile).where(MarketplaceSellerProfile.tenant_id==tenant.id))
