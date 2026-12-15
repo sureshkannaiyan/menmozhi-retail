@@ -185,3 +185,23 @@ body{background:var(--mm-ivory)!important;color:var(--mm-ink)!important}
 @media(max-width:1000px){.mm-hero-collage{min-height:360px}.mm-hero-side-label{right:-4px}.mm-hero-photo-tile{width:90px;height:88px}.mm-tile-food{width:76px;height:72px}.mm-customer-quicklinks{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:760px){.mm-hero-collage{min-height:320px;width:100%;max-width:540px;margin:0 auto}.mm-hero-collage .mm-hero-main-photo{inset:2% 9% 8% 8%;width:82%;height:85%;border-radius:28% 28% 18px 18px}.mm-hero-photo-tile{width:82px;height:78px;border-width:4px}.mm-tile-food{width:68px;height:65px}.mm-hero-side-label{right:0;top:32%;padding:9px;gap:7px}.mm-hero-side-label span{font-size:9px}.mm-hero-side-label svg{width:14px;height:14px}.mm-customer-welcome{padding:19px!important}.mm-customer-quicklinks{gap:9px}.mm-customer-quicklinks a{min-height:112px;padding:13px}.mm-customer-quicklinks b{font-size:12px}}
 @media(max-width:420px){.mm-hero-collage{min-height:270px}.mm-hero-photo-tile{width:66px;height:64px}.mm-tile-food{width:55px;height:52px}.mm-hero-side-label{right:-2px;top:30%;padding:7px}.mm-hero-side-label span{font-size:8px;gap:5px}.mm-hero-side-label svg{width:12px;height:12px}.mm-customer-quicklinks{grid-template-columns:repeat(2,minmax(0,1fr))}.mm-customer-quicklinks a>svg{width:17px;height:17px}}
+
+/* Marketplace discovery now follows the hero/category navigation, matching the reference hierarchy. */
+.mm-category-strip{align-items:flex-start;flex-wrap:wrap}
+.mm-category-pills{flex:1;min-width:0;justify-content:flex-end}
+.mm-category-pills button{transition:background .18s ease,border-color .18s ease,transform .18s ease;white-space:nowrap}
+.mm-category-pills button:hover{transform:translateY(-1px);border-color:#c79a43}
+.mm-category-pills button.active{background:#102f50;border-color:#102f50;color:#fff}
+.mm-market-content{scroll-margin-top:84px}
+.mm-listing-section{scroll-margin-top:92px}
+.mm-hero{grid-template-columns:minmax(0,1.08fr) minmax(280px,.92fr) 132px}
+.mm-hero-copy{min-width:0}
+.mm-hero-image{min-width:0}
+.mm-card-actions button{min-height:34px;justify-content:center}
+.mm-product-card{display:flex;flex-direction:column}
+.mm-card-body{display:flex;flex:1;flex-direction:column;align-items:stretch}
+.mm-card-actions{margin-top:auto;padding-top:10px}
+@media(max-width:1100px){.mm-hero{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.mm-hero-collage{min-height:360px}.mm-category-strip{align-items:flex-start}.mm-category-pills{justify-content:flex-start}}
+@media(max-width:760px){.mm-category-strip{margin:0;padding:15px 16px;border-radius:0 0 14px 14px}.mm-category-pills{display:flex;flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;max-width:100%;padding:2px 1px 8px;scrollbar-width:thin}.mm-category-pills button{flex:0 0 auto}.mm-market-content{padding-top:28px}.mm-results-top{scroll-margin-top:82px}.mm-hero-collage{overflow:hidden!important}.mm-hero-collage .mm-hero-main-photo{max-width:100%}.mm-hero-side-label{right:3px}}
+@media(max-width:480px){.mm-category-label b{font-size:17px}.mm-category-pills button{padding:9px 12px;font-size:11px}.mm-card-actions{gap:5px}.mm-card-actions button{flex:1 1 auto;min-width:0}.mm-card-actions .mm-tryon-action{flex-basis:100%}}
+@media(orientation:landscape) and (max-height:520px) and (max-width:900px){.mm-header{position:sticky;top:0}.mm-hero{padding-top:22px;padding-bottom:22px}.mm-hero-collage{min-height:240px}.mm-hero-collage .mm-hero-main-photo{height:88%}.mm-hero-photo-tile{width:62px;height:60px}.mm-hero-side-label{top:28%;gap:5px;padding:7px}}
