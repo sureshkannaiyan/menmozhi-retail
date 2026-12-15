@@ -13,7 +13,10 @@ export default function BillingWorkspace(){
  const [platformCredentials,setPlatformCredentials]=useState({key_id:'',key_secret:'',webhook_secret:'',mode:'test',api_base_url:'https://api.razorpay.com'});
  const [imagePricing,setImagePricing]=useState({model:'gpt-image-2.6-sunburst',input_image_price:'1.30',output_image_price:'5.00',gst_rate:'0.18'});
  const [initialCredits,setInitialCredits]=useState({initial_input_images:0,initial_output_images:0});
- const [subscription,setSubscription]=useState({opted_in:false,status:'not_subscribed',monthly_fee:'499.00'});\n const [listingPricing,setListingPricing]=useState({products:{fee:'49',gst_rate:'18',total_amount:'57.82'},services:{fee:'99',gst_rate:'18',total_amount:'116.82'}});\n const [listingSubscriptions,setListingSubscriptions]=useState({products:null,services:null});\n const [listingBusy,setListingBusy]=useState('');
+ const [subscription,setSubscription]=useState({opted_in:false,status:'not_subscribed',monthly_fee:'499.00'});
+  const [listingPricing,setListingPricing]=useState({products:{fee:'49',gst_rate:'18',total_amount:'57.82'},services:{fee:'99',gst_rate:'18',total_amount:'116.82'}});
+  const [listingSubscriptions,setListingSubscriptions]=useState({products:null,services:null});
+  const [listingBusy,setListingBusy]=useState('');
  const [newPackage,setNewPackage]=useState({code:'',name:'',credits:'',price:''});
  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState('');
  const money=n=>'₹'+Number(n||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
