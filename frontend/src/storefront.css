@@ -973,3 +973,11 @@
     max-height: 560px !important;
   }
 }
+
+/* Ensure mobile quick actions remain tappable above the browser safe area. */
+@media(max-width:760px),(orientation:portrait) and (max-width:900px){
+ .mobile-detail-actions{z-index:120!important;pointer-events:auto!important;isolation:isolate!important;touch-action:manipulation!important}
+ .mobile-detail-actions button{pointer-events:auto!important;touch-action:manipulation!important;cursor:pointer!important}
+ .shop-detail .detail-info button,.shop-detail .detail-gallery button{pointer-events:auto!important;touch-action:manipulation!important}
+ .shop-detail{padding-bottom:calc(112px + env(safe-area-inset-bottom))!important}
+}
