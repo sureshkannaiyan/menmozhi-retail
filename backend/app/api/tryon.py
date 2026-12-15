@@ -15,7 +15,6 @@ from app.core.database import get_db
 from app.core.config import settings
 from app.models import User, Role, Tenant, Category, TryOnGuestSession, TryOnCreditPurchase, Product, ProductVariant, TryOnJob, TryOnQuotaSetting, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, UserPrivacyConsent, AICreditWallet, AICreditTransaction, BusinessSetting, CommerceActivityEvent
 from app.api.deps import current_user, allow_roles, has_permission, bearer
-from app.api.commerce import effective_product_tenant_id
 from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
@@ -29,6 +28,16 @@ router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
+
+def effective_product_tenant_id(db, product):
+    if not product:
+        return None
+    if product.tenant_id:
+        return product.tenant_id
+    if product.retailer_id:
+        return db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+    return None
+
 
 def business_today():
     try:
@@ -189,10 +198,12 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
             raise HTTPException(404,"This product is not part of the selected retailer store")
     elif user.role.code in ("admin","end_user","staff","manager"):
         tenant=tenant_for_user(db,user)
-        if product.tenant_id!=tenant.id:
+        if effective_product_tenant_id(db,product)!=tenant.id:
             raise HTTPException(404,"This product is not part of your retailer store")
     if user.role.code not in ("customer","admin","end_user","staff","manager"):
         raise HTTPException(403,"This account cannot use product Virtual Try-On")
+    if not tenant:
+        tenant=db.get(Tenant,effective_product_tenant_id(db,product))
     feature=tenant_setting(db,tenant.id,"virtual_tryon",{}) if tenant else {}
     if not feature.get("enabled",False) or not feature.get("retailer_enabled",False):
         raise HTTPException(403,"Virtual Try-On is not enabled by this retailer.")
