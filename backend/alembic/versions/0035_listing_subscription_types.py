@@ -1,0 +1,36 @@
+"""Split marketplace listing subscriptions by products and services; configure fees."""
+from alembic import op
+import sqlalchemy as sa
+
+revision = "0035_listing_subscription_types"
+down_revision = "0034_guest_checkout"
+branch_labels = None
+depends_on = None
+
+
+def upgrade():
+    op.drop_index("ix_marketplace_listing_subscriptions_tenant_id", table_name="marketplace_listing_subscriptions")
+    op.add_column("marketplace_listing_subscriptions", sa.Column("listing_type", sa.String(20), nullable=False, server_default="services"))
+    op.create_index("ix_marketplace_listing_subscriptions_tenant_id", "marketplace_listing_subscriptions", ["tenant_id"], unique=False)
+    op.create_index("ix_marketplace_listing_subscriptions_listing_type", "marketplace_listing_subscriptions", ["listing_type"], unique=False)
+    op.create_unique_constraint("uq_marketplace_listing_tenant_type", "marketplace_listing_subscriptions", ["tenant_id", "listing_type"])
+    op.create_table(
+        "marketplace_listing_pricing",
+        sa.Column("listing_type", sa.String(20), primary_key=True),
+        sa.Column("fee", sa.Numeric(12, 2), nullable=False),
+        sa.Column("gst_rate", sa.Numeric(5, 2), nullable=False, server_default="18.00"),
+        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+    )
+    op.bulk_insert(sa.table("marketplace_listing_pricing",
+        sa.column("listing_type", sa.String), sa.column("fee", sa.Numeric), sa.column("gst_rate", sa.Numeric), sa.column("updated_at", sa.DateTime(timezone=True))),
+        [{"listing_type":"products","fee":49,"gst_rate":18,"updated_at":sa.func.now()},
+         {"listing_type":"services","fee":99,"gst_rate":18,"updated_at":sa.func.now()}])
+
+
+def downgrade():
+    op.drop_table("marketplace_listing_pricing")
+    op.drop_constraint("uq_marketplace_listing_tenant_type", "marketplace_listing_subscriptions", type_="unique")
+    op.drop_index("ix_marketplace_listing_subscriptions_listing_type", table_name="marketplace_listing_subscriptions")
+    op.drop_index("ix_marketplace_listing_subscriptions_tenant_id", table_name="marketplace_listing_subscriptions")
+    op.drop_column("marketplace_listing_subscriptions", "listing_type")
+    op.create_index("ix_marketplace_listing_subscriptions_tenant_id", "marketplace_listing_subscriptions", ["tenant_id"], unique=True)
