@@ -69,7 +69,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
     allowed = {"legal_name", "gst_registered", "gstin", "state", "country",
-        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "bank_account_type", "office_address", "clear_bank_details"}
+        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "bank_account_type", "upi_id", "office_address", "clear_bank_details"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported seller profile field.")
     row = _profile(db, tenant.id)
@@ -120,7 +120,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", ifsc):
             raise HTTPException(400, "Enter a valid IFSC code.")
         encrypted = _fernet().encrypt(json.dumps({
-            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name, "account_type": account_type,
+            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name, "account_type": account_type, "upi_id": str(data.get("upi_id") or "").strip().lower(),
         }, separators=(",", ":")).encode()).decode()
         row.bank_details_enc = encrypted
         row.bank_account_last4 = account[-4:]
@@ -136,7 +136,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         resource_type="marketplace_seller_profile", resource_id=row.id,
         after_data={"tenant_id": tenant.id, "gst_registered": row.gst_registered,
             "gstin_present": bool(row.gstin), "bank_details_configured": bool(row.bank_details_enc),
-            "bank_details_changed": supplied or bool(data.get("clear_bank_details"))},
+            "bank_details_changed": supplied or ("upi_id" in data) or bool(data.get("clear_bank_details"))},
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
