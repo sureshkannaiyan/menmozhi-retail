@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import User, Tenant, Category
 from app.models.services import ServiceListing, ServiceBooking
+from app.models.service_reviews import ServiceReview
 from app.api.deps import current_user, optional_current_user, has_permission
 from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting, save_tenant_setting
 from app.core.storage import PRODUCT_UPLOADS
@@ -407,8 +408,8 @@ def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),ten
         tenant=tenant_scope(db,user,tenant_slug)
         filters=[ServiceBooking.tenant_id==tenant.id]
     filters.append(ServiceBooking.status!="deleted")
-    rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).outerjoin(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
-    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name if u else b.guest_name,"customer_email":u.email if u else b.guest_email,"customer_phone":u.phone if u else b.guest_phone,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
+    rows=db.execute(select(ServiceBooking,ServiceListing,User,ServiceReview).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).outerjoin(User,User.id==ServiceBooking.customer_id).outerjoin(ServiceReview,ServiceReview.booking_id==ServiceBooking.id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
+    return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name if u else b.guest_name,"customer_email":u.email if u else b.guest_email,"customer_phone":u.phone if u else b.guest_phone,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address,"review":({"id":review.id,"rating":review.rating,"comment":review.comment,"is_visible":review.is_visible,"is_reported":review.is_reported,"created_at":review.created_at.isoformat()} if review else None)} for b,s,u,review in rows]}
 
 @router.patch("/bookings/{booking_id}")
 def update_booking(booking_id:str,payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):

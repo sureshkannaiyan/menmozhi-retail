@@ -166,3 +166,22 @@ body{background:var(--mm-ivory)!important;color:var(--mm-ink)!important}
  .mm-benefits-section article:first-child{padding-left:10px}
 }
 @media(prefers-reduced-motion:reduce){.mm-ecosystem-card img{transition:none}}
+
+/* Reference-inspired premium hero collage and customer-first workspace. */
+.mm-hero-collage{position:relative;min-height:430px;isolation:isolate;overflow:visible!important;background:transparent!important}
+.mm-hero-collage .mm-hero-main-photo{position:absolute;inset:2% 7% 7% 4%;width:88%;height:88%;object-fit:cover;object-position:center 35%;border-radius:34% 34% 22px 22px;box-shadow:0 24px 55px #071d3440}
+.mm-hero-photo-tile{position:absolute;z-index:2;width:116px;height:112px;border:5px solid #fffaf1;border-radius:17px;overflow:hidden;box-shadow:0 12px 28px #071d3440;transform:rotate(-7deg)}
+.mm-hero-photo-tile img{width:100%;height:100%;object-fit:cover}
+.mm-tile-jewellery{top:7%;right:0;transform:rotate(8deg)}.mm-tile-home{right:0;bottom:13%;transform:rotate(-5deg)}.mm-tile-services{left:0;bottom:8%;transform:rotate(5deg)}.mm-tile-food{left:2%;top:5%;width:94px;height:88px;transform:rotate(-9deg)}
+.mm-hero-side-label{position:absolute;z-index:3;right:-12px;top:34%;display:grid;gap:9px;padding:12px;background:#09233eeF;border:1px solid #d9b45d80;border-radius:15px;box-shadow:0 14px 30px #071d3440}
+.mm-hero-side-label span{display:flex;align-items:center;gap:8px;color:#fff;font-size:10px;font-weight:750;white-space:nowrap}.mm-hero-side-label svg{width:16px;height:16px;color:#e5c36f}
+.mm-customer-welcome{position:relative;padding:26px 28px!important;border:1px solid #dce5ef;border-radius:18px;background:linear-gradient(115deg,#fff,#f0f5fa);box-shadow:0 12px 30px #09233e0c;margin-bottom:18px}
+.mm-customer-kicker{display:block;color:#a17a32;font-size:9px;font-weight:850;letter-spacing:2px;margin-bottom:8px}
+.mm-customer-welcome h3{color:#0b2d4c;font-size:clamp(23px,3vw,32px);font-weight:850;margin:0 0 5px}.mm-customer-welcome p{color:#62758a;margin:0;font-size:13px}
+.mm-customer-quicklinks{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 24px}
+.mm-customer-quicklinks a{position:relative;min-height:126px;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:5px;padding:17px;border:1px solid #dce5ef;border-radius:15px;background:linear-gradient(145deg,#fff,#f5f8fb);color:#123653;text-decoration:none;box-shadow:0 8px 22px #09233e09;transition:transform .18s,box-shadow .18s}
+.mm-customer-quicklinks a:hover{transform:translateY(-3px);box-shadow:0 14px 28px #09233e18}.mm-customer-quicklinks a>span{position:absolute;top:13px;left:15px;color:#bd964d;font-size:10px;font-weight:850;letter-spacing:1px}.mm-customer-quicklinks a>svg{position:absolute;right:15px;top:14px;color:#1c5a88}.mm-customer-quicklinks b{font-size:13px;font-weight:850}.mm-customer-quicklinks small{font-size:10px;color:#738398}
+.mm-booking-review{min-width:150px;max-width:250px}.mm-booking-stars{display:block;color:#d39a21;letter-spacing:1px;font-size:15px}.mm-booking-review>small{font-size:10px;color:#6d7c8c}.mm-booking-review p{font-size:11px;line-height:1.45;color:#334b61;margin:4px 0 0;white-space:normal;overflow-wrap:anywhere}
+@media(max-width:1000px){.mm-hero-collage{min-height:360px}.mm-hero-side-label{right:-4px}.mm-hero-photo-tile{width:90px;height:88px}.mm-tile-food{width:76px;height:72px}.mm-customer-quicklinks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.mm-hero-collage{min-height:320px;width:100%;max-width:540px;margin:0 auto}.mm-hero-collage .mm-hero-main-photo{inset:2% 9% 8% 8%;width:82%;height:85%;border-radius:28% 28% 18px 18px}.mm-hero-photo-tile{width:82px;height:78px;border-width:4px}.mm-tile-food{width:68px;height:65px}.mm-hero-side-label{right:0;top:32%;padding:9px;gap:7px}.mm-hero-side-label span{font-size:9px}.mm-hero-side-label svg{width:14px;height:14px}.mm-customer-welcome{padding:19px!important}.mm-customer-quicklinks{gap:9px}.mm-customer-quicklinks a{min-height:112px;padding:13px}.mm-customer-quicklinks b{font-size:12px}}
+@media(max-width:420px){.mm-hero-collage{min-height:270px}.mm-hero-photo-tile{width:66px;height:64px}.mm-tile-food{width:55px;height:52px}.mm-hero-side-label{right:-2px;top:30%;padding:7px}.mm-hero-side-label span{font-size:8px;gap:5px}.mm-hero-side-label svg{width:12px;height:12px}.mm-customer-quicklinks{grid-template-columns:repeat(2,minmax(0,1fr))}.mm-customer-quicklinks a>svg{width:17px;height:17px}}
