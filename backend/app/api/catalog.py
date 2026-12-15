@@ -13,7 +13,7 @@ from app.models.catalog import Category, Product, ProductVariant, ProductImage, 
 from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
 from app.core.storage import PRODUCT_UPLOADS
-from app.services.tenancy import tenant_for_user
+from app.services.tenancy import tenant_for_user, tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
 
 router=APIRouter()
@@ -21,6 +21,17 @@ router=APIRouter()
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
         raise HTTPException(403, f'Missing permission: {permission}')
+
+def require_retailer_tryon_activation(user, db, tenant_id=None):
+    if user.role.code == "super_admin":
+        return
+    tenant=tenant_for_user(db,user,required=False)
+    if not tenant or (tenant_id and tenant.id!=tenant_id):
+        raise HTTPException(403,"Retailer store context is required to enable Virtual Try-On.")
+    feature=tenant_setting(db,tenant.id,"virtual_tryon",{})
+    if not feature.get("enabled",False) or not feature.get("retailer_enabled",False):
+        raise HTTPException(403,"Virtual Try-On must be activated by Super Admin and enabled in Storefront Settings before selecting it on products.")
+
 
 def require_product_media(user, db):
     if user.role.code not in ('admin','super_admin') and not (has_permission(db,user,'product.edit') or has_permission(db,user,'product.create')):
@@ -290,8 +301,10 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
         tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
         if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,tenant.id)):
             raise HTTPException(400,'Category not found in this store')
-    if data.vto_eligible and not vto_category_allowed(category if data.category_id else None):
-        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
+    if data.vto_eligible:
+        require_retailer_tryon_activation(user,db,tenant.id if tenant else None)
+        if not vto_category_allowed(category if data.category_id else None):
+            raise HTTPException(400,'Virtual Try-On can be enabled for product listings only.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     values=data.model_dump(exclude={'initial_stock','branch_id'})
@@ -358,8 +371,10 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
     category=db.get(Category,data.category_id) if data.category_id else None
     if data.category_id and (not category or category.listing_type!='products' or (user.role.code!="super_admin" and category.tenant_id not in (None,p.tenant_id))):
         raise HTTPException(400,'Category not found in this store')
-    if data.vto_eligible and not vto_category_allowed(category):
-        raise HTTPException(400,'Virtual Try-On is available only for clothing, beauty, jewellery and interior/home design products.')
+    if data.vto_eligible:
+        require_retailer_tryon_activation(user,db,p.tenant_id)
+        if not vto_category_allowed(category):
+            raise HTTPException(400,'Virtual Try-On can be enabled for product listings only.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
