@@ -13,7 +13,7 @@ export default function SellerBusinessProfile(){
   try{
    const {data}=await api.get('/marketplace/seller-profile');
    setProfile(data);
-   setForm(old=>({...old,legal_name:data.legal_name||'',gst_registered:!!data.gst_registered,gstin:data.gstin||'',bank_account_type:data.bank_account_type||'savings',upi_id:'',office_address:{...emptyAddress,...(data.office_address||{})}}));
+   setForm(old=>({...old,legal_name:data.legal_name||'',gst_registered:!!data.gst_registered,gstin:data.gstin||'',bank_account_type:data.bank_account_type||'savings',upi_id:data.upi_id||'',office_address:{...emptyAddress,...(data.office_address||{})}}));
   }catch(e){setError(e.response?.data?.detail||'Unable to load retailer business profile.')}
  }
  useEffect(()=>{load()},[]);
