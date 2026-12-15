@@ -219,7 +219,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
            else product.selling_price)
     is_guest=bool(user.email and user.email.endswith("@guest.menmozhi.invalid"))
     db.add(CommerceActivityEvent(
-        user_id=user.id,tenant_id=product.tenant_id,event_type="tryon_clicked",product_id=product.id,
+        user_id=user.id,tenant_id=tenant.id,event_type="tryon_clicked",product_id=product.id,
         variant_id=variant.id if variant else None,product_name=product.name[:220],
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
@@ -325,7 +325,7 @@ async def create_job(
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
         if not product or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None): raise HTTPException(404,"Product is not available for Virtual Try-On")
         if not selected_tenant:
-            selected_tenant=db.get(Tenant,product.tenant_id)
+            selected_tenant=db.get(Tenant,effective_product_tenant_id(db,product))
         if not selected_tenant or effective_product_tenant_id(db,product)!=selected_tenant.id:
             raise HTTPException(404,"This product is not part of the selected retailer store")
     if product:
