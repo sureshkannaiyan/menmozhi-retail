@@ -355,21 +355,25 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    checkout.open();setTopupBusy(false);
   }catch(e){setTopupError(e.response?.data?.detail||e.message||'Unable to start the payment.');setTopupBusy(false)}
  }
- function addProductToCart(item){
-  if(!item)return;
-  if(item.in_stock===false){setProductNotice('This product is out of stock.');return}
+ async function addProductToCart(item){
+  if(!item)return false;
+  if(item.in_stock===false){setProductNotice('This product is out of stock.');return false}
   const line={key:`${item.id}:base`,id:item.id,variant_id:null,variant_name:'',name:item.name,sku:item.sku,price:item.selling_price,image:item.images?.[0]?.image_url||'',quantity:1};
-  let old=[];try{old=JSON.parse(localStorage.getItem('menmozhi_shop_cart')||'[]')}catch{}
+  let old=[];try{old=JSON.parse(localStorage.getItem('menmozhi_shop_cart:'+(activeTenantSlug||'default'))||'[]')}catch{}
   const found=old.find(x=>x.key===line.key);
   const next=found?old.map(x=>x.key===line.key?{...x,quantity:Number(x.quantity||0)+1}:x):[...old,line];
-  localStorage.setItem('menmozhi_shop_cart',JSON.stringify(next));
-  api.post('/commerce/cart/items',{product_id:item.id,quantity:1}).catch(()=>{});
+  localStorage.setItem('menmozhi_shop_cart:'+(activeTenantSlug||'default'),JSON.stringify(next));
+  if(token){
+   try{await api.post('/commerce/cart/items',{product_id:item.id,quantity:1,tenant_slug:activeTenantSlug||undefined})}
+   catch(error){setProductNotice(error.response?.data?.detail||'Unable to add this product to your retailer cart.');return false}
+  }
   setProductNotice(`${item.name} added to cart.`);
+  return true;
  }
- function buyProductNow(item){
+ async function buyProductNow(item){
   if(!item||item.in_stock===false)return;
-  addProductToCart(item);
-  window.setTimeout(()=>{window.location.href='/checkout'},80);
+  const added=await addProductToCart(item);
+  if(added)window.location.href='/checkout?tenant='+encodeURIComponent(activeTenantSlug||'');
  }
  async function shareResult(view,url){
   try{
