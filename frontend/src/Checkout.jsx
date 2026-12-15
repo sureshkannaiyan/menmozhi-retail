@@ -79,7 +79,26 @@ function AuthenticatedCheckout(){
  const codAvailable=codEnabled&&cart.items.length>0&&cart.items.every(x=>x.cod_enabled!==false);
  useEffect(()=>{if(method==='cod'&&!codAvailable)setMethod('razorpay')},[method,codAvailable]);
  async function addAddress(e){e.preventDefault();setError('');try{const {data}=await api.post('/commerce/addresses',form);await load();setAddress(data.id);setAdding(false)}catch(e){setError(e.response?.data?.detail||'Unable to save address')}}
- async function syncGuestCart(){const raw=JSON.parse(localStorage.getItem(cartStorageKey)||'[]');for(const item of raw){await api.post('/commerce/cart/items',{product_id:item.id,variant_id:item.variant_id||null,quantity:item.quantity,tenant_slug:tenantSlug})}localStorage.removeItem(cartStorageKey);await load()}
+ async function syncGuestCart(){
+  let raw=[];
+  try{raw=JSON.parse(localStorage.getItem(cartStorageKey)||'[]')}catch{throw new Error('Your saved shopping cart could not be read. Please return to the store and add the products again.')}
+  if(!Array.isArray(raw)||!raw.length)throw new Error('Your cart has no products from the selected retailer store.');
+  const {data:serverCart}=await api.get('/commerce/cart',{params:{tenant_slug:tenantSlug||undefined}});
+  const existing=serverCart.items||[];
+  for(const item of raw){
+   const productId=item.product_id||item.id;
+   const quantity=Math.max(1,Math.min(50,Number(item.quantity)||1));
+   if(!productId)throw new Error('A cart product is missing its product ID. Please remove it and add it again.');
+   const match=existing.find(row=>row.product_id===productId&&(row.variant_id||null)===(item.variant_id||null));
+   if(match){
+    await api.patch('/commerce/cart/items/'+match.id,{quantity},{params:{tenant_slug:tenantSlug||undefined}});
+   }else{
+    await api.post('/commerce/cart/items',{product_id:productId,variant_id:item.variant_id||null,quantity,tenant_slug:tenantSlug||undefined});
+   }
+  }
+  localStorage.removeItem(cartStorageKey);
+  await load();
+ }
  async function placeOrder(){setError('');if(buyerGstRequested){const gstin=buyerGstin.trim().toUpperCase();if(!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(gstin)) {setError('Enter a valid 15-character GSTIN or turn off GST invoice details.');return}if(!buyerGstName.trim()){setError('Enter the registered GST billing name.');return}}setBusy(true);try{if(!address)throw new Error('Please add or select a delivery address');if(!cart.items.length)await syncGuestCart();else localStorage.removeItem(cartStorageKey);const {data}=await api.post('/commerce/checkout',{tenant_slug:tenantSlug||undefined,address_id:address,payment_method:method,notes:notes.trim()||null,buyer_gst_requested:buyerGstRequested,buyer_gstin:buyerGstRequested?buyerGstin.trim().toUpperCase():null,buyer_gst_name:buyerGstRequested?buyerGstName.trim():null},{headers:{'Idempotency-Key':crypto.randomUUID()}});setOrder(data);if(method==='razorpay'&&paymentMode==='simulation'){setSimulationPending(true);setNotice('Simulation mode: no money will be collected. Choose a simulated outcome below.');return}
  if(method==='razorpay'){
   if(!window.Razorpay)throw new Error('Razorpay Checkout is not loaded. Refresh and try again.');
