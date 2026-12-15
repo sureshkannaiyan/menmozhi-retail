@@ -36,7 +36,7 @@ export default function MarketplaceDashboard(){
    <div className="row g-3">
     {services.map(item=><div className="col-6 col-md-4 col-xl-3" key={item.id}><a href={'/services/'+encodeURIComponent(item.store.slug)} className="text-decoration-none text-reset h-100 d-block border rounded-3 overflow-hidden">
      <div style={{height:125,background:'#f3ecdf',display:'grid',placeItems:'center'}}>{item.image_url?<img src={productImageUrl(item.image_url)} alt={item.name} style={{width:'100%',height:'100%',objectFit:'contain'}}/>:<Briefcase size={28} className="text-muted"/>}</div>
-     <div className="p-2"><b className="d-block text-truncate">{item.name}</b><small className="text-muted d-block text-truncate">{item.store.name}</small><strong>{item.price?money(item.price,item.currency):'Contact for price'}</strong></div>
+     <div className="p-2"><b className="d-block text-truncate">{item.name}</b><strong>{item.price?money(item.price,item.currency):'Contact for price'}</strong></div>
     </a></div>)}
     {!services.length&&<div className="col-12"><p className="text-muted mb-0">No services are currently available.</p></div>}
    </div>
