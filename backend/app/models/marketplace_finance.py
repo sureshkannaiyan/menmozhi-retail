@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import uuid
-from sqlalchemy import String, DateTime, Boolean, ForeignKey, Text, Numeric
+from sqlalchemy import String, DateTime, Boolean, ForeignKey, Text, Numeric, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -19,6 +19,8 @@ class MarketplaceSellerProfile(Base):
     country: Mapped[str] = mapped_column(String(100), default="India", nullable=False)
     bank_details_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     bank_account_last4: Mapped[str | None] = mapped_column(String(4), nullable=True)
+    bank_account_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    office_address: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     bank_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
 
