@@ -13,6 +13,8 @@ export default function StorefrontSettings(){
  const [branding,setBranding]=useState(EMPTY_BRANDING);
  const [home,setHome]=useState(EMPTY_HOME);
  const [commerce,setCommerce]=useState(EMPTY_COMMERCE);
+ const [virtualTryOn,setVirtualTryOn]=useState({enabled:false,retailer_enabled:false,available:false});
+ const [virtualTryOnBusy,setVirtualTryOnBusy]=useState(false);
  const [serviceOffer,setServiceOffer]=useState({enabled:false,discount_percentage:'10',starts_at:'',ends_at:''});
  const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
  const [sellerBusy,setSellerBusy]=useState(false);
@@ -40,12 +42,14 @@ export default function StorefrontSettings(){
   }
   setLoading(true);setMessage('');
   try{
-   const [t,a,b]=await Promise.all([
+   const [t,a,b,vto]=await Promise.all([
     api.get('/storefront/admin/tenant',{params:tenantParams}),
     api.get('/storefront/admin/config',{params:tenantParams}),
-    api.get('/storefront/admin/settings',{params:tenantParams})
+    api.get('/storefront/admin/settings',{params:tenantParams}),
+    api.get('/storefront/admin/virtual-tryon',{params:tenantParams})
    ]);
    setTenant(t.data);
+   setVirtualTryOn(vto.data||{enabled:false,retailer_enabled:false,available:false});
    setStoreForm({slug:t.data.slug||'',display_name:t.data.display_name||'',custom_domain:t.data.custom_domain||'',status:t.data.status||'active'});
    setBranding(v=>({...EMPTY_BRANDING,...a.data.branding}));
    setHome(v=>({...EMPTY_HOME,...a.data.homepage}));
@@ -65,6 +69,8 @@ export default function StorefrontSettings(){
 
 
  const field=(label,key,value,setter,type='text')=><label className="d-block mb-3"><span className="d-block small fw-semibold mb-1">{label}</span><input className="form-control" type={type} value={value||''} onChange={e=>setter(v=>({...v,[key]:e.target.value}))}/></label>;
+
+ async function saveRetailerVirtualTryOn(enabled){setVirtualTryOnBusy(true);setMessage('');try{const {data}=await api.put('/storefront/admin/virtual-tryon',{retailer_enabled:enabled},{params:tenantParams});setVirtualTryOn(data);setMessage(enabled?'Virtual Try-On is now enabled for product uploads.':'Virtual Try-On is disabled for new product uploads.')}catch(e){setMessage(e.response?.data?.detail||'Unable to update Virtual Try-On settings.')}finally{setVirtualTryOnBusy(false)}}
 
  async function saveStore(){
   setBusy(true);setMessage('');
@@ -147,6 +153,12 @@ export default function StorefrontSettings(){
     {stores.map(store=><option key={store.id} value={store.slug}>{store.name} · /shop/{store.slug}</option>)}
    </select>
    {!stores.length&&<p className="text-muted small mt-2 mb-0">No retailer tenants are registered yet. Create a retailer account first.</p>}
+  </div>}
+  {tenant&&<div className="panel-card mb-3">
+   <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+    <div><h5 className="mb-1">Virtual Try-On feature</h5><p className="text-muted small mb-0">{virtualTryOn.enabled?'Enabled by Super Admin. You can choose which product images use Virtual Try-On.':'This paid feature has not been activated for your retailer. Contact Super Admin.'}</p></div>
+    <button type="button" className={`btn ${virtualTryOn.retailer_enabled?'btn-success':'btn-outline-primary'}`} disabled={!virtualTryOn.enabled||virtualTryOnBusy} onClick={()=>saveRetailerVirtualTryOn(!virtualTryOn.retailer_enabled)}>{virtualTryOnBusy?'Saving…':virtualTryOn.retailer_enabled?'Disable for my store':'Enable for my store'}</button>
+   </div>
   </div>}
   {tenant&&<div className="panel-card mb-3">
    <div className="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
