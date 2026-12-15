@@ -56,8 +56,14 @@ def marketplace_home_feed(
     category_filter = (category or "").strip().lower()
     brand_filter = (brand or "").strip().lower()
 
-    paid_listing = select(MarketplaceListingSubscription.id).where(
+    product_paid = select(MarketplaceListingSubscription.id).where(
         MarketplaceListingSubscription.tenant_id == Tenant.id,
+        MarketplaceListingSubscription.listing_type == "products",
+        MarketplaceListingSubscription.status == "active",
+    ).exists()
+    service_paid = select(MarketplaceListingSubscription.id).where(
+        MarketplaceListingSubscription.tenant_id == Tenant.id,
+        MarketplaceListingSubscription.listing_type == "services",
         MarketplaceListingSubscription.status == "active",
     ).exists()
     tenants = db.scalars(
@@ -65,7 +71,7 @@ def marketplace_home_feed(
             Tenant.status == "active",
             Tenant.deleted_at.is_(None),
             Tenant.marketplace_visible.is_(True),
-            or_(Tenant.marketplace_subscription_exempt.is_(True), paid_listing),
+            or_(Tenant.marketplace_subscription_exempt.is_(True), product_paid, service_paid),
         ).order_by(Tenant.display_name.asc(), Tenant.id.asc())
     ).all()
 
@@ -104,7 +110,7 @@ def marketplace_home_feed(
         }
         stores.append(store)
 
-        if listing_type in ("all", "products"):
+        if listing_type in ("all", "products") and (tenant.marketplace_subscription_exempt or db.scalar(select(product_paid))):
             product_query = select(Product).where(
                 Product.is_archived.is_(False),
                 Product.is_published.is_(True),
@@ -180,7 +186,7 @@ def marketplace_home_feed(
                     "created_at": product.created_at,
                 })
 
-        if listing_type in ("all", "services"):
+        if listing_type in ("all", "services") and (tenant.marketplace_subscription_exempt or db.scalar(select(service_paid))):
             service_query = select(ServiceListing).where(
                 ServiceListing.tenant_id == tenant.id,
                 ServiceListing.status == "published",
