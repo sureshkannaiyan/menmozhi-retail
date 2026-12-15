@@ -94,3 +94,75 @@ body{background:var(--mm-ivory)!important;color:var(--mm-ink)!important}
 .mm-card-actions button:disabled{opacity:.48;cursor:not-allowed;filter:grayscale(.2)}
 .mm-filter-check{display:flex;align-items:center;gap:.55rem;padding:.55rem 0;font-size:.9rem;color:var(--mm-ink,#142236)}
 .mm-filter-check input{width:17px;height:17px;accent-color:var(--mm-navy,#09233e)}
+
+
+/* Marketplace landing page: expanded editorial ecosystem and responsive navigation. */
+.mm-header-actions{display:flex;align-items:center;gap:10px}
+.mm-nav-toggle{display:none;width:42px;height:42px;border:1px solid #ffffff55;border-radius:12px;background:#ffffff12;color:#fff;align-items:center;justify-content:center}
+.mm-ecosystem-section{padding:64px clamp(20px,4vw,64px);background:linear-gradient(180deg,#fbf7ef,#f3ecdf)}
+.mm-ecosystem-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.mm-ecosystem-card{height:220px;position:relative;overflow:hidden;border-radius:17px;background:#102f50;box-shadow:0 10px 28px #102f5018}
+.mm-ecosystem-card:after{content:"";position:absolute;inset:25% 0 0;background:linear-gradient(transparent,#071d34e8)}
+.mm-ecosystem-card img{width:100%;height:100%;display:block;object-fit:cover;transition:transform .35s ease}
+.mm-ecosystem-card:hover img{transform:scale(1.045)}
+.mm-ecosystem-card>span{position:absolute;z-index:1;left:18px;right:18px;bottom:17px;color:#fff}
+.mm-ecosystem-card small,.mm-ecosystem-card b{display:block}
+.mm-ecosystem-card small{font-size:9px;letter-spacing:2px;color:var(--mm-gold2);font-weight:800}
+.mm-ecosystem-card b{font:600 22px 'Playfair Display',Georgia,serif;margin-top:5px}
+.mm-journey-section{padding:62px clamp(20px,4vw,64px);display:grid;grid-template-columns:.9fr 1.1fr;gap:35px;align-items:center;background:#fffdf9}
+.mm-journey-section h2,.mm-impact-section h2{font:600 clamp(32px,3.3vw,46px)/1.05 'Playfair Display',Georgia,serif;color:var(--mm-navy);margin:10px 0}
+.mm-journey-section h2 em,.mm-impact-section h2 em{color:#b8862c;font-style:normal}
+.mm-journey-section p,.mm-impact-section p{font-size:14px;line-height:1.7;color:var(--mm-muted);max-width:540px}
+.mm-journey-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.mm-journey-cards a{min-height:150px;padding:18px 14px;border:1px solid var(--mm-line);border-radius:15px;background:linear-gradient(145deg,#fff,#f7f1e7);display:flex;flex-direction:column;align-items:flex-start;gap:9px;color:var(--mm-navy)}
+.mm-journey-cards svg{color:#a87927;width:23px;height:23px}
+.mm-journey-cards b{font-size:13px}
+.mm-journey-cards small{font-size:10px;line-height:1.5;color:var(--mm-muted)}
+.mm-impact-section{padding:55px clamp(20px,4vw,64px);display:flex;align-items:center;gap:24px;background:linear-gradient(110deg,#071d34,#123b58);color:#fff}
+.mm-impact-section h2{color:#fff}
+.mm-impact-section h2 em{color:var(--mm-gold2)}
+.mm-impact-section p{color:#dce5ed;margin-bottom:0}
+.mm-impact-icon{width:68px;height:68px;flex:0 0 68px;display:grid;place-items:center;border-radius:20px;background:#ffffff13;color:var(--mm-gold2)}
+.mm-benefits-section{padding:32px clamp(20px,4vw,64px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:linear-gradient(180deg,#fbf7ef,#f3ecdf)}
+.mm-benefits-section article{padding:12px 20px;border-right:1px solid #d9cbb8;display:flex;flex-direction:column;gap:7px}
+.mm-benefits-section article:first-child{padding-left:0}
+.mm-benefits-section article:last-child{border:0}
+.mm-benefits-section svg{color:#a87927;width:24px;height:24px}
+.mm-benefits-section b{font:600 17px 'Playfair Display',Georgia,serif;color:var(--mm-navy)}
+.mm-benefits-section p{font-size:11px;line-height:1.5;color:var(--mm-muted);margin:0}
+@media(max-width:900px){
+ .mm-header{height:68px;position:sticky;top:0}
+ .mm-nav-toggle{display:inline-flex}
+ .mm-header nav{display:none;position:absolute;top:calc(100% + 1px);left:0;right:0;padding:14px 20px 18px;background:linear-gradient(150deg,#071d34,#123b58);box-shadow:0 14px 25px #071d3440;flex-direction:column;align-items:stretch;gap:0}
+ .mm-header nav.is-open{display:flex}
+ .mm-header nav a{padding:13px 4px;border-bottom:1px solid #ffffff20;font-size:14px}
+ .mm-header nav a:last-child{border-bottom:0}
+ .mm-journey-section{grid-template-columns:1fr}
+ .mm-ecosystem-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:600px){
+ .mm-brand{min-width:0}
+ .mm-brand-mark{font-size:40px}
+ .mm-brand b{font-size:15px}
+ .mm-brand small{font-size:8px;letter-spacing:1.5px}
+ .mm-header-actions .mm-outline-btn,.mm-header-actions .mm-gold-btn{padding:9px 12px;font-size:11px}
+ .mm-ecosystem-section{padding:42px 18px}
+ .mm-ecosystem-grid{gap:10px}
+ .mm-ecosystem-card{height:165px;border-radius:13px}
+ .mm-ecosystem-card>span{left:11px;right:11px;bottom:11px}
+ .mm-ecosystem-card b{font-size:16px}
+ .mm-ecosystem-card small{font-size:8px;letter-spacing:1px}
+ .mm-journey-section{padding:42px 18px;gap:20px}
+ .mm-journey-cards{grid-template-columns:1fr}
+ .mm-journey-cards a{min-height:0;padding:15px}
+ .mm-impact-section{padding:38px 18px;align-items:flex-start;gap:14px}
+ .mm-impact-icon{width:48px;height:48px;flex-basis:48px;border-radius:14px}
+ .mm-impact-icon svg{width:22px}
+ .mm-impact-section h2{font-size:29px}
+ .mm-benefits-section{grid-template-columns:repeat(2,minmax(0,1fr));padding:22px 18px}
+ .mm-benefits-section article{padding:13px 10px;border-right:0;border-bottom:1px solid #d9cbb8}
+ .mm-benefits-section article:nth-child(odd){border-right:1px solid #d9cbb8}
+ .mm-benefits-section article:nth-last-child(-n+2){border-bottom:0}
+ .mm-benefits-section article:first-child{padding-left:10px}
+}
+@media(prefers-reduced-motion:reduce){.mm-ecosystem-card img{transition:none}}

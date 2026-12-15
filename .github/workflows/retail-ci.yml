@@ -1,4 +1,4 @@
-name: Retail Platform CI and Production Deployment
+name: Retail Platform CI and Manual Production Deployment
 
 on:
   push:
@@ -89,16 +89,13 @@ jobs:
     # A deployment is allowed only from main, after both validation jobs pass.
     # pull_request events (including PR close/merge) never deploy.
     # Manual dispatch additionally requires the explicit confirmation input.
+    # Production is never deployed automatically by push or PR merge.
+    # A manual dispatch on main and explicit confirmation are both required.
     if: >-
       ${{ success() &&
           github.ref == 'refs/heads/main' &&
-          (
-            github.event_name == 'push' ||
-            (
-              github.event_name == 'workflow_dispatch' &&
-              inputs.confirm_production_deploy == true
-            )
-          ) }}
+          github.event_name == 'workflow_dispatch' &&
+          inputs.confirm_production_deploy == true }}
     concurrency:
       group: menmozhi-retail-production
       cancel-in-progress: false

@@ -406,19 +406,55 @@ def list_bookings(user:User=Depends(current_user),db:Session=Depends(get_db),ten
         if not can_manage(db,user): raise HTTPException(403,"Booking access denied.")
         tenant=tenant_scope(db,user,tenant_slug)
         filters=[ServiceBooking.tenant_id==tenant.id]
+    filters.append(ServiceBooking.status!="deleted")
     rows=db.execute(select(ServiceBooking,ServiceListing,User).join(ServiceListing,ServiceListing.id==ServiceBooking.service_id).outerjoin(User,User.id==ServiceBooking.customer_id).where(*filters).order_by(ServiceBooking.starts_at.desc()).limit(300)).all()
     return {"items":[{"id":b.id,"booking_number":b.booking_number,"service_id":s.id,"service_name":s.name,"customer_name":u.full_name if u else b.guest_name,"customer_email":u.email if u else b.guest_email,"customer_phone":u.phone if u else b.guest_phone,"starts_at":b.starts_at,"ends_at":b.ends_at,"status":b.status,"payment_status":b.payment_status,"quoted_price":str(b.quoted_price) if b.quoted_price is not None else None,"currency":b.currency,"customer_note":b.customer_note,"service_address":b.service_address} for b,s,u in rows]}
 
 @router.patch("/bookings/{booking_id}")
 def update_booking(booking_id:str,payload:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if not can_manage(db,user): raise HTTPException(403,"Booking management permission required.")
-    tenant=tenant_for_user(db,user) if user.role.code!="super_admin" else None
+    is_super=user.role.code=="super_admin"
+    tenant=tenant_for_user(db,user) if not is_super else None
     row=db.get(ServiceBooking,booking_id)
-    if not row or (tenant and row.tenant_id!=tenant.id): raise HTTPException(404,"Booking not found.")
-    status=str(payload.get("status") or "")
-    if status not in ("confirmed","rejected","completed","cancelled"): raise HTTPException(400,"Invalid booking status.")
-    row.status=status;db.commit()
-    return {"id":row.id,"status":row.status}
+    if not row or row.status=="deleted" or (tenant and row.tenant_id!=tenant.id): raise HTTPException(404,"Booking not found.")
+    if not is_super:
+        status=str(payload.get("status") or "")
+        if status not in ("confirmed","rejected","completed","cancelled"): raise HTTPException(400,"Invalid booking status.")
+        row.status=status
+    else:
+        if "status" in payload:
+            status=str(payload["status"] or "")
+            if status not in ("requested","confirmed","rejected","completed","cancelled"): raise HTTPException(400,"Invalid booking status.")
+            row.status=status
+        if "starts_at" in payload:
+            try:
+                value=datetime.fromisoformat(str(payload["starts_at"]).replace("Z","+00:00"))
+                if value.tzinfo is None: value=value.replace(tzinfo=timezone.utc)
+                row.starts_at=value
+                if row.ends_at and row.ends_at<=value: row.ends_at=None
+            except (TypeError,ValueError): raise HTTPException(400,"Invalid booking date and time.")
+        if "quoted_price" in payload:
+            try:
+                price=Decimal(str(payload["quoted_price"])) if payload["quoted_price"] not in (None,"") else None
+                if price is not None and price<0: raise ValueError()
+                row.quoted_price=price
+            except Exception: raise HTTPException(400,"Invalid booking price.")
+        if "customer_note" in payload: row.customer_note=str(payload["customer_note"] or "")[:2000] or None
+        if "service_address" in payload: row.service_address=str(payload["service_address"] or "")[:2000] or None
+    row.updated_at=datetime.now(timezone.utc)
+    db.commit()
+    return {"id":row.id,"status":row.status,"starts_at":row.starts_at,"quoted_price":str(row.quoted_price) if row.quoted_price is not None else None}
+
+@router.delete("/bookings/{booking_id}")
+def delete_booking(booking_id:str,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Only Super Admin can delete service bookings.")
+    row=db.get(ServiceBooking,booking_id)
+    if not row or row.status=="deleted": raise HTTPException(404,"Booking not found.")
+    # Soft-delete to preserve linked service reviews and the audit trail.
+    row.status="deleted"
+    row.updated_at=datetime.now(timezone.utc)
+    db.commit()
+    return {"id":row.id,"deleted":True}
 
 @router.get("/share/{listing_type}/{listing_id}")
 def share_listing(listing_type:str,listing_id:str,request:Request,db:Session=Depends(get_db)):
