@@ -1,4 +1,4 @@
-name: Retail Platform CI and Production Deployment
+name: Retail Platform CI and Manual Production Deployment
 
 on:
   push:
@@ -22,8 +22,6 @@ on:
 permissions:
   contents: read
 
-# CI is serialized per ref. Production deployments are additionally serialized
-# in the deploy job so two validated main runs cannot deploy concurrently.
 concurrency:
   group: menmozhi-retail-ci-${{ github.ref }}
   cancel-in-progress: false
@@ -79,24 +77,18 @@ jobs:
         run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
 
   deploy-production:
-    name: Deploy production from validated main
+    name: Manually deploy validated main to production
     runs-on: ubuntu-latest
     needs:
       - frontend-build
       - backend-compile
-    # A deployment is allowed only from main, after both validation jobs pass.
-    # pull_request events (including PR close/merge) never deploy.
-    # Manual dispatch additionally requires the explicit confirmation input.
+    # Production deployment is never triggered by a push or PR merge.
+    # It requires a manual dispatch on main and an explicit true confirmation.
     if: >-
       ${{ success() &&
           github.ref == 'refs/heads/main' &&
-          (
-            github.event_name == 'push' ||
-            (
-              github.event_name == 'workflow_dispatch' &&
-              inputs.confirm_production_deploy == true
-            )
-          ) }}
+          github.event_name == 'workflow_dispatch' &&
+          inputs.confirm_production_deploy == true }}
     concurrency:
       group: menmozhi-retail-production
       cancel-in-progress: false
@@ -116,8 +108,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          tar --exclude='*/__pycache__' --exclude='*.pyc' --exclude='*/.env' \
-            -czf "$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz" \
+          tar --exclude='*/__pycache__' --exclude='*.pyc' --exclude='*/.env' \\
+            -czf "$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz" \\
             backend frontend/dist ops/smoke_test.py
 
       - name: Transfer release and invoke restricted VPS deployer
@@ -142,21 +134,21 @@ jobs:
           KNOWN_HOSTS_FILE="$RUNNER_TEMP/menmozhi-retail-known-hosts"
           trap 'rm -f "$KEY_FILE" "$KNOWN_HOSTS_FILE"' EXIT
           umask 077
-          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
-          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          printf '%s\\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          printf '%s\\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
           chmod 600 "$KEY_FILE" "$KNOWN_HOSTS_FILE"
 
           ARCHIVE="$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz"
-          scp -P "$DEPLOY_PORT" -i "$KEY_FILE" \
-            -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
-            "$ARCHIVE" \
+          scp -P "$DEPLOY_PORT" -i "$KEY_FILE" \\
+            -o IdentitiesOnly=yes \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \\
+            "$ARCHIVE" \\
             "$DEPLOY_USER@$DEPLOY_HOST:/var/www/menmozhi-retail/incoming/retail-$GITHUB_SHA.tar.gz"
 
-          ssh -p "$DEPLOY_PORT" -i "$KEY_FILE" \
-            -o IdentitiesOnly=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
-            "$DEPLOY_USER@$DEPLOY_HOST" \
+          ssh -p "$DEPLOY_PORT" -i "$KEY_FILE" \\
+            -o IdentitiesOnly=yes \\
+            -o StrictHostKeyChecking=yes \\
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \\
+            "$DEPLOY_USER@$DEPLOY_HOST" \\
             "sudo -n /usr/local/sbin/deploy-menmozhi-retail $GITHUB_SHA"
