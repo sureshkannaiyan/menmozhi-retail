@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import current_user
 from app.core.database import get_db
-from app.models import AuditLog, MarketplaceSellerProfile, MarketplaceListingSubscription, MarketplaceSellerLedger, MarketplaceSettlement, WebhookEvent, Tenant, User
+from app.models import AuditLog, MarketplaceSellerProfile, MarketplaceListingSubscription, MarketplaceListingPricing, MarketplaceSellerLedger, MarketplaceSettlement, WebhookEvent, Tenant, User
 from app.services.payment_accounts import _fernet, menmozhi_credentials
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.services.tenancy import tenant_for_user
@@ -177,9 +177,22 @@ def set_manual_bank_verification(data: dict, request: Request, tenant_slug: str 
             "message": "Manual bank verification status updated."}
 
 
-LISTING_FEE = Decimal("99.00")
-LISTING_GST = Decimal("17.82")
-LISTING_TOTAL = Decimal("116.82")
+def _listing_type(value):
+    kind = str(value or "services").strip().lower()
+    if kind not in ("products", "services"):
+        raise HTTPException(400, "listing_type must be products or services.")
+    return kind
+
+
+def _listing_price(db: Session, kind: str):
+    row = db.get(MarketplaceListingPricing, kind)
+    if not row:
+        fee = Decimal("49.00") if kind == "products" else Decimal("99.00")
+        gst_rate = Decimal("18.00")
+    else:
+        fee, gst_rate = Decimal(str(row.fee)), Decimal(str(row.gst_rate))
+    gst = (fee * gst_rate / Decimal("100")).quantize(Decimal("0.01"))
+    return fee, gst_rate, gst, fee + gst
 
 
 def _platform_gateway(db: Session):
@@ -187,80 +200,131 @@ def _platform_gateway(db: Session):
 
 
 @router.get("/subscription")
-def get_listing_subscription(tenant_slug: str | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def get_listing_subscription(listing_type: str = "services", tenant_slug: str | None = None,
+    user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
-    row = db.scalar(select(MarketplaceListingSubscription).where(MarketplaceListingSubscription.tenant_id == tenant.id))
+    kind = _listing_type(listing_type)
+    fee, gst_rate, gst, total = _listing_price(db, kind)
+    row = db.scalar(select(MarketplaceListingSubscription).where(
+        MarketplaceListingSubscription.tenant_id == tenant.id,
+        MarketplaceListingSubscription.listing_type == kind))
+    exempt = bool(tenant.marketplace_subscription_exempt) or user.role.code == "super_admin"
     return {"tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.display_name},
-        "annual_fee": "99.00", "gst_rate": "18.00", "gst_amount": "17.82", "total_amount": "116.82", "currency": "INR",
+        "listing_type": kind, "billing_period": "monthly" if kind == "products" else "yearly",
+        "fee": str(fee), "gst_rate": str(gst_rate), "gst_amount": str(gst), "total_amount": str(total),
+        "currency": "INR", "exempt": exempt,
         "subscription": ({"id": row.id, "status": row.status, "next_charge_at": row.next_charge_at,
             "current_end_at": row.current_end_at, "activated_at": row.activated_at,
             "cancelled_at": row.cancelled_at, "auto_renew": row.status in ("active", "authenticated")} if row else None)}
 
 
+@router.get("/admin/listing-pricing")
+def get_listing_pricing(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    result = {}
+    for kind in ("products", "services"):
+        fee, rate, gst, total = _listing_price(db, kind)
+        result[kind] = {"fee": str(fee), "gst_rate": str(rate), "gst_amount": str(gst), "total_amount": str(total),
+            "billing_period": "monthly" if kind == "products" else "yearly"}
+    return result
+
+
+@router.put("/admin/listing-pricing")
+def update_listing_pricing(data: dict, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    kind = _listing_type(data.get("listing_type"))
+    try:
+        fee = Decimal(str(data.get("fee")))
+        rate = Decimal(str(data.get("gst_rate", 18)))
+    except Exception:
+        raise HTTPException(400, "Enter valid fee and GST rate.")
+    if fee < 0 or fee > 1000000 or rate < 0 or rate > 100:
+        raise HTTPException(400, "Fee or GST rate is outside the allowed range.")
+    row = db.get(MarketplaceListingPricing, kind)
+    if not row:
+        row = MarketplaceListingPricing(listing_type=kind, fee=fee, gst_rate=rate)
+        db.add(row)
+    else:
+        row.fee, row.gst_rate = fee, rate
+    db.add(AuditLog(actor_user_id=user.id, action="marketplace.listing_pricing.update",
+        resource_type="marketplace_listing_pricing", resource_id=kind,
+        after_data={"listing_type": kind, "fee": str(fee), "gst_rate": str(rate)},
+        ip_address=request.client.host if request.client else None))
+    db.commit()
+    gst = (fee * rate / Decimal("100")).quantize(Decimal("0.01"))
+    return {"listing_type": kind, "fee": str(fee), "gst_rate": str(rate), "gst_amount": str(gst),
+        "total_amount": str(fee + gst), "billing_period": "monthly" if kind == "products" else "yearly"}
+
+
 @router.post("/subscription/start")
-def start_listing_subscription(request: Request, tenant_slug: str | None = None,
+def start_listing_subscription(request: Request, listing_type: str = "services", tenant_slug: str | None = None,
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
+    kind = _listing_type(listing_type)
+    if user.role.code == "super_admin" or tenant.marketplace_subscription_exempt:
+        raise HTTPException(400, "This tenant is exempt from listing subscription payments.")
+    fee, gst_rate, gst, total = _listing_price(db, kind)
     existing = db.scalar(select(MarketplaceListingSubscription).where(
-        MarketplaceListingSubscription.tenant_id == tenant.id).with_for_update())
+        MarketplaceListingSubscription.tenant_id == tenant.id,
+        MarketplaceListingSubscription.listing_type == kind).with_for_update())
     if existing and existing.status in ("created", "authenticated", "active", "pending"):
-        raise HTTPException(409, "A listing subscription already exists; check its current status.")
+        raise HTTPException(409, "A subscription for this listing type already exists; check its current status.")
     gateway = _platform_gateway(db)
+    period = "monthly" if kind == "products" else "yearly"
+    label = "Monthly Product Listing" if kind == "products" else "Annual Service Listing"
     try:
         plan_resp = requests.post(f"{gateway['api_base_url']}/v1/plans",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"period": "yearly", "interval": 1,
-                "item": {"name": "Menmozhi Marketplace Annual Listing", "amount": 11682,
-                    "currency": "INR", "description": "Annual listing ₹99 + 18% GST"},
-                "notes": {"tenant_id": tenant.id}}, timeout=20)
+            json={"period": period, "interval": 1,
+                "item": {"name": f"Menmozhi Marketplace {label}", "amount": int(total * 100),
+                    "currency": "INR", "description": f"{period.title()} listing ₹{fee} + GST"},
+                "notes": {"tenant_id": tenant.id, "listing_type": kind}}, timeout=20)
         plan_resp.raise_for_status()
         plan = plan_resp.json()
         sub_resp = requests.post(f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": plan["id"], "total_count": 100, "customer_notify": 1,
-                "notes": {"tenant_id": tenant.id, "owner_user_id": tenant.owner_user_id}}, timeout=20)
+            json={"plan_id": plan["id"], "total_count": 120, "customer_notify": 1,
+                "notes": {"tenant_id": tenant.id, "owner_user_id": tenant.owner_user_id, "listing_type": kind}}, timeout=20)
         sub_resp.raise_for_status()
         remote = sub_resp.json()
     except requests.RequestException:
         db.rollback()
-        raise HTTPException(502, "Unable to create the annual listing subscription with Menmozhi Razorpay.")
+        raise HTTPException(502, "Unable to create the listing subscription with Menmozhi Razorpay.")
+    values = dict(tenant_id=tenant.id, owner_user_id=tenant.owner_user_id, listing_type=kind,
+        razorpay_plan_id=plan["id"], razorpay_subscription_id=remote["id"],
+        status=remote.get("status", "created"), annual_fee=fee, gst_rate=gst_rate,
+        gst_amount=gst, total_amount=total, cancelled_at=None)
     if existing:
-        existing.owner_user_id = tenant.owner_user_id
-        existing.razorpay_plan_id = plan["id"]
-        existing.razorpay_subscription_id = remote["id"]
-        existing.status = remote.get("status", "created")
-        existing.annual_fee = LISTING_FEE
-        existing.gst_rate = Decimal("18.00")
-        existing.gst_amount = LISTING_GST
-        existing.total_amount = LISTING_TOTAL
-        existing.cancelled_at = None
+        for key, value in values.items():
+            setattr(existing, key, value)
     else:
-        existing = MarketplaceListingSubscription(tenant_id=tenant.id, owner_user_id=tenant.owner_user_id,
-            razorpay_plan_id=plan["id"], razorpay_subscription_id=remote["id"],
-            status=remote.get("status", "created"), annual_fee=LISTING_FEE,
-            gst_rate=Decimal("18.00"), gst_amount=LISTING_GST, total_amount=LISTING_TOTAL)
+        existing = MarketplaceListingSubscription(**values)
         db.add(existing)
         db.flush()
     db.add(AuditLog(actor_user_id=user.id, action="marketplace.listing_subscription.created",
         resource_type="marketplace_listing_subscription", resource_id=existing.id,
-        after_data={"tenant_id": tenant.id, "subscription_id": remote["id"],
-            "annual_fee": "99.00", "gst_amount": "17.82", "total_amount": "116.82"},
+        after_data={"tenant_id": tenant.id, "listing_type": kind, "subscription_id": remote["id"],
+            "fee": str(fee), "gst_amount": str(gst), "total_amount": str(total)},
         ip_address=request.client.host if request.client else None))
     db.commit()
-    return {"subscription_id": remote["id"], "status": remote.get("status", "created"),
-        "checkout_url": remote.get("short_url"), "annual_fee": "99.00",
-        "gst_amount": "17.82", "total_amount": "116.82", "currency": "INR",
-        "message": "Complete Razorpay authorisation to enable automatic annual renewal."}
+    return {"subscription_id": remote["id"], "listing_type": kind, "status": remote.get("status", "created"),
+        "checkout_url": remote.get("short_url"), "fee": str(fee), "gst_amount": str(gst),
+        "total_amount": str(total), "currency": "INR", "billing_period": period,
+        "message": "Complete Razorpay authorisation to enable automatic renewal."}
 
 
 @router.post("/subscription/cancel")
-def cancel_listing_subscription(request: Request, tenant_slug: str | None = None,
+def cancel_listing_subscription(request: Request, listing_type: str = "services", tenant_slug: str | None = None,
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
+    kind = _listing_type(listing_type)
     row = db.scalar(select(MarketplaceListingSubscription).where(
-        MarketplaceListingSubscription.tenant_id == tenant.id).with_for_update())
+        MarketplaceListingSubscription.tenant_id == tenant.id,
+        MarketplaceListingSubscription.listing_type == kind).with_for_update())
     if not row or row.status not in ("created", "authenticated", "active", "pending"):
-        raise HTTPException(409, "There is no cancellable listing subscription.")
+        raise HTTPException(409, "There is no cancellable subscription for this listing type.")
     gateway = _platform_gateway(db)
     try:
         response = requests.post(f"{gateway['api_base_url']}/v1/subscriptions/{row.razorpay_subscription_id}/cancel",
@@ -274,10 +338,10 @@ def cancel_listing_subscription(request: Request, tenant_slug: str | None = None
         row.cancelled_at = datetime.now(timezone.utc)
     db.add(AuditLog(actor_user_id=user.id, action="marketplace.listing_subscription.cancel_requested",
         resource_type="marketplace_listing_subscription", resource_id=row.id,
-        after_data={"tenant_id": tenant.id, "status": row.status, "cancel_at_cycle_end": True},
+        after_data={"tenant_id": tenant.id, "listing_type": kind, "status": row.status, "cancel_at_cycle_end": True},
         ip_address=request.client.host if request.client else None))
     db.commit()
-    return {"status": row.status, "message": "Cancellation request sent to Razorpay."}
+    return {"status": row.status, "listing_type": kind, "message": "Cancellation request sent to Razorpay."}
 
 
 @router.post("/webhooks/razorpay")
