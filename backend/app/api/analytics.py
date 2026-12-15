@@ -134,7 +134,6 @@ def visitor_trend(start:str|None=None,end:str|None=None,device_type:str|None=Non
             "session_id":session.id,
             "user_id":visitor.id,
             "name":visitor.full_name,
-            "email":visitor.email,
             "role":visitor.role.code,
             "device":session.device,
             "device_type":session.device_type or "desktop",

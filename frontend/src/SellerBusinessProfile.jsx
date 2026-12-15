@@ -37,7 +37,7 @@ export default function SellerBusinessProfile(){
   <form onSubmit={save}>
    <div className="row g-3">
     <div className="col-md-6"><label className="form-label">Legal / business name</label><input className="form-control" value={form.legal_name} onChange={e=>change('legal_name',e.target.value)} required/></div>
-    <div className="col-md-6"><label className="form-label">Account type</label><select className="form-select" value={form.bank_account_type} onChange={e=>change('bank_account_type',e.target.value)}><option value="savings">Savings</option><option value="current">Current</option></select></div>
+    <div className="col-md-6"><label className="form-label">Account type</label><select className="form-select" value={form.bank_account_type} onChange={e=>{change('bank_account_type',e.target.value);if(e.target.value==='current')change('gst_registered',true)}}><option value="savings">Savings</option><option value="current">Current</option></select></div>
     <div className="col-md-4"><label className="form-label">GST registered?</label><select className="form-select" value={form.gst_registered?'yes':'no'} onChange={e=>change('gst_registered',e.target.value==='yes')}><option value="no">No</option><option value="yes">Yes</option></select></div>
     <div className="col-md-8"><label className="form-label">GSTIN {form.bank_account_type==='current'?'(mandatory for current account)':'(optional for savings account)'}</label><input className="form-control text-uppercase" maxLength={15} value={form.gstin} onChange={e=>change('gstin',e.target.value.toUpperCase())} disabled={!form.gst_registered} required={form.bank_account_type==='current'}/></div>
    </div>
