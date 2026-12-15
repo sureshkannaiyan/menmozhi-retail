@@ -20,17 +20,22 @@ export default function AICreditsWorkspace(){
  const [loading,setLoading]=useState(false);
  const [message,setMessage]=useState('');
  const [error,setError]=useState('');
+ const [freeQuota,setFreeQuota]=useState('');
+ const [quotaBusy,setQuotaBusy]=useState(false);
 
  async function load(){
   setLoading(true);setError('');
   try{
-   const {data:wallets}=await api.get('/tryon/admin/credits/wallets');
+   const [{data:wallets},{data:quota}]=await Promise.all([api.get('/tryon/admin/credits/wallets'),...(isSuper?[api.get('/tryon/admin/quota')]:[Promise.resolve({data:{daily_limit:''}})])]);
    setData(wallets);
+   if(isSuper)setFreeQuota(String(quota.daily_limit??0));
    setTarget(current=>current&&wallets.users?.some(x=>x.user_id===current)?current:(wallets.users?.[0]?.user_id||''));
   }catch(e){setError(detailOf(e,'Unable to load AI credit wallets.'));}
   finally{setLoading(false);}
  }
  useEffect(()=>{load()},[]);
+
+ async function saveFreeQuota(event){event.preventDefault();setQuotaBusy(true);setError('');setMessage('');try{const {data}=await api.put('/tryon/admin/quota',{daily_limit:Number(freeQuota)});setFreeQuota(String(data.daily_limit));setMessage(`Customer free Try-On allowance updated to ${data.daily_limit} per day.`)}catch(e){setError(detailOf(e,'Unable to update free Try-On allowance.'))}finally{setQuotaBusy(false)}}
 
  async function allocate(event){
   event.preventDefault();setBusy(true);setError('');setMessage('');
@@ -56,6 +61,14 @@ export default function AICreditsWorkspace(){
   <div className="welcome-row"><div><h3>Virtual Try-On AI Credits</h3><p>{isSuper?'Provision platform credits to retailer admin and staff accounts.':'Transfer available retailer credits to customer accounts.'}</p></div><button className="btn btn-outline-primary" onClick={load} disabled={loading}>{loading?'Refreshing…':'Refresh balances'}</button></div>
   {error&&<div className="alert alert-danger d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
   {message&&<div className="alert alert-success d-flex align-items-center justify-content-between gap-2" role="status"><span>{message}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss message" onClick={()=>setMessage('')}/></div>}
+  {isSuper&&<div className="panel-card mb-3">
+   <h5>Customer free Virtual Try-On allowance</h5>
+   <p className="text-muted small">Set how many free single-view Try-On generations each customer receives per day. Paid image credits remain available after the free allowance is used.</p>
+   <form onSubmit={saveFreeQuota} className="row g-3 align-items-end">
+    <div className="col-12 col-sm-7"><label className="form-label">Free Try-On count per customer / day</label><input className="form-control" type="number" min="0" max="1000" step="1" required value={freeQuota} onChange={e=>setFreeQuota(e.target.value)}/></div>
+    <div className="col-12 col-sm-5"><button className="btn btn-primary w-100" disabled={quotaBusy||freeQuota==='' }>{quotaBusy?'Saving…':'Save free allowance'}</button></div>
+   </form>
+  </div>}
   <div className="panel-card mb-3">
    <small className="text-muted">Your available AI credit balance</small>
    <div className="display-5 fw-bold">{Number(data.own_balance||0).toLocaleString('en-IN')}</div>

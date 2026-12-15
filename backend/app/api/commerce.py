@@ -595,12 +595,16 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  requested_slug=str(data.get('tenant_slug') or '').strip() or None
  requested_tenant=resolve_public_tenant(db,requested_slug) if requested_slug else None
  product_tenant_ids={effective_product_tenant_id(db,p) for p in all_products.values() if p and effective_product_tenant_id(db,p)}
- if requested_tenant:
+ if len(product_tenant_ids)>1:
+  raise HTTPException(409,'Your cart contains products from multiple stores. Open one retailer storefront and checkout that store separately.')
+ # Resolve the retailer from the actual cart products. This prevents a stale tenant query parameter from hiding otherwise valid cart items.
+ actual_cart_tenant_id=next(iter(product_tenant_ids)) if len(product_tenant_ids)==1 else None
+ if requested_tenant and actual_cart_tenant_id and requested_tenant.id!=actual_cart_tenant_id:
+  tenant_id=actual_cart_tenant_id
+ elif requested_tenant:
   tenant_id=requested_tenant.id
  else:
-  if len(product_tenant_ids)>1:
-   raise HTTPException(409,'Your cart contains products from multiple stores. Open one retailer storefront and checkout that store separately.')
-  tenant_id=next(iter(product_tenant_ids)) if len(product_tenant_ids)==1 else None
+  tenant_id=actual_cart_tenant_id
  if not tenant_id:
   raise HTTPException(409,'This cart is not linked to a retailer store. Please add products from a retailer storefront again.')
  tenant=db.get(Tenant,tenant_id)

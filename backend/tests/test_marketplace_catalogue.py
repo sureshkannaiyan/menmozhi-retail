@@ -38,4 +38,7 @@ def test_virtual_tryon_category_allowlist():
     assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Beauty & Personal Care"))
     assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Home & Interiors"))
     assert not vto_category_allowed(SimpleNamespace(listing_type="services", name="Interior design"))
-    assert not vto_category_allowed(SimpleNamespace(listing_type="products", name="Laptop accessories"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Laptop accessories"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Flooring & Tiles"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Doors & Windows"))
+    assert vto_category_allowed(SimpleNamespace(listing_type="products", name="Furniture"))

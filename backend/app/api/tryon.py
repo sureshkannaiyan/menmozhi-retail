@@ -19,7 +19,7 @@ from app.core.security import decode_token, hash_password
 from app.services.payment_accounts import menmozhi_credentials
 from app.services.tryon_billing import tryon_credit_quote, verify_captured_payment, apply_captured_image_credits, calculate_purchased_reservation, parse_image_counts
 from app.services.guest_sessions import guest_token_digest, new_guest_token
-from app.services.tenancy import tenant_for_user, resolve_public_tenant
+from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
 from app.core.storage import TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import redis_event_stream
@@ -28,6 +28,16 @@ router=APIRouter(prefix="/tryon",tags=["virtual-try-on"])
 UPLOAD=TRYON_UPLOADS
 UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
+
+def effective_product_tenant_id(db, product):
+    if not product:
+        return None
+    if product.tenant_id:
+        return product.tenant_id
+    if product.retailer_id:
+        return db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+    return None
+
 
 def business_today():
     try:
@@ -179,19 +189,24 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
         Product.is_published.is_(True),Product.status=="approved",
         Product.is_archived.is_(False),
     ))
-    if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None):
+    if not product or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None):
         raise HTTPException(404,"This product is not available for Virtual Try-On")
     tenant_slug=str(payload.get("tenant_slug") or "").strip() or None
     if tenant_slug:
         tenant=resolve_public_tenant(db,tenant_slug)
-        if product.tenant_id!=tenant.id:
+        if effective_product_tenant_id(db,product)!=tenant.id:
             raise HTTPException(404,"This product is not part of the selected retailer store")
     elif user.role.code in ("admin","end_user","staff","manager"):
         tenant=tenant_for_user(db,user)
-        if product.tenant_id!=tenant.id:
+        if effective_product_tenant_id(db,product)!=tenant.id:
             raise HTTPException(404,"This product is not part of your retailer store")
     if user.role.code not in ("customer","admin","end_user","staff","manager"):
         raise HTTPException(403,"This account cannot use product Virtual Try-On")
+    if not tenant:
+        tenant=db.get(Tenant,effective_product_tenant_id(db,product))
+    feature=tenant_setting(db,tenant.id,"virtual_tryon",{}) if tenant else {}
+    if not feature.get("enabled",False) or not feature.get("retailer_enabled",False):
+        raise HTTPException(403,"Virtual Try-On is not enabled by this retailer.")
     variant_id=str(payload.get("variant_id") or "").strip() or None
     variant=db.scalar(select(ProductVariant).where(
         ProductVariant.id==variant_id,ProductVariant.product_id==product.id,
@@ -204,7 +219,7 @@ def track_tryon_click(payload:dict,user:User=Depends(tryon_actor),db:Session=Dep
            else product.selling_price)
     is_guest=bool(user.email and user.email.endswith("@guest.menmozhi.invalid"))
     db.add(CommerceActivityEvent(
-        user_id=user.id,tenant_id=product.tenant_id,event_type="tryon_clicked",product_id=product.id,
+        user_id=user.id,tenant_id=tenant.id,event_type="tryon_clicked",product_id=product.id,
         variant_id=variant.id if variant else None,product_name=product.name[:220],
         sku=(variant.sku if variant else product.sku),
         variant_name=variant.name if variant else None,quantity=1,
@@ -308,11 +323,15 @@ async def create_job(
     product=None
     if product_id:
         product=db.scalar(select(Product).where(Product.id==product_id,Product.is_published.is_(True),Product.status=="approved",Product.is_archived.is_(False),Product.vto_eligible.is_(True)))
-        if not product or not product.tenant_id or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None): raise HTTPException(404,"Product is not available for Virtual Try-On")
+        if not product or not vto_category_allowed(db.get(Category,product.category_id) if product.category_id else None): raise HTTPException(404,"Product is not available for Virtual Try-On")
         if not selected_tenant:
-            selected_tenant=db.get(Tenant,product.tenant_id)
-        if not selected_tenant or product.tenant_id!=selected_tenant.id:
+            selected_tenant=db.get(Tenant,effective_product_tenant_id(db,product))
+        if not selected_tenant or effective_product_tenant_id(db,product)!=selected_tenant.id:
             raise HTTPException(404,"This product is not part of the selected retailer store")
+    if product:
+        feature=tenant_setting(db,selected_tenant.id,"virtual_tryon",{})
+        if not feature.get("enabled",False) or not feature.get("retailer_enabled",False):
+            raise HTTPException(403,"Virtual Try-On is not enabled by this retailer.")
     # A physical in-store garment is now shown in the same customer photo. The
     # optional garment_image field remains for compatibility with older clients.
     single_image_physical = product is None and garment_image is None
@@ -898,6 +917,26 @@ async def tryon_credit_webhook(request:Request,db:Session=Depends(get_db),signat
     db.commit();finish_webhook(db,ledger,"processed")
     return {"received":True,"credited":bool(applied),"input_images_balance":wallet.input_images_balance,
         "output_images_balance":wallet.output_images_balance}
+
+
+@router.get("/admin/quota")
+def get_tryon_quota(user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    cfg=quota_config(db)
+    return {"daily_limit":int(cfg.daily_limit),"enabled":bool(cfg.enabled)}
+
+
+@router.put("/admin/quota")
+def update_tryon_quota(payload:dict,user:User=Depends(allow_roles("super_admin")),db:Session=Depends(get_db)):
+    try:
+        daily_limit=int(payload.get("daily_limit",0))
+    except (TypeError,ValueError):
+        raise HTTPException(400,"Free Try-On allowance must be a whole number")
+    if daily_limit<0 or daily_limit>1000:
+        raise HTTPException(400,"Free Try-On allowance must be between 0 and 1,000 per customer per day")
+    cfg=quota_config(db)
+    cfg.daily_limit=daily_limit
+    db.commit()
+    return {"saved":True,"daily_limit":int(cfg.daily_limit),"enabled":bool(cfg.enabled)}
 
 
 @router.get("/admin/credits/defaults")

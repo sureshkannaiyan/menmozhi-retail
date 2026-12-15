@@ -160,6 +160,7 @@ def storefront_admin_tenants(
             "marketplace_visible":tenant.marketplace_visible,
             "marketplace_featured":tenant.marketplace_featured,
             "marketplace_subscription_exempt":tenant.marketplace_subscription_exempt,
+            "virtual_tryon_enabled":bool(tenant_setting(db,tenant.id,"virtual_tryon",{}).get("enabled",False)),
             "deleted_at":tenant.deleted_at.isoformat() if tenant.deleted_at else None,
             "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
             "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
@@ -303,7 +304,40 @@ def storefront_config(request: Request, tenant_slug: str | None = None, db: Sess
         "branding": branding,
         "homepage": homepage,
         "currency": identity.get("currency", "INR"),
+        "virtual_tryon_enabled": bool(tenant_setting(db,tenant.id,"virtual_tryon",{}).get("enabled",False)),
     }
+
+
+@router.patch("/admin/tenants/{tenant_id}/virtual-tryon")
+def update_tenant_virtual_tryon(tenant_id: str, data: dict, user: User = Depends(allow_roles("super_admin")), db: Session = Depends(get_db)):
+    tenant=db.get(Tenant,tenant_id)
+    if not tenant:
+        raise HTTPException(404,"Retailer tenant not found.")
+    enabled=bool(data.get("enabled",False))
+    setting=tenant_setting(db,tenant.id,"virtual_tryon",{})
+    setting.update({"enabled":enabled,"updated_by":user.id})
+    save_tenant_setting(db,tenant.id,"virtual_tryon",setting)
+    db.commit()
+    return {"tenant_id":tenant.id,"enabled":enabled}
+
+
+@router.get("/admin/virtual-tryon")
+def get_retailer_virtual_tryon(tenant_slug: str | None = None, user: User = Depends(storefront_manage_access), db: Session = Depends(get_db)):
+    tenant=managed_tenant(db,user,tenant_slug)
+    setting=tenant_setting(db,tenant.id,"virtual_tryon",{})
+    return {"enabled":bool(setting.get("enabled",False)),"retailer_enabled":bool(setting.get("retailer_enabled",False)),"available":bool(setting.get("enabled",False))}
+
+
+@router.put("/admin/virtual-tryon")
+def set_retailer_virtual_tryon(data: dict, tenant_slug: str | None = None, user: User = Depends(storefront_manage_access), db: Session = Depends(get_db)):
+    tenant=managed_tenant(db,user,tenant_slug)
+    setting=tenant_setting(db,tenant.id,"virtual_tryon",{})
+    if not setting.get("enabled",False):
+        raise HTTPException(403,"Virtual Try-On must first be enabled for this retailer by Super Admin.")
+    setting["retailer_enabled"]=bool(data.get("retailer_enabled",False))
+    save_tenant_setting(db,tenant.id,"virtual_tryon",setting)
+    db.commit()
+    return {"enabled":True,"retailer_enabled":setting["retailer_enabled"],"available":True}
 
 
 @router.get("/branches")
