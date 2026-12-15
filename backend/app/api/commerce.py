@@ -355,7 +355,12 @@ def commerce_config(tenant_slug:str|None=None,db:Session=Depends(get_db)):
   shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
  except Exception:
   shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
- return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+ try:
+  platform_gateway=menmozhi_credentials(db)
+  payment_mode='razorpay_test' if platform_gateway['mode']=='test' else 'razorpay_live'
+ except HTTPException:
+  payment_mode='simulation' if settings.APP_ENV.lower()!='production' else 'unconfigured'
+ return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':payment_mode,'simulation_enabled':payment_mode=='simulation','business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
  from app.core.security import validate_customer_password
