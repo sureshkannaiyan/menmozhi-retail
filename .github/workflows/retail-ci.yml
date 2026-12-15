@@ -59,6 +59,8 @@ jobs:
   backend-compile:
     name: Backend Python 3.12 checks
     runs-on: ubuntu-latest
+    env:
+      UPLOADS_ROOT: /tmp/menmozhi-ci-uploads
     defaults:
       run:
         working-directory: backend
