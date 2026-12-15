@@ -76,3 +76,11 @@ class MarketplaceSettlement(Base):
     status: Mapped[str] = mapped_column(String(24), default="paid")
     actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class MarketplaceListingPricing(Base):
+    __tablename__ = "marketplace_listing_pricing"
+    listing_type: Mapped[str] = mapped_column(String(20), primary_key=True)
+    fee: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=18, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
