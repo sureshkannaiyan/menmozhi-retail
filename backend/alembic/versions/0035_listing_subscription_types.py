@@ -1,5 +1,6 @@
 """Split marketplace listing subscriptions by products and services; configure fees."""
 from alembic import op
+from datetime import datetime, timezone
 import sqlalchemy as sa
 
 revision = "0035_listing_subscription_types"
@@ -23,7 +24,7 @@ def upgrade():
     )
     op.bulk_insert(sa.table("marketplace_listing_pricing",
         sa.column("listing_type", sa.String), sa.column("fee", sa.Numeric), sa.column("gst_rate", sa.Numeric), sa.column("updated_at", sa.DateTime(timezone=True))),
-        [{"listing_type":"products","fee":49,"gst_rate":18,"updated_at":sa.func.now()},
+        [{"listing_type":"products","fee":49,"gst_rate":18,"updated_at":datetime.now(timezone.utc)},
          {"listing_type":"services","fee":99,"gst_rate":18,"updated_at":sa.func.now()}])
 
 
