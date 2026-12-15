@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 import uuid
-from sqlalchemy import String, DateTime, Boolean, ForeignKey, Text, Numeric, JSON
+from sqlalchemy import String, DateTime, Boolean, ForeignKey, Text, Numeric, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.database import Base
 
@@ -27,8 +27,10 @@ class MarketplaceSellerProfile(Base):
 
 class MarketplaceListingSubscription(Base):
     __tablename__ = "marketplace_listing_subscriptions"
+    __table_args__ = (UniqueConstraint("tenant_id", "listing_type", name="uq_marketplace_listing_tenant_type"),)
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), unique=True, index=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    listing_type: Mapped[str] = mapped_column(String(20), default="services", nullable=False, index=True)
     owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     razorpay_plan_id: Mapped[str] = mapped_column(String(120))
     razorpay_subscription_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
