@@ -240,8 +240,10 @@ def update_listing_pricing(data: dict, request: Request, user: User = Depends(cu
         rate = Decimal(str(data.get("gst_rate", 18)))
     except Exception:
         raise HTTPException(400, "Enter valid fee and GST rate.")
-    if fee < 0 or fee > 1000000 or rate < 0 or rate > 100:
+    if not fee.is_finite() or not rate.is_finite() or fee < 0 or fee > 1000000 or rate < 0 or rate > 100:
         raise HTTPException(400, "Fee or GST rate is outside the allowed range.")
+    fee = fee.quantize(Decimal("0.01"))
+    rate = rate.quantize(Decimal("0.01"))
     row = db.get(MarketplaceListingPricing, kind)
     if not row:
         row = MarketplaceListingPricing(listing_type=kind, fee=fee, gst_rate=rate)
