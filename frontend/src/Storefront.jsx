@@ -87,6 +87,10 @@ export default function Storefront({tenantSlug=null}){
   const nextSize=kind==='size'?String(value):selectedSize;
   setSelectedColor(nextColor);setSelectedSize(nextSize);
   const match=variantOptions.find(v=>(!hasColorOptions||variantValue(v,'color')===nextColor)&&(!hasSizeOptions||variantValue(v,'size')===nextSize)&&(Number(v.stock??0)>0||v.in_stock===true));
+  if(!match&&hasColorOptions&&hasSizeOptions){
+   if(kind==='color')setSelectedSize('');
+   else setSelectedColor('');
+  }
   setSelectedVariant(match||null);setQty(1);setZoom(1);setVariantPrompt([]);
  }
  function missingVariantSelections(product=selected,color=selectedColor,size=selectedSize){
