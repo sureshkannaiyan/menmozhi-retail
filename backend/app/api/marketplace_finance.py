@@ -51,6 +51,8 @@ def _out(row: MarketplaceSellerProfile):
         "bank_account_masked": ("••••" + row.bank_account_last4) if row.bank_account_last4 else None,
         "bank_details_configured": bool(row.bank_details_enc),
         "bank_verified": bool(row.bank_verified),
+        "bank_account_type": row.bank_account_type,
+        "office_address": row.office_address or {},
     }
 
 
@@ -67,7 +69,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
     allowed = {"legal_name", "gst_registered", "gstin", "state", "country",
-        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "clear_bank_details"}
+        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "bank_account_type", "office_address", "clear_bank_details"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported seller profile field.")
     row = _profile(db, tenant.id)
@@ -76,6 +78,11 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     gstin = str(data.get("gstin", row.gstin or "") or "").strip().upper() or None
     if gst_registered and (not gstin or not re.fullmatch(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]", gstin)):
         raise HTTPException(400, "Enter a valid 15-character GSTIN for a GST-registered seller.")
+    account_type = str(data.get("bank_account_type", row.bank_account_type or "") or "").strip().lower() or None
+    if account_type and account_type not in ("savings", "current"):
+        raise HTTPException(400, "Choose Savings or Current account type.")
+    if account_type == "current" and (not gst_registered or not gstin):
+        raise HTTPException(400, "GST registration and GSTIN are mandatory for a current account.")
     if not gst_registered:
         gstin = None
     state = str(data.get("state", row.state or "") or "").strip() or None
@@ -87,6 +94,14 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     row.gstin = gstin
     row.state = state
     row.country = country
+    if "bank_account_type" in data:
+        row.bank_account_type = account_type
+    if "office_address" in data:
+        office = data.get("office_address") or {}
+        required_address = ("name", "building_no", "street", "village_city_town", "district", "state", "country", "pin", "mobile")
+        if not isinstance(office, dict) or any(not str(office.get(key) or "").strip() for key in required_address):
+            raise HTTPException(400, "Complete all required office address fields before saving.")
+        row.office_address = {key: str(value).strip() for key, value in office.items() if key in (*required_address, "address_line_2")}
 
     bank_keys = ("bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name")
     supplied = any(key in data for key in bank_keys)
@@ -95,15 +110,21 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         account = re.sub(r"\s+", "", str(data.get("bank_account_number") or ""))
         ifsc = str(data.get("bank_ifsc") or "").strip().upper()
         bank_name = str(data.get("bank_name") or "").strip()
+        account_type = str(data.get("bank_account_type") or row.bank_account_type or "").strip().lower()
+        if account_type not in ("savings", "current"):
+            raise HTTPException(400, "Choose Savings or Current account type.")
+        if account_type == "current" and (not gst_registered or not gstin):
+            raise HTTPException(400, "GST registration and GSTIN are mandatory for a current account.")
         if not holder or not bank_name or not re.fullmatch(r"[0-9]{8,18}", account):
             raise HTTPException(400, "Enter the account holder, bank name and a valid 8–18 digit account number.")
         if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", ifsc):
             raise HTTPException(400, "Enter a valid IFSC code.")
         encrypted = _fernet().encrypt(json.dumps({
-            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name,
+            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name, "account_type": account_type,
         }, separators=(",", ":")).encode()).decode()
         row.bank_details_enc = encrypted
         row.bank_account_last4 = account[-4:]
+        row.bank_account_type = account_type
         row.bank_verified = False
     if data.get("clear_bank_details"):
         row.bank_details_enc = None
