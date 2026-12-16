@@ -107,6 +107,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
         "Keep the background calm and uncluttered; do not retain shelves, curtains, household objects, mirrors, cables or room details from the source photo. Blend hair, fabric and body edges naturally without halos or cut-out artifacts. "
         + view_instruction + " "
         + context
+        + measurement_instruction
         + " Use only design details visible in the product reference; do not invent hidden patterns or logos. "
         "Make the item realistically fitted and scaled to the person. Do not add unrelated accessories, captions, watermarks or extra text."
     )
