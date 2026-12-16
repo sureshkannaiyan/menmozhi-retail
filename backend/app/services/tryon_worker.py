@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.database import SessionLocal
 from app.core.config import settings
-from app.models import TryOnJob, Product, ProductImage, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
+from app.models import TryOnJob, Product, ProductImage, CustomerBodyMeasurements, User, TryOnDailyUsage, ClientServiceWallet, ClientCreditTransaction, AICreditWallet, AICreditTransaction
 from app.core.storage import UPLOADS_ROOT, TRYON_UPLOADS, TRYON_RESULTS
 from app.services.realtime import publish_event
 from app.services.tryon_prompts import VIEW_PROMPTS, add_brand_watermark
@@ -59,6 +59,19 @@ def process_tryon(job_id:str):
         db.commit()
         _publish_job(job)
         logger.info("Try-On worker picked up job_id=%s views=%s",job_id,requested_views)
+        # Measurements are loaded only from the authenticated customer's private profile.
+        # They are never copied into job metadata, retailer-visible logs or public API responses.
+        body_measurements = None
+        shopper = db.get(User, job.shopper_id)
+        if shopper and shopper.role and shopper.role.code == "customer":
+            saved_measurements = db.scalar(select(CustomerBodyMeasurements).where(
+                CustomerBodyMeasurements.user_id == shopper.id
+            ))
+            if saved_measurements and isinstance(saved_measurements.values, dict) and saved_measurements.values:
+                body_measurements = {
+                    "unit": saved_measurements.unit or "cm",
+                    "measurements": dict(saved_measurements.values),
+                }
         product=None
         single_image_physical=not job.product_id and not job.garment_image_path
         garment_path=None
