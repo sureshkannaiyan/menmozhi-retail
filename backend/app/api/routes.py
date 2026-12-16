@@ -13,7 +13,7 @@ from rq import Queue
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.security import verify_password, create_access_token, hash_password, digest_value, validate_password_strength
-from app.models import User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress, Tenant
+from app.models import CustomerBodyMeasurements, User, Role, Permission, RolePermission, UserPermission, UserBranchAccess, AuthChallenge, CaptchaChallenge, UserSession, LoginHistory, BusinessSetting, Branch, AuditLog, Product, ShoppingCartItem, RetailOrder, CustomerAddress, Tenant
 from app.schemas.auth import LoginIn, RefreshIn, TokenOut, UserOut, BranchIn, BusinessIn, StaffCreateIn, StaffUpdateIn, OtpRequestIn, OtpVerifyIn, PasswordResetIn, CaptchaVerifyIn
 from app.api.deps import current_user, allow_roles, has_permission, allowed_branch_ids
 from app.services.realtime import publish_event, redis_event_stream
@@ -155,6 +155,15 @@ def captcha(db: Session = Depends(get_db)):
 def login(data:LoginIn,request:Request,db:Session=Depends(get_db)):
     check_captcha(db, data.captcha_id, data.captcha_answer)
     user=db.scalar(select(User).where(User.email==data.email.lower()))
+    if user and user.role.code in ("admin", "end_user", "staff", "manager"):
+        retailer_tenant = db.scalar(select(Tenant).where(
+            (Tenant.id == user.tenant_id) | (Tenant.owner_user_id == user.id) |
+            (Tenant.owner_user_id == user.retailer_id)
+        ))
+        if retailer_tenant and (not retailer_tenant.account_enabled or retailer_tenant.status != "active" or retailer_tenant.deleted_at):
+            db.add(LoginHistory(user_id=user.id,email_attempted=data.email.lower(),success=False,ip_address=request.client.host if request.client else None))
+            db.commit()
+            raise HTTPException(status_code=403, detail="This retailer account is currently disabled. Contact Menmozhi Super Admin.")
     ok=bool(user and user.is_active and user.is_verified and verify_password(data.password,user.password_hash))
     db.add(LoginHistory(user_id=user.id if user else None,email_attempted=data.email.lower(),success=ok,ip_address=request.client.host if request.client else None))
     if not ok:
@@ -234,6 +243,58 @@ def update_profile(data:dict, user:User=Depends(current_user), db:Session=Depend
     if not user.full_name: raise HTTPException(400,"Full name is required")
     db.commit(); db.refresh(user)
     return {**get_profile(user),"updated":True,"message":"Account details updated"}
+
+
+BODY_MEASUREMENT_FIELDS = {
+    "height", "chest_circumference", "waist_circumference", "hip_circumference",
+    "arm_length", "upper_arm_circumference", "wrist_circumference", "leg_length",
+    "thigh_circumference", "calf_circumference", "ankle_circumference",
+}
+
+@router.get('/profile/body-measurements')
+def get_body_measurements(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(CustomerBodyMeasurements).where(CustomerBodyMeasurements.user_id == user.id))
+    return {"unit": row.unit if row else "cm", "measurements": row.values if row else {}, "updated_at": row.updated_at if row else None}
+
+@router.put('/profile/body-measurements')
+def save_body_measurements(data: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if set(data) - {"unit", "measurements"}:
+        raise HTTPException(400, "Unsupported body measurement field.")
+    unit = str(data.get("unit") or "cm").lower()
+    if unit not in ("cm", "in"):
+        raise HTTPException(400, "Choose centimetres or inches.")
+    values = data.get("measurements")
+    if not isinstance(values, dict) or set(values) - BODY_MEASUREMENT_FIELDS:
+        raise HTTPException(400, "Invalid body measurement fields.")
+    clean = {}
+    for key, raw in values.items():
+        if raw in (None, ""):
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise HTTPException(400, f"Enter a valid number for {key.replace('_', ' ')}.")
+        if not 1 <= value <= 300:
+            raise HTTPException(400, f"{key.replace('_', ' ').title()} must be between 1 and 300 {unit}.")
+        clean[key] = round(value, 2)
+    row = db.scalar(select(CustomerBodyMeasurements).where(CustomerBodyMeasurements.user_id == user.id))
+    if row is None:
+        row = CustomerBodyMeasurements(user_id=user.id, unit=unit, values=clean)
+        db.add(row)
+    else:
+        row.unit = unit
+        row.values = clean
+    db.commit()
+    db.refresh(row)
+    return {"unit": row.unit, "measurements": row.values, "updated_at": row.updated_at}
+
+@router.delete('/profile/body-measurements')
+def delete_body_measurements(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    row = db.scalar(select(CustomerBodyMeasurements).where(CustomerBodyMeasurements.user_id == user.id))
+    if row:
+        db.delete(row)
+        db.commit()
+    return {"ok": True, "message": "Body measurements removed from your profile."}
 
 @router.post('/profile/password/otp')
 def request_profile_password_otp(request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):

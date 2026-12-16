@@ -73,10 +73,12 @@ def marketplace_home_feed(
     tenants = db.scalars(
         select(Tenant).where(
             Tenant.status == "active",
+            Tenant.account_enabled.is_(True),
             Tenant.deleted_at.is_(None),
             Tenant.marketplace_visible.is_(True),
             or_(
                 Tenant.marketplace_subscription_exempt.is_(True),
+                Tenant.products_subscription_exempt.is_(True),
                 Tenant.id.in_(select(MarketplaceListingSubscription.tenant_id).where(
                     MarketplaceListingSubscription.status == "active"
                 )),
@@ -119,7 +121,7 @@ def marketplace_home_feed(
         }
         stores.append(store)
 
-        if listing_type in ("all", "products") and (tenant.marketplace_subscription_exempt or "products" in paid_by_tenant.get(tenant.id, set())):
+        if listing_type in ("all", "products") and (tenant.marketplace_subscription_exempt or tenant.products_subscription_exempt or "products" in paid_by_tenant.get(tenant.id, set())):
             product_query = select(Product).where(
                 Product.is_archived.is_(False),
                 Product.is_published.is_(True),

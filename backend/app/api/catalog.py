@@ -413,6 +413,38 @@ def add_variant(product_id:str,data:VariantIn,user:User=Depends(current_user),db
     values=data.model_dump(); values['sku']=sku; values['barcode']=barcode; values['name']=data.name.strip()
     v=ProductVariant(product_id=product_id,tenant_id=p.tenant_id,**values);db.add(v);db.commit();db.refresh(v);return {'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes,'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url}
 
+@router.patch('/products/{product_id}/variants/{variant_id}')
+def update_product_variant(product_id:str,variant_id:str,data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require_product_media(user,db)
+    product=db.get(Product,product_id)
+    variant=db.get(ProductVariant,variant_id)
+    if not product or product.is_archived or not variant or variant.product_id!=product.id:
+        raise HTTPException(404,'Product variant not found')
+    require_product_owner(product,user,db)
+    if set(data)!={'attributes'} or not isinstance(data.get('attributes'),dict):
+        raise HTTPException(400,'Only variant attributes can be updated here')
+    attributes=dict(data['attributes'])
+    measurements=attributes.get('garment_measurements')
+    if measurements is not None:
+        if not isinstance(measurements,dict) or str(measurements.get('unit') or 'cm') not in ('cm','in'):
+            raise HTTPException(400,'Invalid garment measurement unit')
+        clean={'unit':str(measurements.get('unit') or 'cm')}
+        allowed={'chest','waist','hip','garment_length','sleeve_length','sleeve_circumference','trouser_length','thigh_width','leg_opening'}
+        if set(measurements)-allowed-{'unit'}:
+            raise HTTPException(400,'Unsupported garment measurement field')
+        for key,value in measurements.items():
+            if key=='unit' or value in (None,''): continue
+            try: number=float(value)
+            except (TypeError,ValueError): raise HTTPException(400,'Enter valid numeric garment measurements')
+            if not 0<number<=500: raise HTTPException(400,'Garment measurements must be greater than 0 and at most 500')
+            clean[key]=round(number,2)
+        attributes['garment_measurements']=clean
+    variant.attributes=attributes
+    db.commit()
+    db.refresh(variant)
+    return {'id':variant.id,'attributes':variant.attributes}
+
+
 @router.post('/products/{product_id}/images')
 def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require_product_media(user,db);p=db.get(Product,product_id)

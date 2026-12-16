@@ -981,3 +981,12 @@
  .shop-detail .detail-info button,.shop-detail .detail-gallery button{pointer-events:auto!important;touch-action:manipulation!important}
  .shop-detail{padding-bottom:calc(112px + env(safe-area-inset-bottom))!important}
 }
+
+
+.garment-measurements{margin:14px 0;padding:14px;border:1px solid #dce8f7;border-radius:14px;background:#f7faff}
+.garment-measurements h3{font-size:16px;margin:0 0 4px;color:#174f99}
+.garment-measurements-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;margin-top:10px}
+.garment-measurements-grid span{display:flex;flex-direction:column;gap:3px;padding:9px;border-radius:9px;background:#fff;border:1px solid #e2ebf6}
+.garment-measurements-grid span small{font-size:11px;color:#687f9b}
+.garment-measurements-grid span b{font-size:13px;color:#183d69}
+@media(max-width:575px){.garment-measurements-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

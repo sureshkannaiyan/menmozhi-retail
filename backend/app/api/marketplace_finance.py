@@ -208,7 +208,7 @@ def get_listing_subscription(listing_type: str = "services", tenant_slug: str | 
     row = db.scalar(select(MarketplaceListingSubscription).where(
         MarketplaceListingSubscription.tenant_id == tenant.id,
         MarketplaceListingSubscription.listing_type == kind))
-    exempt = bool(tenant.marketplace_subscription_exempt) or user.role.code == "super_admin"
+    exempt = bool(tenant.marketplace_subscription_exempt or (kind == "products" and tenant.products_subscription_exempt)) or user.role.code == "super_admin"
     return {"tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.display_name},
         "listing_type": kind, "billing_period": "monthly" if kind == "products" else "yearly",
         "fee": str(fee), "gst_rate": str(gst_rate), "gst_amount": str(gst), "total_amount": str(total),
@@ -265,8 +265,8 @@ def start_listing_subscription(request: Request, listing_type: str = "services",
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
     kind = _listing_type(listing_type)
-    if user.role.code == "super_admin" or tenant.marketplace_subscription_exempt:
-        raise HTTPException(400, "This tenant is exempt from listing subscription payments.")
+    if user.role.code == "super_admin" or tenant.marketplace_subscription_exempt or (kind == "products" and tenant.products_subscription_exempt):
+        raise HTTPException(400, "This tenant is exempt from this listing subscription payment.")
     fee, gst_rate, gst, total = _listing_price(db, kind)
     existing = db.scalar(select(MarketplaceListingSubscription).where(
         MarketplaceListingSubscription.tenant_id == tenant.id,

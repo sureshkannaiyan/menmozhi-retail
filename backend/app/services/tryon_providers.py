@@ -251,7 +251,7 @@ def save_active_provider(db: Session, provider: str) -> dict:
     return get_provider_settings(db)
 
 
-def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str, product=None, db: Session | None = None) -> bytes:
+def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str, product=None, db: Session | None = None, body_measurements: dict | None = None) -> bytes:
     """Run Nano Banana 3 image editing through the Google Cloud global Gemini endpoint."""
     credential_json = get_provider_api_key("gemini_nano_banana_3", db)
     if not credential_json:
@@ -286,6 +286,7 @@ def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str
             product=product,
             is_physical_garment=product is None,
             physical_garment_in_same_image=single_image,
+            body_measurements=body_measurements,
         )
         person_name, person_bytes, person_mime = _provider_upload_tuple(person_path)
         content_parts = [types.Part.from_text(text=prompt)]
@@ -351,11 +352,13 @@ def _safe_download(url: str, api_key: str | None, allowed_hosts: set[str], timeo
     return response.content
 
 
-def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str, api_key: str) -> bytes:
+def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str, api_key: str, body_measurements: dict | None = None) -> bytes:
     base = settings.GENLOOK_API_BASE_URL.rstrip("/")
     timeout = int(settings.GENLOOK_TIMEOUT_SECONDS)
     title = str(getattr(product, "name", "") or "Selected garment").strip()
     description = str(getattr(product, "description", "") or "").strip()
+    fit_guidance = build_tryon_prompt(view, product=product, is_physical_garment=product is None, body_measurements=body_measurements)
+    description = (description + "\n\nVirtual fitting guidance: " + fit_guidance).strip()
     payload = {
         "products": [{
             "externalId": "retail-" + str(getattr(product, "id", "") or person_path.stem)[:80],
@@ -426,7 +429,7 @@ def _pruna_upload(path: Path, api_key: str, base: str, timeout: int) -> str:
     return url
 
 
-def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_key: str) -> bytes:
+def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_key: str, body_measurements: dict | None = None) -> bytes:
     base = settings.PRUNA_API_BASE_URL.rstrip("/")
     timeout = int(settings.PRUNA_TIMEOUT_SECONDS)
     person_url = _pruna_upload(person_path, api_key, base, timeout)
@@ -436,6 +439,7 @@ def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_
         product=product,
         is_physical_garment=product is None,
         physical_garment_in_same_image=person_path.resolve() == garment_path.resolve(),
+        body_measurements=body_measurements,
     )
     response = requests.post(
         f"{base}/v1/predictions",
@@ -489,6 +493,7 @@ def generate_tryon_image(
     product=None,
     shopper_id: str = "",
     db: Session | None = None,
+    body_measurements: dict | None = None,
 ) -> bytes:
     """Generate one requested view and return image bytes from the selected provider."""
     if provider not in PROVIDERS:
@@ -512,6 +517,7 @@ def generate_tryon_image(
                         view,
                         is_physical_garment=True,
                         physical_garment_in_same_image=True,
+                        body_measurements=body_measurements,
                     ),
                     size="1024x1024",
                     quality="high",
@@ -525,6 +531,7 @@ def generate_tryon_image(
                             view,
                             product=product if product is not None else None,
                             is_physical_garment=product is None,
+                            body_measurements=body_measurements,
                         ),
                         size="1024x1024",
                         quality="high",
@@ -535,9 +542,9 @@ def generate_tryon_image(
         import base64
         return base64.b64decode(image_data.b64_json)
     if provider == "genlook":
-        return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key)
+        return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key, body_measurements=body_measurements)
     if provider == "pruna":
-        return _pruna_image(person_path, garment_path, view, product, api_key)
+        return _pruna_image(person_path, garment_path, view, product, api_key, body_measurements=body_measurements)
     if provider == "gemini_nano_banana_3":
-        return _gemini_nano_banana_3_image(person_path, garment_path, view, product, db)
+        return _gemini_nano_banana_3_image(person_path, garment_path, view, product, db, body_measurements=body_measurements)
     raise RuntimeError("Virtual Try-On is not configured")

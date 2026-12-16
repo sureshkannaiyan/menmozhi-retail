@@ -68,7 +68,7 @@ def resolve_public_tenant(
     tenant_slug: str | None = None,
     host: str | None = None,
 ) -> Tenant:
-    query = select(Tenant).where(Tenant.status == "active")
+    query = select(Tenant).where(Tenant.status == "active", Tenant.account_enabled.is_(True), Tenant.deleted_at.is_(None))
     if tenant_slug:
         tenant = db.scalar(query.where(Tenant.slug == tenant_slug.strip().lower()))
         if not tenant:

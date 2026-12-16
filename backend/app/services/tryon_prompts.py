@@ -10,7 +10,7 @@ VIEW_PROMPTS = {
 }
 
 
-def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = False, physical_garment_in_same_image: bool = False) -> str:
+def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = False, physical_garment_in_same_image: bool = False, body_measurements: dict | None = None) -> str:
     """Make image roles explicit: edit the customer photo using the selected product as reference."""
     view_instruction = VIEW_PROMPTS.get(view)
     if not view_instruction:
@@ -26,6 +26,47 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
     if product_description:
         product_details.append(f"Item description: {product_description[:1200]}.")
     context = " ".join(product_details)
+    measurement_instruction = ""
+    if isinstance(body_measurements, dict):
+        values = body_measurements.get("measurements") or {}
+        unit = str(body_measurements.get("unit") or "cm").lower()
+        allowed = {
+            "height": "Height", "chest_circumference": "Chest circumference",
+            "waist_circumference": "Waist circumference", "hip_circumference": "Hip circumference",
+            "arm_length": "Arm length", "upper_arm_circumference": "Upper-arm circumference",
+            "wrist_circumference": "Wrist circumference", "leg_length": "Leg length",
+            "thigh_circumference": "Thigh circumference", "calf_circumference": "Calf circumference",
+            "ankle_circumference": "Ankle circumference",
+        }
+        supplied = []
+        for key, label in allowed.items():
+            value = values.get(key)
+            if value is not None:
+                try:
+                    number = float(value)
+                    if 1 <= number <= 300:
+                        supplied.append(f"{label}: {number:g} {unit}")
+                except (TypeError, ValueError):
+                    continue
+        if supplied:
+            measurement_instruction = (
+                " CUSTOMER-PROVIDED BODY MEASUREMENTS (use as fit and scale guidance): "
+                + "; ".join(supplied) + ". "
+                "Use each supplied value as a real-world dimensional constraint for garment scale and fit: chest circumference guides torso/chest fit; waist circumference guides waist fit; hip circumference guides hip/seat fit; arm and upper-arm measurements guide sleeve length and ease; wrist circumference guides cuff fit; leg length guides trouser length; thigh, calf and ankle circumferences guide lower-body fit. Height guides overall garment scale and length. Account for normal wearing ease rather than making the garment skin-tight. Preserve the customer's actual visible body shape and proportions; do not slim, enlarge, reshape, retouch or otherwise alter their body to force a fit. "
+                "Keep the person's actual visible body shape and proportions; do not slim, enlarge, reshape, beautify or otherwise alter their body to force a fit. "
+                "Do not print, annotate or display measurement values in the image. Measurements are private fitting guidance only. "
+            )
+    garment_measurements = getattr(product, "attributes", None) if product is not None else None
+    garment_measurements = garment_measurements.get("garment_measurements") if isinstance(garment_measurements, dict) else None
+    if isinstance(garment_measurements, dict):
+        unit = str(garment_measurements.get("unit") or "cm")
+        labels = {"chest":"Chest","waist":"Waist","hip":"Hip","garment_length":"Garment length",
+                  "sleeve_length":"Sleeve length","sleeve_circumference":"Sleeve circumference",
+                  "trouser_length":"Trouser length","thigh_width":"Thigh width","leg_opening":"Leg opening"}
+        garment_values = [f"{labels[k]}: {v} {unit}" for k,v in garment_measurements.items() if k in labels and v not in (None, "")]
+        if garment_values:
+            measurement_instruction += (" CATALOGUE GARMENT MEASUREMENTS: " + "; ".join(garment_values)
+                + ". Treat these as actual catalogue garment dimensions, not body measurements. Compare garment dimensions with the customer's supplied body measurements to guide realistic fit and ease. If a garment dimension is smaller than the corresponding body measurement, do not force an impossible fit or alter the person's body; represent a natural, realistic fit while preserving the garment design and construction. ")
     if physical_garment_in_same_image:
         garment_source = (
             "IMAGE 1 contains BOTH the customer and the physical garment/accessory they are holding or presenting. "
@@ -66,6 +107,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
         "Keep the background calm and uncluttered; do not retain shelves, curtains, household objects, mirrors, cables or room details from the source photo. Blend hair, fabric and body edges naturally without halos or cut-out artifacts. "
         + view_instruction + " "
         + context
+        + measurement_instruction
         + " Use only design details visible in the product reference; do not invent hidden patterns or logos. "
         "Make the item realistically fitted and scaled to the person. Do not add unrelated accessories, captions, watermarks or extra text."
     )
