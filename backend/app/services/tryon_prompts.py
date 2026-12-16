@@ -52,7 +52,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
             measurement_instruction = (
                 " CUSTOMER-PROVIDED BODY MEASUREMENTS (use as fit and scale guidance): "
                 + "; ".join(supplied) + ". "
-                "Use these measurements to guide realistic garment sizing, ease, drape, length and fit on the same customer. "
+                "Use each supplied value as a real-world dimensional constraint for garment scale and fit: chest circumference guides torso/chest fit; waist circumference guides waist fit; hip circumference guides hip/seat fit; arm and upper-arm measurements guide sleeve length and ease; wrist circumference guides cuff fit; leg length guides trouser length; thigh, calf and ankle circumferences guide lower-body fit. Height guides overall garment scale and length. Account for normal wearing ease rather than making the garment skin-tight. Preserve the customer's actual visible body shape and proportions; do not slim, enlarge, reshape, retouch or otherwise alter their body to force a fit. "
                 "Keep the person's actual visible body shape and proportions; do not slim, enlarge, reshape, beautify or otherwise alter their body to force a fit. "
                 "Do not print, annotate or display measurement values in the image. Measurements are private fitting guidance only. "
             )
@@ -66,7 +66,7 @@ def build_tryon_prompt(view: str, product=None, is_physical_garment: bool = Fals
         garment_values = [f"{labels[k]}: {v} {unit}" for k,v in garment_measurements.items() if k in labels and v not in (None, "")]
         if garment_values:
             measurement_instruction += (" CATALOGUE GARMENT MEASUREMENTS: " + "; ".join(garment_values)
-                + ". Use these as garment dimensions and fit reference; do not confuse them with the customer's body measurements. ")
+                + ". Treat these as actual catalogue garment dimensions, not body measurements. Compare garment dimensions with the customer's supplied body measurements to guide realistic fit and ease. If a garment dimension is smaller than the corresponding body measurement, do not force an impossible fit or alter the person's body; represent a natural, realistic fit while preserving the garment design and construction. ")
     if physical_garment_in_same_image:
         garment_source = (
             "IMAGE 1 contains BOTH the customer and the physical garment/accessory they are holding or presenting. "
