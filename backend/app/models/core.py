@@ -57,6 +57,7 @@ class Tenant(Base):
     marketplace_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     marketplace_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     marketplace_subscription_exempt: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    products_subscription_exempt: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     deleted_by: Mapped[str | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     status_before_delete: Mapped[str | None] = mapped_column(String(20), nullable=True)
