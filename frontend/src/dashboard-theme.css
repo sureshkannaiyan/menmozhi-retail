@@ -1,0 +1,114 @@
+/* Unified Menmozhi blue dashboard theme.
+   Scoped to authenticated workspaces so public storefront and kiosk branding remain intact. */
+.app-shell {
+  --mm-blue-950: #102f63;
+  --mm-blue-900: #164080;
+  --mm-blue-800: #1d55a5;
+  --mm-blue-700: #2468c7;
+  --mm-blue-600: #2f7de0;
+  --mm-blue-500: #4b91eb;
+  --mm-blue-100: #e8f2ff;
+  --mm-blue-50: #f4f8ff;
+  --mm-ink: #18365f;
+  --mm-muted: #617895;
+  --mm-border: #dce8f7;
+  color: var(--mm-ink);
+  background: #f3f7fd;
+}
+.app-shell .main-area { background: #f3f7fd; color: var(--mm-ink); }
+.app-shell .content-area { color: var(--mm-ink); }
+.app-shell h1,.app-shell h2,.app-shell h3,.app-shell h4,.app-shell h5,.app-shell h6,
+.app-shell .page-title,.app-shell .section-title {
+  color: var(--mm-blue-950);
+  letter-spacing: -.015em;
+}
+.app-shell p,.app-shell .form-text,.app-shell .text-muted,
+.app-shell small:not(.badge):not(.status-chip) { color: var(--mm-muted); }
+.app-shell label,.app-shell legend,.app-shell .form-label {
+  color: #365779;
+  font-weight: 650;
+}
+.app-shell .panel-card,.app-shell .metric-card,.app-shell .card,
+.app-shell .form-panel,.app-shell .workspace-card,.app-shell .dashboard-card {
+  border-color: var(--mm-border);
+  box-shadow: 0 8px 24px rgba(25, 75, 139, .065);
+}
+.app-shell .card-header,.app-shell .panel-header {
+  color: var(--mm-blue-950);
+  background: linear-gradient(115deg,#f4f8ff,#eaf3ff);
+  border-bottom-color: var(--mm-border);
+}
+.app-shell .table { color: #294867; }
+.app-shell .table thead th {
+  color: #365f91;
+  background: #edf4ff;
+  border-bottom-color: #d7e5f7;
+  font-weight: 750;
+}
+.app-shell .table tbody tr { border-color: #e8eff8; }
+.app-shell .table tbody tr:hover { background: #f5f9ff; }
+.app-shell .form-control,.app-shell .form-select,.app-shell textarea,
+.app-shell input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+.app-shell select {
+  color: #1d3d62;
+  border-color: #cbdcf0;
+  background-color: #fff;
+}
+.app-shell .form-control::placeholder,.app-shell input::placeholder,
+.app-shell textarea::placeholder { color: #8498b2; opacity: 1; }
+.app-shell .form-control:focus,.app-shell .form-select:focus,
+.app-shell input:focus,.app-shell select:focus,.app-shell textarea:focus {
+  border-color: var(--mm-blue-500);
+  box-shadow: 0 0 0 .2rem rgba(47,125,224,.14);
+  outline: 0;
+}
+.app-shell .btn-primary,.app-shell button.btn-primary {
+  color: #fff;
+  background: linear-gradient(110deg,#1e5fc4,#2588d8);
+  border-color: #2468c7;
+  box-shadow: 0 3px 9px rgba(36,104,199,.16);
+}
+.app-shell .btn-primary:hover,.app-shell button.btn-primary:hover {
+  color:#fff; background:linear-gradient(110deg,#174fa9,#1676c5); border-color:#174fa9;
+}
+.app-shell .btn-outline-primary {
+  color: var(--mm-blue-800);
+  border-color: #8bb5eb;
+}
+.app-shell .btn-outline-primary:hover {
+  color:#fff; background:var(--mm-blue-700); border-color:var(--mm-blue-700);
+}
+.app-shell a:not(.btn):not(.nav-item) { color: var(--mm-blue-700); }
+.app-shell a:not(.btn):not(.nav-item):hover { color: var(--mm-blue-950); }
+.app-shell .nav-item { color:#eaf4ff; }
+.app-shell .nav-item.active,.app-shell .nav-item:hover { color:#fff; }
+.app-shell .badge,.app-shell .status-chip,.app-shell .date-pill {
+  font-weight:700;
+}
+.app-shell .bg-light { background-color:#edf4ff!important; }
+.app-shell .text-primary { color:var(--mm-blue-800)!important; }
+.app-shell .border-primary { border-color:#8bb5eb!important; }
+.app-shell .alert-info {
+  color:#174b83; background:#eaf4ff; border-color:#c9e1ff;
+}
+.app-shell .dropdown-menu {
+  border:1px solid var(--mm-border);
+  box-shadow:0 12px 32px rgba(25,75,139,.12);
+}
+.app-shell .dropdown-item { color:#294867; }
+.app-shell .dropdown-item:hover,.app-shell .dropdown-item:focus {
+  color:var(--mm-blue-950); background:#edf5ff;
+}
+.app-shell :focus-visible {
+  outline:2px solid #4b91eb;
+  outline-offset:2px;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .app-shell .btn,.app-shell .card,.app-shell .panel-card {
+    transition:background-color .16s ease,border-color .16s ease,box-shadow .16s ease;
+  }
+}
+@media (max-width: 575px) {
+  .app-shell .content-area { color:var(--mm-ink); }
+  .app-shell .table { font-size:12px; }
+}
