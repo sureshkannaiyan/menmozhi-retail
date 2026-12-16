@@ -80,13 +80,49 @@ jobs:
       - name: Import application and webhook models
         run: UPLOADS_ROOT=/tmp/menmozhi-ci-uploads python -c "from app.main import app; from app.models import WebhookEvent; print(app.title, WebhookEvent.__tablename__)"
 
+  migration-postgresql-integration:
+    name: PostgreSQL migration upgrade and downgrade
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: menmozhi_migration_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d menmozhi_migration_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://postgres:postgres-ci-password@localhost:5432/menmozhi_migration_test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: python -m pip install --no-cache-dir -r requirements.txt
+      - name: Run PostgreSQL migration integration test
+        run: python ops/test_listing_subscription_migration.py
+
   deploy-production:
     name: Deploy production from validated main
     runs-on: ubuntu-latest
     needs:
       - frontend-build
       - backend-compile
-    # A deployment is allowed only from main, after both validation jobs pass.
+      - migration-postgresql-integration
+    # A deployment is allowed only from main, after frontend, backend, and
+    # PostgreSQL migration upgrade/downgrade validation all pass.
     # pull_request events (including PR close/merge) never deploy.
     # Manual dispatch additionally requires the explicit confirmation input.
     # Production is never deployed automatically by push or PR merge.
