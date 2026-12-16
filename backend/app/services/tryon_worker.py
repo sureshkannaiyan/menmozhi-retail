@@ -111,6 +111,7 @@ def process_tryon(job_id:str):
                 product=product,
                 shopper_id=job.shopper_id,
                 db=db,
+                body_measurements=body_measurements,
             )
             raw=add_brand_watermark(raw)
             completed_views=[v for v in views if v in result_map]+[view]
