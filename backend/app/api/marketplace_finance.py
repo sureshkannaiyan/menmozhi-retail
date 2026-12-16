@@ -287,7 +287,9 @@ def start_listing_subscription(request: Request, listing_type: str = "services",
         plan = plan_resp.json()
         sub_resp = requests.post(f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": plan["id"], "total_count": 120, "customer_notify": 1,
+            # Cap every listing subscription at 24 months: monthly products get 24 cycles;
+            # yearly services get 2 cycles.
+            json={"plan_id": plan["id"], "total_count": 24 if kind == "products" else 2, "customer_notify": 1,
                 "notes": {"tenant_id": tenant.id, "owner_user_id": tenant.owner_user_id, "listing_type": kind}}, timeout=20)
         sub_resp.raise_for_status()
         remote = sub_resp.json()
