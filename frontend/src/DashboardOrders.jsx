@@ -42,7 +42,7 @@ export default function DashboardOrders({onViewAll}){
     <tbody>
      {orders.map(order=><tr key={order.id}>
       <td><b>{order.order_number}</b><small className="d-block text-muted">{order.created_at?new Date(order.created_at).toLocaleString('en-IN'):'—'}</small></td>
-      <td>{order.address?.recipient_name||'Customer'}<small className="d-block text-muted">{order.address?.phone||''}</small></td>
+      <td>{'Customer'}<small className="d-block text-muted">Contact and delivery details are private</small></td>
       <td><span className="badge text-bg-light">{pretty(order.payment_status)}</span><small className="d-block text-muted">{pretty(order.payment_method)}</small></td>
       <td>{pretty(order.status)}</td>
       <td className="text-end fw-semibold">{money(order.total)}</td>
