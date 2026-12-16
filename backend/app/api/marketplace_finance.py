@@ -265,8 +265,8 @@ def start_listing_subscription(request: Request, listing_type: str = "services",
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
     kind = _listing_type(listing_type)
-    if user.role.code == "super_admin" or tenant.marketplace_subscription_exempt:
-        raise HTTPException(400, "This tenant is exempt from listing subscription payments.")
+    if user.role.code == "super_admin" or tenant.marketplace_subscription_exempt or (kind == "products" and tenant.products_subscription_exempt):
+        raise HTTPException(400, "This tenant is exempt from this listing subscription payment.")
     fee, gst_rate, gst, total = _listing_price(db, kind)
     existing = db.scalar(select(MarketplaceListingSubscription).where(
         MarketplaceListingSubscription.tenant_id == tenant.id,
