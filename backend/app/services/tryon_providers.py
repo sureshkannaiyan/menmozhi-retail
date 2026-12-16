@@ -251,7 +251,7 @@ def save_active_provider(db: Session, provider: str) -> dict:
     return get_provider_settings(db)
 
 
-def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str, product=None, db: Session | None = None) -> bytes:
+def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str, product=None, db: Session | None = None, body_measurements: dict | None = None) -> bytes:
     """Run Nano Banana 3 image editing through the Google Cloud global Gemini endpoint."""
     credential_json = get_provider_api_key("gemini_nano_banana_3", db)
     if not credential_json:
@@ -427,7 +427,7 @@ def _pruna_upload(path: Path, api_key: str, base: str, timeout: int) -> str:
     return url
 
 
-def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_key: str) -> bytes:
+def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_key: str, body_measurements: dict | None = None) -> bytes:
     base = settings.PRUNA_API_BASE_URL.rstrip("/")
     timeout = int(settings.PRUNA_TIMEOUT_SECONDS)
     person_url = _pruna_upload(person_path, api_key, base, timeout)
@@ -542,7 +542,7 @@ def generate_tryon_image(
     if provider == "genlook":
         return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key)
     if provider == "pruna":
-        return _pruna_image(person_path, garment_path, view, product, api_key)
+        return _pruna_image(person_path, garment_path, view, product, api_key, body_measurements=body_measurements)
     if provider == "gemini_nano_banana_3":
-        return _gemini_nano_banana_3_image(person_path, garment_path, view, product, db)
+        return _gemini_nano_banana_3_image(person_path, garment_path, view, product, db, body_measurements=body_measurements)
     raise RuntimeError("Virtual Try-On is not configured")
