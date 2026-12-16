@@ -352,11 +352,13 @@ def _safe_download(url: str, api_key: str | None, allowed_hosts: set[str], timeo
     return response.content
 
 
-def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str, api_key: str) -> bytes:
+def _genlook_image(person_path: Path, garment_path: Path, view: str, product, shopper_id: str, api_key: str, body_measurements: dict | None = None) -> bytes:
     base = settings.GENLOOK_API_BASE_URL.rstrip("/")
     timeout = int(settings.GENLOOK_TIMEOUT_SECONDS)
     title = str(getattr(product, "name", "") or "Selected garment").strip()
     description = str(getattr(product, "description", "") or "").strip()
+    fit_guidance = build_tryon_prompt(view, product=product, is_physical_garment=product is None, body_measurements=body_measurements)
+    description = (description + "\n\nVirtual fitting guidance: " + fit_guidance).strip()
     payload = {
         "products": [{
             "externalId": "retail-" + str(getattr(product, "id", "") or person_path.stem)[:80],
@@ -540,7 +542,7 @@ def generate_tryon_image(
         import base64
         return base64.b64decode(image_data.b64_json)
     if provider == "genlook":
-        return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key)
+        return _genlook_image(person_path, garment_path, view, product, shopper_id, api_key, body_measurements=body_measurements)
     if provider == "pruna":
         return _pruna_image(person_path, garment_path, view, product, api_key, body_measurements=body_measurements)
     if provider == "gemini_nano_banana_3":
