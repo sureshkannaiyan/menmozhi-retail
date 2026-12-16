@@ -3,8 +3,8 @@ from alembic import op
 from datetime import datetime, timezone
 import sqlalchemy as sa
 
-revision = "0035_listing_subscription_types"
-down_revision = "0034_guest_checkout"
+revision = "0036_listing_subscription_types"
+down_revision = "0035_seller_bank_office_profile"
 branch_labels = None
 depends_on = None
 
