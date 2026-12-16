@@ -32,6 +32,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null),cameraStage=useRef(null);
  const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+ const [bodyMeasurements,setBodyMeasurements]=useState(null),[bodyMeasurementUnit,setBodyMeasurementUnit]=useState('cm'),[bodyPromptOpen,setBodyPromptOpen]=useState(false),[bodyPromptDismissed,setBodyPromptDismissed]=useState(false),[bodyDraft,setBodyDraft]=useState({});
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
  const [historyModalOpen,setHistoryModalOpen]=useState(false),[historyFullImage,setHistoryFullImage]=useState('');
@@ -43,6 +44,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
  const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
+ useEffect(()=>{if(!token||currentUser?.role!=='customer')return;api.get('/profile/body-measurements').then(({data})=>{const values=data.measurements||{};setBodyMeasurements(Object.keys(values).length?values:null);setBodyMeasurementUnit(data.unit||'cm');setBodyDraft(values)}).catch(()=>setBodyMeasurements(null))},[token,currentUser?.id]);
 
  useEffect(()=>{
   if(!activeTenantSlug){setProducts([]);return}
@@ -396,6 +398,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('')}
  async function submit(e){e.preventDefault();setError('');
+  if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
   const missing=views.filter(v=>!photos[v]);
   if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
   if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
@@ -416,6 +419,9 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    openCreditTopup(Number(detail?.required_input_images||views.length),Number(detail?.required_output_images||views.length));
   }
  }finally{setBusy(false)}}
+ async function savePromptMeasurements(){setBusy(true);setError('');try{const {data}=await api.put('/profile/body-measurements',{unit:bodyMeasurementUnit,measurements:bodyDraft});const values=data.measurements||{};setBodyMeasurements(Object.keys(values).length?values:null);setBodyPromptDismissed(true);setBodyPromptOpen(false);setTimeout(()=>document.querySelector('.tryon-page form')?.requestSubmit(),0)}catch(e){setError(e.response?.data?.detail||'Unable to save measurements')}finally{setBusy(false)}}
+ async function continueWithoutMeasurements(){setBodyPromptDismissed(true);setBodyPromptOpen(false);setTimeout(()=>document.querySelector('.tryon-page form')?.requestSubmit(),0)}
+
  const captured=views.length>0&&views.every(v=>photos[v]);
  const allowed=!!consent?.ai_photo_processing;
  const completed=views.filter(v=>photos[v]).length;
@@ -423,7 +429,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const availableViews=Number(usage?.available_views??(Number(usage?.remaining||0)+Number(usage?.ai_credits||0)));
  const generationBusy=!!job&&['queued','processing'].includes(job.status);
 
- return <main className={kioskMode?'tryon-page kiosk-tryon tryon-pro tryon-kiosk-mode':'tryon-page kiosk-tryon tryon-pro'}>
+ return <main className={kioskMode?'tryon-page kiosk-tryon tryon-pro tryon-kiosk-mode':'tryon-page kiosk-tryon tryon-pro'}>{bodyPromptOpen&&<div className="tryon-modal-backdrop" role="dialog" aria-modal="true" aria-label="Add body measurements"><section className="tryon-modal-card"><button type="button" className="tryon-modal-close" onClick={()=>setBodyPromptOpen(false)} aria-label="Close">×</button><small>OPTIONAL PROFILE DETAILS</small><h3>Save your body measurements?</h3><p>You haven't saved your body measurements yet. Would you like to add them to your profile for future virtual try-on sessions?</p><label>Measurement unit</label><select className="form-select mb-2" value={bodyMeasurementUnit} onChange={e=>setBodyMeasurementUnit(e.target.value)}><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select><div className="row g-2">{[['height','Height'],['chest_circumference','Chest'],['waist_circumference','Waist'],['hip_circumference','Hip'],['arm_length','Arm length'],['leg_length','Leg length']].map(([key,label])=><div className="col-6" key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" value={bodyDraft[key]||''} onChange={e=>setBodyDraft(v=>({...v,[key]:e.target.value}))}/></div>)}</div><footer><button type="button" className="btn btn-outline-secondary" onClick={continueWithoutMeasurements} disabled={busy}>Continue Without Measurements</button><button type="button" className="btn btn-primary" onClick={savePromptMeasurements} disabled={busy}>{busy?'Saving…':'Add Measurements'}</button></footer></section></div>}
   <button type="button" className="tryon-home-shortcut" title="Home" aria-label="Go to home page" onClick={()=>{window.location.href='/'}}><Home size={17}/></button>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<section className="tryon-consent-panel"><div className="tryon-consent-symbol"><ShieldCheck size={24}/></div><div className="tryon-consent-copy"><span className="tryon-eyebrow">PHOTO PRIVACY</span><h2>Before we create your look</h2><p>Your selected images are securely sent for processing to create your virtual fitting preview. You can continue without retaining original photos on this retailer server.</p><label><input type="checkbox" checked={processingConsent} onChange={e=>setProcessingConsent(e.target.checked)}/><span><b>I agree to photo processing for Virtual Try-On <em>Required</em></b><small>I understand my photo is processed to generate the requested preview.</small></span></label><label><input type="checkbox" checked={storageConsent} onChange={e=>setStorageConsent(e.target.checked)}/><span><b>Allow retailer to retain my original photos <em>Optional</em></b><small>When unchecked, originals are removed from application storage after processing.</small></span></label><button type="button" className="tryon-consent-accept" onClick={acceptPhotoConsent} disabled={!processingConsent||guestBusy}>{guestBusy?'Saving permission…':'Accept & continue'}</button></div></section>:null}
   <div className="tryon-product-rail" aria-label="Select a catalogue product">
