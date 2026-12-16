@@ -398,7 +398,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('')}
  async function submit(e){e.preventDefault();setError('');
-  if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}\n  if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
+  if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}
+  if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
   const missing=views.filter(v=>!photos[v]);
   if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
   if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
