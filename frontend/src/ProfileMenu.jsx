@@ -12,12 +12,14 @@ export default function ProfileMenu({canManageSettings}){
  const [otpCode,setOtpCode]=useState(''),[otpSent,setOtpSent]=useState(false);
  const [form,setForm]=useState({full_name:'',phone:'',door_number:'',building_name:'',street_name:'',city:'',state:'',pincode:'',country:'India'});
  const [pw,setPw]=useState({current_password:'',new_password:''});
+ const [bodyUnit,setBodyUnit]=useState('cm'),[bodyValues,setBodyValues]=useState({}),[bodyLoaded,setBodyLoaded]=useState(false);
  useEffect(()=>{
   if(!open)return;
   setErr('');setMsg('');setOtpCode('');setOtpSent(false);
   api.get('/profile').then(({data})=>{const snapshot={...data,door_number:data.door_number||data.address_line1||'',building_name:data.building_name||'',street_name:data.street_name||data.address_line2||''};originalProfile.current=snapshot;setForm(v=>({...v,...snapshot}))})
    .catch(e=>setErr(e.response?.data?.detail||'Unable to load profile'));
- },[open]);
+  if(user?.role==='customer')api.get('/profile/body-measurements').then(({data})=>{setBodyUnit(data.unit||'cm');setBodyValues(data.measurements||{});setBodyLoaded(true)}).catch(e=>setErr(e.response?.data?.detail||'Unable to load body measurements'));
+ },[open,user?.role]);
  useEffect(()=>{
   const handler=e=>{if(ref.current&&!ref.current.contains(e.target))setOpen(false)};
   const key=e=>{if(e.key==='Escape')setOpen(false)};
@@ -47,6 +49,11 @@ export default function ProfileMenu({canManageSettings}){
   finally{setBusy(false)}
  }
  const update=(key,value)=>setForm(v=>({...v,[key]:value}));
+
+ const bodyFields=[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference'],['arm_length','Arm length'],['upper_arm_circumference','Upper arm circumference'],['wrist_circumference','Wrist circumference'],['leg_length','Leg length'],['thigh_circumference','Thigh circumference'],['calf_circumference','Calf circumference'],['ankle_circumference','Ankle circumference']];
+ async function saveBodyMeasurements(e){e.preventDefault();setBusy(true);setErr('');setMsg('');try{const {data}=await api.put('/profile/body-measurements',{unit:bodyUnit,measurements:bodyValues});setBodyValues(data.measurements||{});setMsg('Body measurements saved securely to your profile.')}catch(e){setErr(e.response?.data?.detail||'Unable to save body measurements')}finally{setBusy(false)}}
+ async function removeBodyMeasurements(){if(!window.confirm('Remove all saved body measurements from your profile?'))return;setBusy(true);try{await api.delete('/profile/body-measurements');setBodyValues({});setMsg('Body measurements removed.')}catch(e){setErr(e.response?.data?.detail||'Unable to remove body measurements')}finally{setBusy(false)}}
+
  return <div className="profile-menu-wrap" ref={ref}>
   <button className="profile-avatar-trigger" aria-label="Open profile menu" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>
    <span>{(user?.full_name||'U').trim().charAt(0).toUpperCase()}</span><ChevronDown size={14}/>
@@ -62,6 +69,7 @@ export default function ProfileMenu({canManageSettings}){
    <nav className="profile-tabs" aria-label="Profile sections">
     <button type="button" className={tab==='profile'?'active':''} onClick={()=>{setTab('profile');setErr('');setMsg('')}}><UserRound size={15}/> Account</button>
     <button type="button" className={tab==='address'?'active':''} onClick={()=>{setTab('address');setErr('');setMsg('')}}><MapPin size={15}/> Address</button>
+    {user?.role==='customer'&&<button type="button" className={tab==='measurements'?'active':''} onClick={()=>{setTab('measurements');setErr('');setMsg('')}}>Measurements</button>}
     <button type="button" className={tab==='password'?'active':''} onClick={()=>{setTab('password');setErr('');setMsg('')}}><KeyRound size={15}/> Security</button>
    </nav>
    <div className="profile-popover-body">
@@ -86,6 +94,14 @@ export default function ProfileMenu({canManageSettings}){
       <div><label>Country</label><input className="form-control" value={form.country||''} onChange={e=>update('country',e.target.value)}/></div>
      </div>
      <button className="profile-save-btn" disabled={busy}><Save size={15}/>{busy?'Saving…':'Save address'}</button>
+    </form>}
+
+    {tab==='measurements'&&<form onSubmit={saveBodyMeasurements}>
+     <div className="profile-panel-intro"><b>My Body Measurements</b><span>Save optional measurements for a more consistent virtual try-on experience. These details are private to your account and are not shown to retailers or other customers.</span></div>
+     <label>Measurement unit</label><select className="form-select" value={bodyUnit} onChange={e=>setBodyUnit(e.target.value)}><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select>
+     <div className="profile-field-grid">{bodyFields.map(([key,label])=><div key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" inputMode="decimal" placeholder={bodyUnit} value={bodyValues[key]??''} onChange={e=>setBodyValues(v=>({...v,[key]:e.target.value}))}/></div>)}</div>
+     <button className="profile-save-btn" disabled={busy||!bodyLoaded}><Save size={15}/>{busy?'Saving…':'Save body measurements'}</button>
+     <button type="button" className="btn btn-outline-danger w-100 mt-2" disabled={busy||!Object.keys(bodyValues).length} onClick={removeBodyMeasurements}>Remove saved measurements</button>
     </form>}
     {tab==='password'&&<form onSubmit={changePassword}>
      <div className="profile-panel-intro"><b>Account security</b><span>Choose a strong password that you do not use on other services.</span></div>
