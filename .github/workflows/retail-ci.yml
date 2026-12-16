@@ -1,4 +1,4 @@
-name: Retail Platform CI and Manual Production Deployment
+name: Retail Platform CI and Automatic Production Deployment
 
 on:
   push:
@@ -123,15 +123,15 @@ jobs:
       - migration-postgresql-integration
     # A deployment is allowed only from main, after frontend, backend, and
     # PostgreSQL migration upgrade/downgrade validation all pass.
-    # pull_request events (including PR close/merge) never deploy.
-    # Manual dispatch additionally requires the explicit confirmation input.
-    # Production is never deployed automatically by push or PR merge.
-    # A manual dispatch on main and explicit confirmation are both required.
+    # Pushes to main (including PR merge commits) deploy automatically.
+    # Pull request validation runs never deploy. Manual dispatch still requires
+    # the explicit confirmation input below.
     if: >-
       ${{ success() &&
           github.ref == 'refs/heads/main' &&
-          github.event_name == 'workflow_dispatch' &&
-          inputs.confirm_production_deploy == true }}
+          (github.event_name == 'push' ||
+           (github.event_name == 'workflow_dispatch' &&
+            inputs.confirm_production_deploy == true)) }}
     concurrency:
       group: menmozhi-retail-production
       cancel-in-progress: false
