@@ -151,8 +151,8 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-          tar --exclude='*/__pycache__' --exclude='*.pyc' --exclude='*/.env' \\
-            -czf "$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz" \\
+          tar --exclude='*/__pycache__' --exclude='*.pyc' --exclude='*/.env' \
+            -czf "$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz" \
             backend frontend/dist ops/smoke_test.py
 
       - name: Transfer release and invoke restricted VPS deployer
@@ -177,21 +177,21 @@ jobs:
           KNOWN_HOSTS_FILE="$RUNNER_TEMP/menmozhi-retail-known-hosts"
           trap 'rm -f "$KEY_FILE" "$KNOWN_HOSTS_FILE"' EXIT
           umask 077
-          printf '%s\\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
-          printf '%s\\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
           chmod 600 "$KEY_FILE" "$KNOWN_HOSTS_FILE"
 
           ARCHIVE="$RUNNER_TEMP/retail-$GITHUB_SHA.tar.gz"
-          scp -P "$DEPLOY_PORT" -i "$KEY_FILE" \\
-            -o IdentitiesOnly=yes \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \\
-            "$ARCHIVE" \\
+          scp -P "$DEPLOY_PORT" -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            "$ARCHIVE" \
             "$DEPLOY_USER@$DEPLOY_HOST:/var/www/menmozhi-retail/incoming/retail-$GITHUB_SHA.tar.gz"
 
-          ssh -p "$DEPLOY_PORT" -i "$KEY_FILE" \\
-            -o IdentitiesOnly=yes \\
-            -o StrictHostKeyChecking=yes \\
-            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \\
-            "$DEPLOY_USER@$DEPLOY_HOST" \\
+          ssh -p "$DEPLOY_PORT" -i "$KEY_FILE" \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$KNOWN_HOSTS_FILE" \
+            "$DEPLOY_USER@$DEPLOY_HOST" \
             "sudo -n /usr/local/sbin/deploy-menmozhi-retail $GITHUB_SHA"
