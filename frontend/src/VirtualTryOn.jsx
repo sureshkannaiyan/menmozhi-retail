@@ -32,7 +32,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null),cameraStage=useRef(null);
  const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
- const [bodyMeasurements,setBodyMeasurements]=useState(null),[bodyMeasurementUnit,setBodyMeasurementUnit]=useState('cm'),[bodyPromptOpen,setBodyPromptOpen]=useState(false),[bodyPromptDismissed,setBodyPromptDismissed]=useState(false),[bodyDraft,setBodyDraft]=useState({});
+ const [bodyMeasurements,setBodyMeasurements]=useState(null),[bodyMeasurementLoaded,setBodyMeasurementLoaded]=useState(false),[bodyMeasurementUnit,setBodyMeasurementUnit]=useState('cm'),[bodyPromptOpen,setBodyPromptOpen]=useState(false),[bodyPromptDismissed,setBodyPromptDismissed]=useState(false),[bodyDraft,setBodyDraft]=useState({});
  const [historyItems,setHistoryItems]=useState([]),[historySources,setHistorySources]=useState({}),[historyPage,setHistoryPage]=useState(1),[historyTotal,setHistoryTotal]=useState(0),[historyLoading,setHistoryLoading]=useState(false);
  const [historyFrom,setHistoryFrom]=useState(''),[historyTo,setHistoryTo]=useState('');
  const [historyModalOpen,setHistoryModalOpen]=useState(false),[historyFullImage,setHistoryFullImage]=useState('');
@@ -44,7 +44,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const cameraResizeDrag=useRef(null),cameraSizeRef=useRef(cameraSize);
  const previewUrls=useMemo(()=>{const urls={};for(const [view,file] of Object.entries(photos))if(file)urls[view]=URL.createObjectURL(file);return urls},[photos]);
  useEffect(()=>()=>Object.values(previewUrls).forEach(url=>URL.revokeObjectURL(url)),[previewUrls]);
- useEffect(()=>{if(!token||currentUser?.role!=='customer')return;api.get('/profile/body-measurements').then(({data})=>{const values=data.measurements||{};setBodyMeasurements(Object.keys(values).length?values:null);setBodyMeasurementUnit(data.unit||'cm');setBodyDraft(values)}).catch(()=>setBodyMeasurements(null))},[token,currentUser?.id]);
+ useEffect(()=>{if(!token||currentUser?.role!=='customer')return;api.get('/profile/body-measurements').then(({data})=>{const values=data.measurements||{};setBodyMeasurements(Object.keys(values).length?values:null);setBodyMeasurementUnit(data.unit||'cm');setBodyDraft(values);setBodyMeasurementLoaded(true)}).catch(()=>{setBodyMeasurements(null);setBodyMeasurementLoaded(true)})},[token,currentUser?.id]);
 
  useEffect(()=>{
   if(!activeTenantSlug){setProducts([]);return}
@@ -398,7 +398,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
  function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('')}
  async function submit(e){e.preventDefault();setError('');
-  if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
+  if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}\n  if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
   const missing=views.filter(v=>!photos[v]);
   if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
   if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
