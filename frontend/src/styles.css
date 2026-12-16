@@ -3405,3 +3405,14 @@ body { overflow-x: hidden; }
  .tryon-pro-side{order:2!important;width:100%!important}
  .tryon-pro-side .tryon-pro-card{margin-top:0!important}
 }
+
+
+.tryon-modal-backdrop{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;padding:18px;background:rgba(13,39,77,.58);backdrop-filter:blur(5px)}
+.tryon-modal-card{position:relative;width:min(560px,100%);max-height:90vh;overflow:auto;padding:26px;border-radius:20px;background:#fff;box-shadow:0 24px 80px rgba(5,34,78,.3);color:#183b68}
+.tryon-modal-card>small{color:#2876c9;font-weight:800;letter-spacing:.12em}
+.tryon-modal-card h3{margin:8px 0;color:#164b91;font-weight:800}
+.tryon-modal-card p{color:#5c718c;line-height:1.55}
+.tryon-modal-card label{display:block;margin:6px 0 4px;font-size:13px;font-weight:700;color:#355778}
+.tryon-modal-card footer{display:flex;justify-content:flex-end;gap:9px;flex-wrap:wrap;margin-top:20px}
+.tryon-modal-close{position:absolute;right:14px;top:12px;border:0;background:#edf5ff;border-radius:50%;width:32px;height:32px;color:#1b579c;font-size:22px}
+@media(max-width:575px){.tryon-modal-card{padding:20px}.tryon-modal-card footer>*{width:100%}}
