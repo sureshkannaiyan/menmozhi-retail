@@ -155,6 +155,15 @@ def captcha(db: Session = Depends(get_db)):
 def login(data:LoginIn,request:Request,db:Session=Depends(get_db)):
     check_captcha(db, data.captcha_id, data.captcha_answer)
     user=db.scalar(select(User).where(User.email==data.email.lower()))
+    if user and user.role.code in ("admin", "end_user", "staff", "manager"):
+        retailer_tenant = db.scalar(select(Tenant).where(
+            (Tenant.id == user.tenant_id) | (Tenant.owner_user_id == user.id) |
+            (Tenant.owner_user_id == user.retailer_id)
+        ))
+        if retailer_tenant and (not retailer_tenant.account_enabled or retailer_tenant.status != "active" or retailer_tenant.deleted_at):
+            db.add(LoginHistory(user_id=user.id,email_attempted=data.email.lower(),success=False,ip_address=request.client.host if request.client else None))
+            db.commit()
+            raise HTTPException(status_code=403, detail="This retailer account is currently disabled. Contact Menmozhi Super Admin.")
     ok=bool(user and user.is_active and user.is_verified and verify_password(data.password,user.password_hash))
     db.add(LoginHistory(user_id=user.id if user else None,email_attempted=data.email.lower(),success=ok,ip_address=request.client.host if request.client else None))
     if not ok:
