@@ -43,14 +43,14 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
     title = f"New order {order.order_number}"
     instructions = (order.notes or "").strip()
     message = (f"New {order.payment_method.upper()} order {order.order_number}. "
-               f"Total: ₹{order.total}. Customer: {address.get('recipient_name', 'Customer')}. "
+               f"Total: ₹{order.total}. Customer delivery details are withheld from retailer notifications. "
                f"Items: {', '.join(item_lines)}")
     if instructions:
         message += f" Customer instructions: {instructions}"
     seller_email = (profile.get("email") or "").strip()
     buyer = db.get(User, order.user_id) if getattr(order, "user_id", None) else None
     customer_email = (getattr(buyer, "email", None) or getattr(order, "guest_email", None) or "").strip()
-    email_recipients = list(dict.fromkeys(address for address in (seller_email, customer_email) if address))
+    email_recipients = [seller_email] if seller_email else []
     email_ready = bool(email_recipients and settings.SMTP_HOST and settings.SMTP_FROM)
     phone = (profile.get("whatsapp") or profile.get("phone") or (settings.RETAILER_WHATSAPP_NUMBER if not (order.tenant_id or order.retailer_id) else "") or "").strip()
     whatsapp_ready = bool(phone and settings.WHATSAPP_ACCESS_TOKEN and settings.WHATSAPP_PHONE_NUMBER_ID)
@@ -61,7 +61,7 @@ def notify_new_order(db: Session, order: RetailOrder, event: str = "order_placed
         message=message,
         details={"order_number": order.order_number, "total": str(order.total),
                  "payment_method": order.payment_method, "payment_status": order.payment_status,
-                 "customer": address.get("recipient_name"), "phone": address.get("phone"),
+                 "customer": "Customer",
                  "items": item_lines, "customer_instructions": instructions},
         email_status="queued" if email_ready else "not_configured",
         whatsapp_status="queued" if whatsapp_ready else "not_configured",
@@ -139,8 +139,8 @@ def deliver_order_notification(notification_id: str):
                         mail["To"] = customer_email
                     mail.set_content(
                         row.message
-                        + "\n\nThis order confirmation has been sent to both the retailer and the customer."
-                        + "\nPlease sign in to the retailer dashboard to process this order."
+                        + "\n\nSign in to your Menmozhi retailer account to view the order and manage fulfilment."
+                        + "\nCustomer phone number, email address and delivery address are intentionally not included in this notification."
                     )
                     smtp_class = smtplib.SMTP_SSL if settings.SMTP_USE_SSL else smtplib.SMTP
                     with smtp_class(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
@@ -170,7 +170,7 @@ def deliver_order_notification(notification_id: str):
                             "components": [{"type": "body", "parameters": [
                                 {"type": "text", "text": order.order_number},
                                 {"type": "text", "text": str(order.total)},
-                                {"type": "text", "text": address.get("recipient_name", "Customer")},
+                                {"type": "text", "text": "Customer"},
                                 {"type": "text", "text": ", ".join(item_lines)[:900]},
                             ]}],
                         },
