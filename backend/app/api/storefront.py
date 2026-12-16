@@ -157,6 +157,7 @@ def storefront_admin_tenants(
             "display_name":tenant.display_name,
             "custom_domain":tenant.custom_domain,
             "status":tenant.status,
+            "account_enabled":bool(db.get(User,tenant.owner_user_id).is_active) if db.get(User,tenant.owner_user_id) else False,
             "marketplace_visible":tenant.marketplace_visible,
             "marketplace_featured":tenant.marketplace_featured,
             "marketplace_subscription_exempt":tenant.marketplace_subscription_exempt,
@@ -871,6 +872,31 @@ def storefront_create_tenant(
         "store_url": f"/shop/{tenant.slug}",
     }
 
+
+
+@router.patch("/admin/tenants/{tenant_id}/account")
+def set_retailer_account_enabled(tenant_id: str, data: dict, request: Request, user: User = Depends(allow_roles("super_admin")), db: Session = Depends(get_db)):
+    """Enable/disable retailer login without deleting business history."""
+    if set(data) != {"enabled"} or not isinstance(data.get("enabled"), bool):
+        raise HTTPException(400, "Provide enabled as true or false.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant:
+        raise HTTPException(404, "Retailer tenant not found.")
+    owner = db.get(User, tenant.owner_user_id)
+    if not owner:
+        raise HTTPException(409, "Retailer administrator account was not found.")
+    enabled = data["enabled"]
+    before = {"account_enabled": bool(owner.is_active)}
+    owner.is_active = enabled
+    if not enabled:
+        now = datetime.now(timezone.utc)
+        sessions = db.scalars(select(UserSession).where(UserSession.user_id == owner.id, UserSession.revoked_at.is_(None), UserSession.ended_at.is_(None))).all()
+        for session in sessions:
+            session.revoked_at = now
+            session.ended_at = now
+    db.add(AuditLog(actor_user_id=user.id, action="tenant.account_enabled" if enabled else "tenant.account_disabled", resource_type="tenant", resource_id=tenant.id, before_data=before, after_data={"account_enabled": enabled}, ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"tenant_id": tenant.id, "account_enabled": bool(owner.is_active)}
 
 @router.patch("/admin/tenants/{tenant_id}/marketplace")
 def update_tenant_marketplace_visibility(tenant_id: str, data: dict, request: Request,
