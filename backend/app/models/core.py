@@ -54,6 +54,7 @@ class Tenant(Base):
     display_name: Mapped[str] = mapped_column(String(160))
     custom_domain: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)
     status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    account_enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
     marketplace_visible: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     marketplace_featured: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
     marketplace_subscription_exempt: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
