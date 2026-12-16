@@ -153,7 +153,7 @@ export default function OrdersWorkspace(){
   </div>
   {notice&&<div className={'alert alert-'+noticeType+' d-flex align-items-center gap-2'} role="status"><CheckCircle2 size={16}/><span>{notice}</span></div>}
   <div className="orders-filter-grid">
-   <input className="form-control" placeholder="Search order, customer or email" value={search} onChange={e=>setSearch(e.target.value)}/>
+   <input className="form-control" placeholder="Search order number or product" value={search} onChange={e=>setSearch(e.target.value)}/>
    <select className="form-select" value={status} onChange={e=>setStatus(e.target.value)}>
     <option value="">All fulfilment statuses</option>
     {['pending_payment','payment_failed',...FULFILMENT_STATUSES,'refunded'].map(value=><option key={value} value={value}>{label(value)}</option>)}
@@ -174,7 +174,7 @@ export default function OrdersWorkspace(){
     <tbody>
      {orders.map(order=><tr key={order.id}>
       <td><b>{order.order_number}</b><small className="d-block text-muted">{new Date(order.created_at).toLocaleString('en-IN')}</small>{order.notes&&<small className="d-block mt-1 text-primary">Instructions: {order.notes}</small>}{order.buyer_gst_requested&&<small className="d-block text-muted">Buyer GSTIN: {order.buyer_gstin}</small>}{Number(order.refund_total||0)>0&&<small className="d-block text-danger">Refunded: ₹{order.refund_total}</small>}</td>
-      <td>{order.address?.recipient_name||'—'}<small className="d-block text-muted">{order.address?.phone||''}</small></td>
+      <td>{'Customer'}<small className="d-block text-muted">Contact and delivery details are private</small></td>
       <td>₹{order.total}</td>
       <td><span className="badge text-bg-light">{label(order.payment_status)}</span><small className="d-block">{label(order.payment_method)}</small>{['cancelled','returned'].includes(order.status)&&['paid','partially_refunded'].includes(order.payment_status)&&<small className="d-block text-danger fw-semibold">Refund due · ₹{Math.max(0,Number(order.total||0)-Number(order.refund_total||0)).toFixed(2)}</small>}</td>
       <td><select className="form-select form-select-sm orders-status-select" value={order.status} onChange={e=>update(order.id,e.target.value)} disabled={actionBusy||!FULFILMENT_STATUSES.includes(order.status)&&order.status!=='pending_payment'}>
