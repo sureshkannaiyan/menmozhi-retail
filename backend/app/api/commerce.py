@@ -64,7 +64,7 @@ def resolve_checkout_retailer_id(db,user,product_retailer_ids):
 CENT=Decimal('0.01')
 def money(v): return Decimal(str(v)).quantize(CENT,rounding=ROUND_HALF_UP)
 def address_dict(a): return {k:getattr(a,k) for k in ['id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default']}
-def order_dict(o,db):
+def order_dict(o,db,seller_view=False):
  items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==o.id)).all()
  reservation_rows=db.execute(
   select(OrderInventoryReservation,Inventory,Branch)
@@ -96,7 +96,7 @@ def order_dict(o,db):
  return {
   'id':o.id,'order_number':o.order_number,'tenant_id':getattr(o,'tenant_id',None),
   'store':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,
-  'customer':{'name':buyer.full_name,'email':buyer.email,'phone':buyer.phone} if buyer else {'name':o.guest_name or (o.address_snapshot or {}).get('recipient_name'),'email':o.guest_email,'phone':o.guest_phone or (o.address_snapshot or {}).get('phone')},
+  'customer':({'name':'Customer'} if seller_view else ({'name':buyer.full_name,'email':buyer.email,'phone':buyer.phone} if buyer else {'name':o.guest_name or (o.address_snapshot or {}).get('recipient_name'),'email':o.guest_email,'phone':o.guest_phone or (o.address_snapshot or {}).get('phone')})),
   'status':o.status,'payment_status':o.payment_status,
   'payment_method':o.payment_method,'notes':o.notes,
   'buyer_gst_requested':bool(o.buyer_gst_requested),'buyer_gstin':o.buyer_gstin,'buyer_gst_name':o.buyer_gst_name,
@@ -104,7 +104,7 @@ def order_dict(o,db):
   'branch_id':o.branch_id,'fulfilment_branches':fulfilment_branches,'fulfilment_allocations':fulfilment,
   'subtotal':str(o.subtotal),'discount':str(o.discount),'tax_amount':str(o.tax_amount),
   'shipping_amount':str(o.shipping_amount),'total':str(o.total),'currency':o.currency,
-  'address':o.address_snapshot,
+  'address':({'delivery_details_withheld':True} if seller_view else o.address_snapshot),
   'items':[{'product_id':i.product_id,'variant_id':i.variant_id,'sku':i.sku,'name':i.product_name,
    'quantity':i.quantity,'unit_price':str(i.unit_price),'tax_amount':str(i.tax_amount),'line_total':str(i.line_total)} for i in items],
   'created_at':o.created_at
@@ -1236,7 +1236,7 @@ def admin_orders(status:str|None=None,payment_status:str|None=None,payment_metho
  q=build_admin_order_query(db,user,status,payment_status,payment_method,date_from,date_to,search)
  total=db.scalar(select(func.count()).select_from(q.subquery())) or 0
  rows=db.execute(q.order_by(RetailOrder.created_at.desc()).offset((page-1)*page_size).limit(page_size)).all()
- return {'items':[order_dict(order,db) for order,customer in rows],'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size}
+ return {'items':[order_dict(order,db,seller_view=user.role.code!='super_admin') for order,customer in rows],'total':total,'page':page,'page_size':page_size,'pages':(total+page_size-1)//page_size}
 
 
 def make_orders_xlsx(headers,rows):
@@ -1296,10 +1296,10 @@ def export_admin_orders(status:str|None=None,payment_status:str|None=None,paymen
   items=db.scalars(select(RetailOrderItem).where(RetailOrderItem.order_id==order.id)).all()
   item_summary='; '.join(f'{item.product_name} ({item.sku}) × {item.quantity}' for item in items)
   address=order.address_snapshot or {}
-  delivery=', '.join(str(address.get(key) or '') for key in ('line1','line2','city','state','pincode','country')).strip(', ')
+  delivery='Delivery details withheld from retailer export'
   created=order.created_at.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if order.created_at else ''
   rows.append([
-   order.order_number,created,customer.full_name if customer else (order.guest_name or address.get('recipient_name','Guest')),customer.email if customer else (order.guest_email or ''),address.get('phone') or (order.guest_phone or ''),
+   order.order_number,created,'Customer','','',
    item_summary,sum(int(item.quantity or 0) for item in items),order.subtotal,order.discount,
    order.tax_amount,order.shipping_amount,order.total,order.currency,order.payment_method,
    order.payment_status,order.status,order.retailer_id or '',order.branch_id or '',delivery,order.notes or '',
