@@ -254,7 +254,7 @@ def update_admin_tenant(
 def storefront_tenants(db: Session = Depends(get_db)):
     """Public directory of active retailer storefronts."""
     rows = db.scalars(
-        select(Tenant).where(Tenant.status == "active", Tenant.deleted_at.is_(None), Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name, Tenant.id)
+        select(Tenant).where(Tenant.status == "active", Tenant.account_enabled.is_(True), Tenant.deleted_at.is_(None), Tenant.marketplace_visible.is_(True)).order_by(Tenant.marketplace_featured.desc(), Tenant.display_name, Tenant.id)
     ).all()
     items = []
     for tenant in rows:
