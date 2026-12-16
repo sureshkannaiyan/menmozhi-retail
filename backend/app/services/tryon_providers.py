@@ -286,6 +286,7 @@ def _gemini_nano_banana_3_image(person_path: Path, garment_path: Path, view: str
             product=product,
             is_physical_garment=product is None,
             physical_garment_in_same_image=single_image,
+            body_measurements=body_measurements,
         )
         person_name, person_bytes, person_mime = _provider_upload_tuple(person_path)
         content_parts = [types.Part.from_text(text=prompt)]
@@ -436,6 +437,7 @@ def _pruna_image(person_path: Path, garment_path: Path, view: str, product, api_
         product=product,
         is_physical_garment=product is None,
         physical_garment_in_same_image=person_path.resolve() == garment_path.resolve(),
+        body_measurements=body_measurements,
     )
     response = requests.post(
         f"{base}/v1/predictions",
@@ -489,6 +491,7 @@ def generate_tryon_image(
     product=None,
     shopper_id: str = "",
     db: Session | None = None,
+    body_measurements: dict | None = None,
 ) -> bytes:
     """Generate one requested view and return image bytes from the selected provider."""
     if provider not in PROVIDERS:
@@ -512,6 +515,7 @@ def generate_tryon_image(
                         view,
                         is_physical_garment=True,
                         physical_garment_in_same_image=True,
+                        body_measurements=body_measurements,
                     ),
                     size="1024x1024",
                     quality="high",
@@ -525,6 +529,7 @@ def generate_tryon_image(
                             view,
                             product=product if product is not None else None,
                             is_physical_garment=product is None,
+                            body_measurements=body_measurements,
                         ),
                         size="1024x1024",
                         quality="high",
