@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.security import decode_token
-from app.models import User, Permission, RolePermission, UserPermission, UserBranchAccess
+from app.models import User, Tenant, Permission, RolePermission, UserPermission, UserBranchAccess
 bearer = HTTPBearer(auto_error=False)
 def current_user(creds: HTTPAuthorizationCredentials|None=Depends(bearer), db: Session=Depends(get_db)):
     if not creds: raise HTTPException(status_code=401, detail="Authentication required")
@@ -13,6 +13,13 @@ def current_user(creds: HTTPAuthorizationCredentials|None=Depends(bearer), db: S
     if payload.get("type") != "access": raise HTTPException(status_code=401, detail="Invalid token type")
     user=db.get(User,payload.get("sub"))
     if not user or not user.is_active: raise HTTPException(status_code=401, detail="Account is inactive")
+    if user.role.code in ("admin", "end_user", "staff", "manager"):
+        tenant = db.scalar(select(Tenant).where(
+            (Tenant.id == user.tenant_id) | (Tenant.owner_user_id == user.id) |
+            (Tenant.owner_user_id == user.retailer_id)
+        ))
+        if tenant and (not tenant.account_enabled or tenant.status != "active" or tenant.deleted_at):
+            raise HTTPException(status_code=403, detail="This retailer account is currently disabled.")
     return user
 def allow_roles(*roles):
     def guard(user: User=Depends(current_user)):
@@ -55,4 +62,13 @@ def optional_current_user(creds: HTTPAuthorizationCredentials|None=Depends(beare
     if payload.get("type") != "access":
         return None
     user=db.get(User,payload.get("sub"))
-    return user if user and user.is_active else None
+    if not user or not user.is_active:
+        return None
+    if user.role.code in ("admin", "end_user", "staff", "manager"):
+        tenant = db.scalar(select(Tenant).where(
+            (Tenant.id == user.tenant_id) | (Tenant.owner_user_id == user.id) |
+            (Tenant.owner_user_id == user.retailer_id)
+        ))
+        if tenant and (not tenant.account_enabled or tenant.status != "active" or tenant.deleted_at):
+            return None
+    return user
