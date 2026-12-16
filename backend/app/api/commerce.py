@@ -1021,7 +1021,7 @@ def admin_notifications(unread_only:bool=False,limit:int=50,user:User=Depends(no
  if filters:
   unread_query=unread_query.where(*filters)
  unread=db.scalar(unread_query) or 0
- return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':n.message,'details':n.details,'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
+ return {'items':[{'id':n.id,'order_id':n.order_id,'event':n.event,'title':n.title,'message':(n.message.replace(str((n.details or {}).get('customer') or ''),'Customer') if user.role.code!='super_admin' else n.message),'details':({**{k:v for k,v in (n.details or {}).items() if k not in ('phone','email','customer_email','address','delivery_address')},'customer':'Customer'} if user.role.code!='super_admin' else n.details),'is_read':n.is_read,'email_status':n.email_status,'whatsapp_status':n.whatsapp_status,'created_at':n.created_at} for n in rows],'unread_count':unread}
 
 @router.patch('/admin/notifications/{notification_id}/read')
 def mark_notification_read(notification_id:str,user:User=Depends(notification_access),db:Session=Depends(get_db)):
