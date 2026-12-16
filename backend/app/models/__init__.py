@@ -18,3 +18,5 @@ from app.models.services import ServiceListing, ServiceBooking
 from app.models.marketplace_finance import MarketplaceSellerProfile, MarketplaceListingSubscription, MarketplaceListingPricing, MarketplaceSellerLedger, MarketplaceSettlement
 
 from app.models.service_reviews import ServiceReview
+
+from app.models.body_measurements import CustomerBodyMeasurements
