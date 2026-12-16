@@ -7,6 +7,7 @@ then downgrades and upgrades again to verify reversibility.
 import os
 import subprocess
 import sys
+from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import create_engine, text
@@ -76,9 +77,9 @@ def main() -> None:
         assert row["tenant_id"] == tenant_id
         assert row["razorpay_subscription_id"] == razorpay_id
         assert row["status"] == "created"
-        assert row["annual_fee"] == 99
-        assert row["gst_amount"] == 17.82
-        assert row["total_amount"] == 116.82
+        assert row["annual_fee"] == Decimal("99.00")
+        assert row["gst_amount"] == Decimal("17.82")
+        assert row["total_amount"] == Decimal("116.82")
         assert row["listing_type"] == "services"
 
         # A tenant may now have one subscription for each listing type.
@@ -118,22 +119,23 @@ def main() -> None:
 
         # The composite key still prevents duplicate subscriptions of same type.
         try:
-            conn.execute(
-                text(
-                    """
-                    INSERT INTO marketplace_listing_subscriptions
-                        (id, tenant_id, owner_user_id, razorpay_plan_id,
-                         razorpay_subscription_id, status, annual_fee, gst_rate,
-                         gst_amount, total_amount, currency, created_at, updated_at,
-                         listing_type)
-                    VALUES
-                        ('migration-test-duplicate', :tenant, :owner, 'plan_dup',
-                         'sub_migration_duplicate', 'created', 49.00, 18.00, 8.82,
-                         57.82, 'INR', now(), now(), 'products')
-                    """
-                ),
-                {"tenant": tenant_id, "owner": owner_id},
-            )
+            with conn.begin_nested():
+                conn.execute(
+                    text(
+                        """
+                        INSERT INTO marketplace_listing_subscriptions
+                            (id, tenant_id, owner_user_id, razorpay_plan_id,
+                             razorpay_subscription_id, status, annual_fee, gst_rate,
+                             gst_amount, total_amount, currency, created_at, updated_at,
+                             listing_type)
+                        VALUES
+                            ('migration-test-duplicate', :tenant, :owner, 'plan_dup',
+                             'sub_migration_duplicate', 'created', 49.00, 18.00, 8.82,
+                             57.82, 'INR', now(), now(), 'products')
+                        """
+                    ),
+                    {"tenant": tenant_id, "owner": owner_id},
+                )
         except IntegrityError:
             pass
         else:
