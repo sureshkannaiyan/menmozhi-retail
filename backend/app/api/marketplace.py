@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 import re, uuid, secrets, hashlib, hmac
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Header
 from pydantic import BaseModel, Field
-from sqlalchemy import select, or_, and_
+from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models import User, Tenant, Category
@@ -103,6 +103,26 @@ def tenant_scope(db,user,tenant_slug=None,retailer_email=None):
 
 def can_manage(db,user):
     return user.role.code in ("admin","super_admin") or has_permission(db,user,"service.manage")
+
+
+INTERIOR_PREVIEW_CATEGORY_TERMS = (
+    "interior", "home design", "home-design", "modular kitchen",
+    "wardrobe design", "furniture planning", "3d home", "3d visual",
+    "room design", "living room", "bedroom design", "kitchen design",
+    "space planning", "interior design",
+)
+
+
+def service_category_supports_preview(db, category_id, tenant_id):
+    if not category_id:
+        return False
+    category = db.get(Category, category_id)
+    if not category or category.tenant_id not in (None, tenant_id):
+        return False
+    if getattr(category, "listing_type", "products") != "services":
+        return False
+    name = str(category.name or "").strip().lower()
+    return any(term in name for term in INTERIOR_PREVIEW_CATEGORY_TERMS)
 
 def service_offer_active(row, now=None):
     now = now or datetime.now(timezone.utc)
@@ -307,8 +327,7 @@ def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user
     base=slugify(data.name); slug=base; n=2
     while db.scalar(select(ServiceListing.id).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==slug)):
         suffix=f"-{n}";slug=base[:220-len(suffix)]+suffix;n+=1
-    category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
-    eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")) )
+    eligible = bool(data.vto_eligible and service_category_supports_preview(db, data.category_id, tenant.id))
     row=ServiceListing(tenant_id=tenant.id,provider_user_id=tenant.owner_user_id if user.role.code=="super_admin" else user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
     db.add(row);db.commit();db.refresh(row)
     return service_out(row,db)
@@ -325,8 +344,7 @@ def update_service(service_id:str,data:ServiceIn,user:User=Depends(current_user)
         if not cat or cat.tenant_id not in (None,row.tenant_id) or getattr(cat,"listing_type","products")!="services":
             raise HTTPException(400,"Choose a service category belonging to this tenant.")
     for key,value in data.model_dump().items(): setattr(row,key,value)
-    category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
-    row.vto_eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")))
+    row.vto_eligible = bool(data.vto_eligible and service_category_supports_preview(db, data.category_id, tenant.id))
     db.commit();db.refresh(row);return service_out(row,db)
 
 @router.get("/storefront/services")
