@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user
 from app.core.database import get_db
 from app.models import (
-    AuditLog, Tenant, User, RetailerSubscriptionPlan, RetailerSubscription,
+    AuditLog, Tenant, User, BusinessSetting, RetailerSubscriptionPlan, RetailerSubscription,
     RetailerSubscriptionInvoice, WebhookEvent,
 )
 from app.services.payment_accounts import menmozhi_credentials
@@ -274,8 +274,7 @@ def download_invoice_pdf(invoice_id: str, tenant_slug: str | None = None,
 
     # Seller tax identifiers are intentionally not fabricated. Configure the
     # Menmozhi legal name/address/GSTIN in platform billing before issuing tax invoices.
-    settings_row = db.scalar(select(__import__("app.models", fromlist=["BusinessSetting"]).BusinessSetting)
-                              .where(__import__("app.models", fromlist=["BusinessSetting"]).BusinessSetting.key == "menmozhi_billing_profile"))
+    settings_row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "menmozhi_billing_profile"))
     profile = settings_row.value if settings_row and isinstance(settings_row.value, dict) else {}
     from reportlab.lib.pagesizes import A4
     from reportlab.pdfgen import canvas
