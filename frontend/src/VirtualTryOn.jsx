@@ -20,6 +20,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const initialProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
  const tryonClickTracked=useRef(false);
  const [activeTenantSlug,setActiveTenantSlug]=useState(initialTenantSlug||'');
+ const [tryonTenantOptions,setTryonTenantOptions]=useState([]),[tenantOptionsLoading,setTenantOptionsLoading]=useState(false);
+ const isSuperAdmin=currentUser?.role==='super_admin';
  const isRetailAdmin=['admin','super_admin','manager','staff','end_user'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
@@ -74,6 +76,22 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
     .catch(e=>setError(e.response?.data?.detail||'Unable to identify your retailer store.'));
   }
  },[initialTenantSlug,currentUser?.id]);
+ useEffect(()=>{
+  if(!isSuperAdmin)return;
+  let alive=true;setTenantOptionsLoading(true);
+  api.get('/storefront/admin/tenants').then(({data})=>{
+   if(!alive)return;
+   const options=(data.items||[]).filter(t=>t.status==='active'&&t.account_enabled!==false&&!t.deleted_at&&t.virtual_tryon_enabled);
+   setTryonTenantOptions(options);
+   setActiveTenantSlug(current=>options.some(t=>t.slug===current)?current:'');
+  }).catch(e=>{if(alive)setError(e.response?.data?.detail||'Unable to load retailer workspaces for Virtual Try-On.')})
+   .finally(()=>{if(alive)setTenantOptionsLoading(false)});
+  return()=>{alive=false};
+ },[isSuperAdmin]);
+ function chooseTryonTenant(slug){
+  setActiveTenantSlug(slug);setProduct('');setSource('catalogue');setPhotos({});setJob(null);setResultSources({});setError('');
+  const url=new URL(window.location.href);if(slug)url.searchParams.set('tenant',slug);else url.searchParams.delete('tenant');window.history.replaceState({},'',url);
+ }
  useEffect(()=>{
   const id=initialProductId.current;
   if(!id||tryonClickTracked.current||(guestMode&&!guestSession))return;
@@ -433,6 +451,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
   if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}
   if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
   const missing=views.filter(v=>!photos[v]);
+  if(isSuperAdmin&&!activeTenantSlug){setError('Select a retailer workspace before starting Virtual Try-On.');return}
   if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
   if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
   setBusy(true);try{
@@ -463,6 +482,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const generationBusy=!!job&&['queued','processing'].includes(job.status);
 
  return <main className={kioskMode?'tryon-page kiosk-tryon tryon-pro tryon-kiosk-mode':'tryon-page kiosk-tryon tryon-pro'}>{bodyPromptOpen&&<div className="tryon-modal-backdrop" role="dialog" aria-modal="true" aria-label="Add body measurements"><section className="tryon-modal-card"><button type="button" className="tryon-modal-close" onClick={()=>setBodyPromptOpen(false)} aria-label="Close">×</button><small>PRIVATE PROFILE DETAILS</small><h3>{bodyEditOnly?'Edit your body measurements':'Save your body measurements?'}</h3><p>{bodyEditOnly?'Update or clear any measurement. These details are private to your account and used only to guide Virtual Try-On.':'You have not saved your body measurements yet. Add optional measurements for future virtual try-on sessions.'}</p><label>Measurement unit</label><select className="form-select mb-2" value={bodyMeasurementUnit} onChange={e=>setBodyMeasurementUnit(e.target.value)}><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select><div className="row g-2">{[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference'],['arm_length','Arm length'],['upper_arm_circumference','Upper arm circumference'],['wrist_circumference','Wrist circumference'],['leg_length','Leg length'],['thigh_circumference','Thigh circumference'],['calf_circumference','Calf circumference'],['ankle_circumference','Ankle circumference']].map(([key,label])=><div className="col-6" key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" value={bodyDraft[key]||''} onChange={e=>setBodyDraft(v=>({...v,[key]:e.target.value}))}/></div>)}</div><footer><button type="button" className="btn btn-outline-secondary" onClick={()=>{setBodyPromptOpen(false);setBodyEditOnly(false)}} disabled={busy}>Cancel</button><button type="button" className="btn btn-primary" onClick={savePromptMeasurements} disabled={busy}>{busy?'Saving…':bodyEditOnly?'Save Changes':'Add Measurements'}</button></footer></section></div>}
+  <header className="tryon-shared-header"><div className="tryon-shared-brand"><span className="tryon-shared-mark">M</span><div><small>MENMOZHI · VIRTUAL FITTING</small><h1>Virtual Try-On</h1><p>Preview your selected style with a consistent, guided fitting experience.</p></div></div>{isSuperAdmin?<label className="tryon-tenant-picker"><span>Retailer workspace</span><select value={activeTenantSlug} onChange={e=>chooseTryonTenant(e.target.value)} disabled={tenantOptionsLoading||!tryonTenantOptions.length}><option value="">{tenantOptionsLoading?'Loading retailers…':'Select a retailer'}</option>{tryonTenantOptions.map(t=><option key={t.id} value={t.slug}>{t.display_name||t.name} · {t.slug}</option>)}</select></label>:activeTenantSlug&&<div className="tryon-active-store"><small>STORE WORKSPACE</small><b>{currentUser?.role==='customer'?'Customer fitting':'Retailer fitting'}</b></div>}</header>
+  {isSuperAdmin&&!activeTenantSlug&&<div className="tryon-tenant-empty" role="status"><b>{tenantOptionsLoading?'Loading eligible retailer workspaces…':'No retailer workspace selected'}</b><span>{tenantOptionsLoading?'Please wait while active retailers with Virtual Try-On enabled are loaded.':'Select an active retailer with Virtual Try-On enabled to load its catalogue and start a fitting.'}</span></div>}
   {bodyMeasurementLoaded&&currentUser?.role==='customer'&&<button type="button" className="btn btn-outline-primary btn-sm tryon-measurements-shortcut" onClick={()=>{setBodyDraft(bodyMeasurements||{});setBodyEditOnly(true);setBodyPromptOpen(true)}}>{bodyMeasurements?'Edit body measurements':'Add body measurements'}</button>}<button type="button" className="tryon-home-shortcut" title="Home" aria-label="Go to home page" onClick={()=>{window.location.href='/'}}><Home size={17}/></button>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<section className="tryon-consent-panel"><div className="tryon-consent-symbol"><ShieldCheck size={24}/></div><div className="tryon-consent-copy"><span className="tryon-eyebrow">PHOTO PRIVACY</span><h2>Before we create your look</h2><p>Your selected images are securely sent for processing to create your virtual fitting preview. You can continue without retaining original photos on this retailer server.</p><label><input type="checkbox" checked={processingConsent} onChange={e=>setProcessingConsent(e.target.checked)}/><span><b>I agree to photo processing for Virtual Try-On <em>Required</em></b><small>I understand my photo is processed to generate the requested preview.</small></span></label><label><input type="checkbox" checked={storageConsent} onChange={e=>setStorageConsent(e.target.checked)}/><span><b>Allow retailer to retain my original photos <em>Optional</em></b><small>When unchecked, originals are removed from application storage after processing.</small></span></label><button type="button" className="tryon-consent-accept" onClick={acceptPhotoConsent} disabled={!processingConsent||guestBusy}>{guestBusy?'Saving permission…':'Accept & continue'}</button></div></section>:null}
   <div className="tryon-product-rail" aria-label="Select a catalogue product">
