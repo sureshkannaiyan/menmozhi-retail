@@ -222,7 +222,6 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    if(!payload||payload.job_id!==id)return;
    setJob(previous=>previous?.job_id===id?({...previous,...payload}):previous);
    if(['succeeded','failed'].includes(payload.status))terminal=true;
-   if(payload.status==='succeeded')
    if(payload.status==='succeeded'||payload.status==='failed'){api.get('/tryon/me/usage').then(r=>setUsage(r.data)).catch(()=>{});loadHistory(1);}
   }
   async function readStream(){
