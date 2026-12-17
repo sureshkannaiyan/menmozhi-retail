@@ -5,3 +5,6 @@
 .tryon-single-capture-help{display:block;color:#64748b;font-size:12px;line-height:1.5}
 .tryon-product-card-actions,.product-card-actions{position:relative;z-index:5;pointer-events:auto}
 .product-card-actions button{position:relative;z-index:6;pointer-events:auto;touch-action:manipulation}
+
+/* Keep the capture workflow clean; actionable errors remain visible. */
+.tryon-single-capture-status,.tryon-single-capture-help,.tryon-inline-camera-actions{display:none!important}
