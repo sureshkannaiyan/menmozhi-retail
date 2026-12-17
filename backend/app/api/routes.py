@@ -839,7 +839,7 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         target.phone=(payload['phone'] or '').strip() or None
     if 'role_code' in payload and payload['role_code']:
         next_role=payload['role_code']
-        allowed=('end_user','customer') if user.role.code=='admin' else ('admin','end_user','customer')
+        allowed=('end_user',) if user.role.code=='admin' else ('admin','end_user')
         if next_role not in allowed:
             raise HTTPException(400,'You cannot assign that account type')
         if next_role=='admin' and user.role.code!='super_admin':
