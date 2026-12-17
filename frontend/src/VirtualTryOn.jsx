@@ -1,6 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
+import './tryon-single-capture.css';
 import {Sparkles,Camera,RefreshCw,AlertCircle,Download,Shirt,CheckCircle2,RotateCcw, X,Image as ImageIcon,Upload,Clock3,History,Layers,Info,ShoppingBag,Share2,Home,LogOut,Settings,CreditCard,Plus,ShieldCheck,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal,Ruler} from 'lucide-react';
 
 const LABEL={front:'Front',back:'Back',left:'Left side',right:'Right side'};
