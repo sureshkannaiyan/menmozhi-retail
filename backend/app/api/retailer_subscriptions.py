@@ -1,0 +1,328 @@
+import hashlib
+import hmac
+import uuid
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+import requests
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.deps import current_user
+from app.core.database import get_db
+from app.models import (
+    AuditLog, Tenant, User, RetailerSubscriptionPlan, RetailerSubscription,
+    RetailerSubscriptionInvoice, WebhookEvent,
+)
+from app.services.payment_accounts import menmozhi_credentials
+from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
+from app.services.tenancy import tenant_for_user
+
+router = APIRouter(prefix="/retailer-subscriptions", tags=["retailer-subscriptions"])
+CENT = Decimal("0.01")
+
+
+def _money(value):
+    return Decimal(str(value)).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def _tenant(db, user, slug=None):
+    if user.role.code == "super_admin":
+        if not slug:
+            raise HTTPException(400, "Select a retailer tenant.")
+        tenant = db.scalar(select(Tenant).where(Tenant.slug == slug.strip().lower(), Tenant.deleted_at.is_(None)))
+        if not tenant:
+            raise HTTPException(404, "Retailer tenant not found.")
+        return tenant
+    if user.role.code != "admin":
+        raise HTTPException(403, "Retailer administrator access required.")
+    return tenant_for_user(db, user)
+
+
+def _plans(db):
+    rows = db.scalars(select(RetailerSubscriptionPlan).order_by(RetailerSubscriptionPlan.code)).all()
+    if not rows:
+        rows = [
+            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=399, yearly_price=4788,
+                                     gst_rate=18, yearly_discount_percent=5, is_active=True),
+            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=799, yearly_price=9588,
+                                     gst_rate=18, yearly_discount_percent=5, is_active=True),
+        ]
+        db.add_all(rows)
+        db.flush()
+    return rows
+
+
+def _plan_out(plan):
+    return {
+        "id": plan.id, "code": plan.code, "name": plan.name,
+        "monthly_price": str(plan.monthly_price), "yearly_price": str(plan.yearly_price),
+        "gst_rate": str(plan.gst_rate), "yearly_discount_percent": str(plan.yearly_discount_percent),
+        "is_active": bool(plan.is_active),
+    }
+
+
+def _quote(plan, period):
+    if period not in ("monthly", "yearly"):
+        raise HTTPException(400, "billing_period must be monthly or yearly.")
+    base = _money(plan.monthly_price if period == "monthly" else plan.yearly_price)
+    discount_rate = Decimal("0") if period == "monthly" else Decimal(str(plan.yearly_discount_percent))
+    discount = _money(base * discount_rate / Decimal("100"))
+    taxable = base - discount
+    gst_rate = Decimal(str(plan.gst_rate))
+    gst = _money(taxable * gst_rate / Decimal("100"))
+    return {"base": base, "discount": discount, "gst_rate": gst_rate,
+            "gst": gst, "total": taxable + gst}
+
+
+@router.get("/plans")
+def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    rows = _plans(db)
+    db.commit()
+    return {"items": [_plan_out(p) for p in rows if p.is_active]}
+
+
+@router.get("/admin/plans")
+def admin_list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    rows = _plans(db)
+    db.commit()
+    return {"items": [_plan_out(p) for p in rows]}
+
+
+@router.put("/admin/plans/{code}")
+def update_plan(code: str, data: dict, request: Request,
+                user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    code = code.strip().lower()
+    if code not in ("silver", "gold"):
+        raise HTTPException(404, "Plan not found.")
+    allowed = {"name", "monthly_price", "yearly_price", "gst_rate", "yearly_discount_percent", "is_active"}
+    if set(data) - allowed:
+        raise HTTPException(400, "Unsupported plan field.")
+    plan = next((p for p in _plans(db) if p.code == code), None)
+    try:
+        for field in ("monthly_price", "yearly_price", "gst_rate", "yearly_discount_percent"):
+            if field in data:
+                value = Decimal(str(data[field]))
+                if not value.is_finite() or value < 0 or value > (100 if field in ("gst_rate", "yearly_discount_percent") else 10000000):
+                    raise ValueError()
+                setattr(plan, field, _money(value))
+        if "name" in data:
+            name = str(data["name"]).strip()
+            if not name or len(name) > 80:
+                raise HTTPException(400, "Plan name must contain 1 to 80 characters.")
+            plan.name = name
+        if "is_active" in data:
+            if not isinstance(data["is_active"], bool):
+                raise HTTPException(400, "is_active must be boolean.")
+            plan.is_active = data["is_active"]
+    except (ValueError, ArithmeticError):
+        raise HTTPException(400, "Enter valid non-negative prices, GST and discount values.")
+    plan.updated_by = user.id
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.plan_updated",
+                    resource_type="retailer_subscription_plan", resource_id=plan.id,
+                    after_data={k: str(getattr(plan, k)) for k in allowed if hasattr(plan, k)},
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    db.refresh(plan)
+    return _plan_out(plan)
+
+
+@router.get("/current")
+def current_subscription(tenant_slug: str | None = None,
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, tenant_slug)
+    row = db.scalar(select(RetailerSubscription).where(
+        RetailerSubscription.tenant_id == tenant.id
+    ).order_by(RetailerSubscription.created_at.desc()))
+    invoices = db.scalars(select(RetailerSubscriptionInvoice).where(
+        RetailerSubscriptionInvoice.tenant_id == tenant.id
+    ).order_by(RetailerSubscriptionInvoice.issued_at.desc()).limit(50)).all()
+    return {
+        "tenant": {"id": tenant.id, "slug": tenant.slug, "name": tenant.display_name},
+        "subscription": None if not row else {
+            "id": row.id, "plan_code": row.plan_code, "billing_period": row.billing_period,
+            "status": row.status, "base_amount": str(row.base_amount),
+            "discount_amount": str(row.discount_amount), "gst_amount": str(row.gst_amount),
+            "total_amount": str(row.total_amount), "activated_at": row.activated_at,
+            "current_end_at": row.current_end_at, "next_charge_at": row.next_charge_at,
+            "cancelled_at": row.cancelled_at,
+        },
+        "invoices": [{
+            "id": x.id, "invoice_number": x.invoice_number, "status": x.status,
+            "subtotal": str(x.subtotal), "discount_amount": str(x.discount_amount),
+            "gst_amount": str(x.gst_amount), "total_amount": str(x.total_amount),
+            "issued_at": x.issued_at, "paid_at": x.paid_at,
+            "receipt_reference": x.receipt_reference,
+        } for x in invoices],
+    }
+
+
+@router.post("/start")
+def start_subscription(data: dict, request: Request,
+                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    tenant = _tenant(db, user, data.get("tenant_slug"))
+    code = str(data.get("plan_code") or "").strip().lower()
+    period = str(data.get("billing_period") or "").strip().lower()
+    if code not in ("silver", "gold"):
+        raise HTTPException(400, "Choose Silver or Gold.")
+    plan = next((p for p in _plans(db) if p.code == code and p.is_active), None)
+    if not plan:
+        raise HTTPException(404, "Selected subscription plan is unavailable.")
+    existing = db.scalar(select(RetailerSubscription).where(
+        RetailerSubscription.tenant_id == tenant.id,
+        RetailerSubscription.status.in_(("created", "authenticated", "active", "pending"))
+    ).with_for_update())
+    if existing:
+        raise HTTPException(409, "This retailer already has a pending or active subscription.")
+    quote = _quote(plan, period)
+    gateway = menmozhi_credentials(db)
+    owner = db.get(User, tenant.owner_user_id)
+    if not owner:
+        raise HTTPException(409, "Retailer owner account was not found.")
+    interval = 1
+    razor_period = "monthly" if period == "monthly" else "yearly"
+    try:
+        plan_response = requests.post(
+            f"{gateway['api_base_url']}/v1/plans",
+            auth=(gateway["key_id"], gateway["key_secret"]),
+            json={"period": razor_period, "interval": interval,
+                  "item": {"name": f"Menmozhi {plan.name} Retailer Subscription",
+                           "amount": int(quote["total"] * 100), "currency": "INR",
+                           "description": f"{plan.name} {period} subscription including GST"},
+                  "notes": {"tenant_id": tenant.id, "plan_code": code}},
+            timeout=20,
+        )
+        plan_response.raise_for_status()
+        remote_plan = plan_response.json()
+        sub_response = requests.post(
+            f"{gateway['api_base_url']}/v1/subscriptions",
+            auth=(gateway["key_id"], gateway["key_secret"]),
+            json={"plan_id": remote_plan["id"], "total_count": 120 if period == "monthly" else 10,
+                  "customer_notify": 1,
+                  "notes": {"tenant_id": tenant.id, "owner_user_id": owner.id,
+                            "plan_code": code, "billing_period": period}},
+            timeout=20,
+        )
+        sub_response.raise_for_status()
+        remote = sub_response.json()
+    except requests.RequestException:
+        db.rollback()
+        raise HTTPException(502, "Unable to create the subscription using Menmozhi platform Razorpay.")
+    row = RetailerSubscription(
+        tenant_id=tenant.id, plan_id=plan.id, plan_code=code, billing_period=period,
+        base_amount=quote["base"], discount_amount=quote["discount"], gst_rate=quote["gst_rate"],
+        gst_amount=quote["gst"], total_amount=quote["total"], razorpay_plan_id=remote_plan["id"],
+        razorpay_subscription_id=remote["id"], status=remote.get("status", "created"),
+    )
+    db.add(row)
+    db.flush()
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.created",
+                    resource_type="retailer_subscription", resource_id=row.id,
+                    after_data={"tenant_id": tenant.id, "plan_code": code, "billing_period": period,
+                                "amount": str(quote["total"])},
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"subscription_id": remote["id"], "status": row.status,
+            "checkout_url": remote.get("short_url"), "plan_code": code,
+            "billing_period": period, "base_amount": str(quote["base"]),
+            "discount_amount": str(quote["discount"]), "gst_amount": str(quote["gst"]),
+            "total_amount": str(quote["total"]), "currency": "INR"}
+
+
+@router.get("/admin/unpaid")
+def unpaid_retailers(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    rows = db.execute(
+        select(RetailerSubscriptionInvoice, Tenant)
+        .join(Tenant, Tenant.id == RetailerSubscriptionInvoice.tenant_id)
+        .where(RetailerSubscriptionInvoice.status.in_(("unpaid", "failed", "overdue")))
+        .order_by(RetailerSubscriptionInvoice.due_at.asc().nullsfirst())
+        .limit(1000)
+    ).all()
+    return {"items": [{
+        "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+        "tenant_id": tenant.id, "tenant_name": tenant.display_name, "tenant_slug": tenant.slug,
+        "status": invoice.status, "amount": str(invoice.total_amount),
+        "due_at": invoice.due_at, "issued_at": invoice.issued_at,
+    } for invoice, tenant in rows]}
+
+
+@router.post("/webhook/razorpay")
+async def retailer_subscription_webhook(request: Request, db: Session = Depends(get_db)):
+    raw = await request.body()
+    signature = request.headers.get("X-Razorpay-Signature") or ""
+    try:
+        import json
+        payload = json.loads(raw)
+    except Exception:
+        raise HTTPException(400, "Invalid Razorpay webhook payload.")
+    gateway = menmozhi_credentials(db)
+    secret = gateway.get("webhook_secret") or ""
+    expected = hmac.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+    if not secret or not signature or not hmac.compare_digest(expected, signature):
+        raise HTTPException(401, "Invalid Razorpay webhook signature.")
+    event_type = str(payload.get("event") or "")
+    sub_entity = ((payload.get("payload") or {}).get("subscription") or {}).get("entity") or {}
+    subscription_id = str(sub_entity.get("id") or "")
+    if not subscription_id:
+        return {"received": True, "ignored": True}
+    event_id, digest = event_identity(raw, request.headers.get("X-Razorpay-Event-Id"))
+    hook, duplicate = begin_webhook(db, "razorpay_retailer_subscription", event_id, event_type, digest)
+    if duplicate:
+        return {"received": True, "duplicate": True}
+    row = db.scalar(select(RetailerSubscription).where(
+        RetailerSubscription.razorpay_subscription_id == subscription_id).with_for_update())
+    if not row:
+        finish_webhook(db, hook, "ignored")
+        return {"received": True, "ignored": True}
+    status = str(sub_entity.get("status") or "").lower()
+    if status:
+        row.status = status
+    if status == "active":
+        row.activated_at = row.activated_at or datetime.now(timezone.utc)
+        for key, attr in (("current_start", "current_start_at"), ("current_end", "current_end_at"), ("charge_at", "next_charge_at")):
+            if sub_entity.get(key):
+                setattr(row, attr, datetime.fromtimestamp(int(sub_entity[key]), timezone.utc))
+    if status in ("cancelled", "completed"):
+        row.cancelled_at = datetime.now(timezone.utc)
+    payment = ((payload.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    payment_id = str(payment.get("id") or "")
+    if payment_id:
+        row.last_payment_id = payment_id
+    if event_type == "subscription.charged" and payment_id:
+        existing_invoice = db.scalar(select(RetailerSubscriptionInvoice).where(
+            RetailerSubscriptionInvoice.razorpay_payment_id == payment_id))
+        if not existing_invoice:
+            issued = datetime.now(timezone.utc)
+            invoice_no = "MMR-" + issued.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:8].upper()
+            db.add(RetailerSubscriptionInvoice(
+                subscription_id=row.id, tenant_id=row.tenant_id, invoice_number=invoice_no,
+                billing_period=row.billing_period, subtotal=row.base_amount,
+                discount_amount=row.discount_amount, gst_rate=row.gst_rate,
+                gst_amount=row.gst_amount, total_amount=row.total_amount, status="paid",
+                razorpay_payment_id=payment_id, issued_at=issued, paid_at=issued,
+                receipt_reference=payment_id,
+            ))
+    if event_type == "subscription.halted" or event_type == "payment.failed":
+        # Keep failed payment visible for Super Admin follow-up; do not silently extend access.
+        issued = datetime.now(timezone.utc)
+        db.add(RetailerSubscriptionInvoice(
+            subscription_id=row.id, tenant_id=row.tenant_id,
+            invoice_number="MMR-" + issued.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:8].upper(),
+            billing_period=row.billing_period, subtotal=row.base_amount,
+            discount_amount=row.discount_amount, gst_rate=row.gst_rate,
+            gst_amount=row.gst_amount, total_amount=row.total_amount, status="failed",
+            issued_at=issued, notes="Razorpay reported a failed or halted subscription payment.",
+        ))
+    db.add(AuditLog(actor_user_id=None, action="retailer_subscription.webhook",
+                    resource_type="retailer_subscription", resource_id=row.id,
+                    after_data={"event": event_type, "status": row.status, "payment_id": payment_id or None}))
+    db.commit()
+    finish_webhook(db, hook, "processed")
+    return {"received": True, "status": row.status}
