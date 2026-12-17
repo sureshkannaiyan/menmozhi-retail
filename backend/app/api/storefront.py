@@ -155,7 +155,7 @@ def storefront_admin_tenants(
     page = max(1, page)
     page_size = min(100, max(1, page_size))
     query = (q or "").strip()
-    stmt = select(Tenant).where(Tenant.deleted_at.is_(None))
+    stmt = select(Tenant)
     if query:
         pattern = f"%{query}%"
         owner_match = select(User.id).where(
