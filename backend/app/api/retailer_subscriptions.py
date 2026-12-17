@@ -122,6 +122,8 @@ def update_plan(code: str, data: dict, request: Request,
             plan.is_active = data["is_active"]
     except (ValueError, ArithmeticError):
         raise HTTPException(400, "Enter valid non-negative prices, GST and discount values.")
+    if plan.is_active and (_money(plan.monthly_price) <= 0 or _money(plan.yearly_price) <= 0):
+        raise HTTPException(400, "Set positive monthly and yearly prices before activating this plan.")
     plan.updated_by = user.id
     db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.plan_updated",
                     resource_type="retailer_subscription_plan", resource_id=plan.id,
