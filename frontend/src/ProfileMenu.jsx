@@ -50,7 +50,7 @@ export default function ProfileMenu({canManageSettings}){
  }
  const update=(key,value)=>setForm(v=>({...v,[key]:value}));
 
- const bodyFields=[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference'],['arm_length','Arm length'],['upper_arm_circumference','Upper arm circumference'],['wrist_circumference','Wrist circumference'],['leg_length','Leg length'],['thigh_circumference','Thigh circumference'],['calf_circumference','Calf circumference'],['ankle_circumference','Ankle circumference']];
+ const bodyFields=[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference']];
  async function saveBodyMeasurements(e){e.preventDefault();setBusy(true);setErr('');setMsg('');try{const {data}=await api.put('/profile/body-measurements',{unit:bodyUnit,measurements:bodyValues});setBodyValues(data.measurements||{});setMsg('Body measurements saved securely to your profile.')}catch(e){setErr(e.response?.data?.detail||'Unable to save body measurements')}finally{setBusy(false)}}
  async function removeBodyMeasurements(){if(!window.confirm('Remove all saved body measurements from your profile?'))return;setBusy(true);try{await api.delete('/profile/body-measurements');setBodyValues({});setMsg('Body measurements removed.')}catch(e){setErr(e.response?.data?.detail||'Unable to remove body measurements')}finally{setBusy(false)}}
 
@@ -99,7 +99,7 @@ export default function ProfileMenu({canManageSettings}){
     {tab==='measurements'&&<form onSubmit={saveBodyMeasurements}>
      <div className="profile-panel-intro"><b>My Body Measurements</b><span>Save optional measurements for a more consistent virtual try-on experience. These details are private to your account and are not shown to retailers or other customers.</span></div>
      <label>Measurement unit</label><select className="form-select" value={bodyUnit} onChange={e=>setBodyUnit(e.target.value)}><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select>
-     <div className="profile-field-grid">{bodyFields.map(([key,label])=><div key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" inputMode="decimal" placeholder={bodyUnit} value={bodyValues[key]??''} onChange={e=>setBodyValues(v=>({...v,[key]:e.target.value}))}/></div>)}</div>
+     <small className="text-muted d-block mb-2">Optional. Save only the measurements you know; Virtual Try-On also works without them.</small><div className="profile-field-grid profile-measurements-compact">{bodyFields.map(([key,label])=><div key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" inputMode="decimal" placeholder={bodyUnit} value={bodyValues[key]??''} onChange={e=>setBodyValues(v=>({...v,[key]:e.target.value}))}/></div>)}</div>
      <button className="profile-save-btn" disabled={busy||!bodyLoaded}><Save size={15}/>{busy?'Saving…':'Save body measurements'}</button>
      <button type="button" className="btn btn-outline-danger w-100 mt-2" disabled={busy||!Object.keys(bodyValues).length} onClick={removeBodyMeasurements}>Remove saved measurements</button>
     </form>}
