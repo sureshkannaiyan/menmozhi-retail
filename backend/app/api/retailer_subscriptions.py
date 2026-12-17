@@ -1,11 +1,13 @@
 import hashlib
 import hmac
 import uuid
+from io import BytesIO
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -168,6 +170,9 @@ def current_subscription(tenant_slug: str | None = None,
 def start_subscription(data: dict, request: Request,
                        user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, data.get("tenant_slug"))
+    # Serialize subscription creation per retailer on PostgreSQL so concurrent requests
+    # cannot both pass the pending/active subscription check.
+    tenant = db.scalar(select(Tenant).where(Tenant.id == tenant.id).with_for_update())
     code = str(data.get("plan_code") or "").strip().lower()
     period = str(data.get("billing_period") or "").strip().lower()
     if code not in ("silver", "gold"):
@@ -253,6 +258,83 @@ def unpaid_retailers(user: User = Depends(current_user), db: Session = Depends(g
         "status": invoice.status, "amount": str(invoice.total_amount),
         "due_at": invoice.due_at, "issued_at": invoice.issued_at,
     } for invoice, tenant in rows]}
+
+
+@router.get("/invoices/{invoice_id}/pdf")
+def download_invoice_pdf(invoice_id: str, tenant_slug: str | None = None,
+                         user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Download a retailer-scoped subscription tax invoice / payment receipt."""
+    tenant = _tenant(db, user, tenant_slug)
+    invoice = db.scalar(select(RetailerSubscriptionInvoice).where(
+        RetailerSubscriptionInvoice.id == invoice_id,
+        RetailerSubscriptionInvoice.tenant_id == tenant.id,
+    ))
+    if not invoice:
+        raise HTTPException(404, "Subscription invoice not found.")
+
+    # Seller tax identifiers are intentionally not fabricated. Configure the
+    # Menmozhi legal name/address/GSTIN in platform billing before issuing tax invoices.
+    settings_row = db.scalar(select(__import__("app.models", fromlist=["BusinessSetting"]).BusinessSetting)
+                              .where(__import__("app.models", fromlist=["BusinessSetting"]).BusinessSetting.key == "menmozhi_billing_profile"))
+    profile = settings_row.value if settings_row and isinstance(settings_row.value, dict) else {}
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas
+    buffer = BytesIO()
+    pdf = canvas.Canvas(buffer, pagesize=A4)
+    width, height = A4
+    y = height - 52
+    pdf.setTitle(f"Menmozhi subscription invoice {invoice.invoice_number}")
+    pdf.setFont("Helvetica-Bold", 17)
+    pdf.drawString(48, y, "MENMOZHI TECHNOLOGIES PVT LTD")
+    y -= 23
+    pdf.setFont("Helvetica-Bold", 13)
+    pdf.drawString(48, y, "SUBSCRIPTION TAX INVOICE / PAYMENT RECEIPT")
+    y -= 25
+    pdf.setFont("Helvetica", 9)
+    for line in [
+        str(profile.get("legal_name") or "Menmozhi Technologies Pvt Ltd"),
+        str(profile.get("address") or "Registered business address not configured"),
+        "GSTIN: " + str(profile.get("gstin") or "Not configured"),
+        "Invoice number: " + invoice.invoice_number,
+        "Invoice date: " + (invoice.issued_at.strftime("%d-%m-%Y") if invoice.issued_at else "—"),
+        "Retailer: " + str(tenant.display_name or tenant.slug),
+        "Retailer ID: " + str(tenant.slug),
+        "Billing period: " + str(invoice.billing_period),
+        "Payment status: " + str(invoice.status).upper(),
+    ]:
+        pdf.drawString(48, y, line[:110])
+        y -= 15
+    y -= 10
+    pdf.line(48, y, width - 48, y)
+    y -= 24
+    rows = [
+        ("Subscription amount", invoice.subtotal),
+        ("Discount", -invoice.discount_amount),
+        (f"GST ({invoice.gst_rate}%)", invoice.gst_amount),
+        ("Total payable (INR)", invoice.total_amount),
+    ]
+    for label, amount in rows:
+        pdf.setFont("Helvetica-Bold" if label.startswith("Total") else "Helvetica", 10)
+        pdf.drawString(48, y, label)
+        pdf.drawRightString(width - 48, y, f"INR {Decimal(str(amount)):,.2f}")
+        y -= 20
+    y -= 12
+    pdf.setFont("Helvetica", 9)
+    pdf.drawString(48, y, "Razorpay payment reference: " + str(invoice.razorpay_payment_id or "Not paid"))
+    y -= 15
+    pdf.drawString(48, y, "Receipt reference: " + str(invoice.receipt_reference or "—"))
+    y -= 30
+    pdf.setFont("Helvetica-Oblique", 8)
+    pdf.drawString(48, y, "This document reflects the subscription and payment records maintained by Menmozhi.")
+    if not profile.get("gstin"):
+        y -= 13
+        pdf.drawString(48, y, "Seller GSTIN is not configured. Configure the platform billing profile before treating this as a GST tax invoice.")
+    pdf.showPage()
+    pdf.save()
+    buffer.seek(0)
+    filename = f"{invoice.invoice_number}.pdf"
+    return StreamingResponse(buffer, media_type="application/pdf",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 
 @router.post("/webhook/razorpay")
