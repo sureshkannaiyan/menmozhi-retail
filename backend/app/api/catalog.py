@@ -162,7 +162,7 @@ def categories(include_inactive:bool=False,listing_type:str='products',tenant_sl
     else:
         query=query.where(Category.is_active.is_(True))
     rows=db.scalars(query.order_by(Category.sort_order,Category.name)).all()
-    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active,'listing_type':c.listing_type or 'products'} for c in rows]
+    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active,'tenant_owned':c.tenant_id is not None,'listing_type':c.listing_type or 'products'} for c in rows]
 
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
