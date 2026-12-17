@@ -145,34 +145,50 @@ def product_payload(p, db, tenant_id, branch_id=None):
 
 @router.get("/admin/tenants")
 def storefront_admin_tenants(
+    q: str | None = None,
+    page: int = 1,
+    page_size: int = 20,
     user: User = Depends(allow_roles("super_admin")),
     db: Session = Depends(get_db),
 ):
-    tenants=db.scalars(select(Tenant).order_by(Tenant.display_name, Tenant.slug)).all()
-    return {"items":[
-        {
-            "id":tenant.id,
-            "slug":tenant.slug,
-            "name":tenant.display_name,
-            "display_name":tenant.display_name,
-            "custom_domain":tenant.custom_domain,
-            "status":tenant.status,
-            "account_enabled":bool(tenant.account_enabled),
-            "marketplace_visible":tenant.marketplace_visible,
-            "marketplace_featured":tenant.marketplace_featured,
-            "marketplace_subscription_exempt":tenant.marketplace_subscription_exempt,
-            "products_subscription_exempt":tenant.products_subscription_exempt,
-            "virtual_tryon_enabled":bool(tenant_setting(db,tenant.id,"virtual_tryon",{}).get("enabled",False)),
-            "deleted_at":tenant.deleted_at.isoformat() if tenant.deleted_at else None,
-            "primary_color":tenant_setting(db,tenant.id,"business_branding",{}).get("primary_color"),
-            "logo_url":tenant_setting(db,tenant.id,"business_branding",{}).get("logo_url"),
-            "owner_email":(db.get(User,tenant.owner_user_id).email if db.get(User,tenant.owner_user_id) else None),
-            "owner_name":(db.get(User,tenant.owner_user_id).full_name if db.get(User,tenant.owner_user_id) else None),
-            "phone":(db.get(User,tenant.owner_user_id).phone if db.get(User,tenant.owner_user_id) else None),
-            "created_at":tenant.created_at.isoformat() if tenant.created_at else None,
-        }
-        for tenant in tenants
-    ]}
+    """Search and paginate retailers by store, owner name, email or mobile."""
+    page = max(1, page)
+    page_size = min(100, max(1, page_size))
+    query = (q or "").strip()
+    stmt = select(Tenant).where(Tenant.deleted_at.is_(None))
+    if query:
+        pattern = f"%{query}%"
+        owner_match = select(User.id).where(
+            User.id == Tenant.owner_user_id,
+            or_(User.full_name.ilike(pattern), User.email.ilike(pattern), User.phone.ilike(pattern)),
+        ).exists()
+        stmt = stmt.where(or_(Tenant.display_name.ilike(pattern), Tenant.slug.ilike(pattern), owner_match))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    tenants = db.scalars(stmt.order_by(Tenant.display_name, Tenant.slug)
+                         .offset((page - 1) * page_size).limit(page_size)).all()
+    items = []
+    for tenant in tenants:
+        owner = db.get(User, tenant.owner_user_id)
+        vto = tenant_setting(db, tenant.id, "virtual_tryon", {})
+        branding = tenant_setting(db, tenant.id, "business_branding", {})
+        items.append({
+            "id": tenant.id, "slug": tenant.slug, "name": tenant.display_name,
+            "display_name": tenant.display_name, "custom_domain": tenant.custom_domain,
+            "status": tenant.status, "account_enabled": bool(tenant.account_enabled),
+            "marketplace_visible": tenant.marketplace_visible,
+            "marketplace_featured": tenant.marketplace_featured,
+            "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt,
+            "products_subscription_exempt": tenant.products_subscription_exempt,
+            "virtual_tryon_enabled": bool(vto.get("enabled", False)),
+            "deleted_at": tenant.deleted_at.isoformat() if tenant.deleted_at else None,
+            "primary_color": branding.get("primary_color"), "logo_url": branding.get("logo_url"),
+            "owner_email": owner.email if owner else None,
+            "owner_name": owner.full_name if owner else None,
+            "phone": owner.phone if owner else None,
+            "created_at": tenant.created_at.isoformat() if tenant.created_at else None,
+        })
+    return {"items": items, "total": total, "page": page, "page_size": page_size,
+            "pages": (total + page_size - 1) // page_size}
 
 
 @router.patch("/admin/tenants/{tenant_id}")
