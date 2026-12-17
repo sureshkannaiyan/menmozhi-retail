@@ -51,7 +51,7 @@ export default function ProfileMenu({canManageSettings}){
  const update=(key,value)=>setForm(v=>({...v,[key]:value}));
 
  const bodyFields=[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference']];
- async function saveBodyMeasurements(e){e.preventDefault();setBusy(true);setErr('');setMsg('');try{const {data}=await api.put('/profile/body-measurements',{unit:bodyUnit,measurements:bodyValues});setBodyValues(data.measurements||{});setMsg('Body measurements saved securely to your profile.')}catch(e){setErr(e.response?.data?.detail||'Unable to save body measurements')}finally{setBusy(false)}}
+ async function saveBodyMeasurements(e){e.preventDefault();setBusy(true);setErr('');setMsg('');try{const measurements=Object.fromEntries(bodyFields.map(([key])=>[key,bodyValues[key]]).filter(([,value])=>value!==undefined&&value!==''));const {data}=await api.put('/profile/body-measurements',{unit:bodyUnit,measurements});setBodyValues(data.measurements||{});setMsg('Body measurements saved securely to your profile.')}catch(e){setErr(e.response?.data?.detail||'Unable to save body measurements')}finally{setBusy(false)}}
  async function removeBodyMeasurements(){if(!window.confirm('Remove all saved body measurements from your profile?'))return;setBusy(true);try{await api.delete('/profile/body-measurements');setBodyValues({});setMsg('Body measurements removed.')}catch(e){setErr(e.response?.data?.detail||'Unable to remove body measurements')}finally{setBusy(false)}}
 
  return <div className="profile-menu-wrap" ref={ref}>
