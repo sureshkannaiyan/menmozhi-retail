@@ -260,6 +260,44 @@ def unpaid_retailers(user: User = Depends(current_user), db: Session = Depends(g
     } for invoice, tenant in rows]}
 
 
+@router.get("/admin/billing-profile")
+def get_billing_profile(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "menmozhi_billing_profile"))
+    value = row.value if row and isinstance(row.value, dict) else {}
+    return {"legal_name": value.get("legal_name", "Menmozhi Technologies Pvt Ltd"),
+            "gstin": value.get("gstin", ""), "address": value.get("address", "")}
+
+
+@router.put("/admin/billing-profile")
+def update_billing_profile(data: dict, request: Request,
+                           user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    allowed = {"legal_name", "gstin", "address"}
+    if set(data) - allowed:
+        raise HTTPException(400, "Unsupported billing profile field.")
+    legal_name = str(data.get("legal_name") or "").strip()
+    gstin = str(data.get("gstin") or "").strip().upper()
+    address = str(data.get("address") or "").strip()
+    if not legal_name or len(legal_name) > 160 or not address or len(address) > 500:
+        raise HTTPException(400, "Enter the legal business name and registered address.")
+    if gstin and (len(gstin) != 15 or not gstin[:2].isdigit()):
+        raise HTTPException(400, "Enter a valid 15-character GSTIN.")
+    row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "menmozhi_billing_profile"))
+    if row is None:
+        row = BusinessSetting(key="menmozhi_billing_profile", value={})
+        db.add(row)
+    row.value = {"legal_name": legal_name, "gstin": gstin, "address": address}
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.billing_profile_updated",
+                    resource_type="business_setting", resource_id=row.key,
+                    after_data={"legal_name": legal_name, "gstin_configured": bool(gstin)},
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"legal_name": legal_name, "gstin": gstin, "address": address}
+
+
 @router.get("/invoices/{invoice_id}/pdf")
 def download_invoice_pdf(invoice_id: str, tenant_slug: str | None = None,
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
