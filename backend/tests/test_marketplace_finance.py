@@ -75,3 +75,26 @@ def test_public_marketplace_route_points_to_discovery_feed():
     from app.api.storefront import router, public_marketplace
     route = next(route for route in router.routes if getattr(route, "path", None) == "/storefront/marketplace")
     assert route.endpoint is public_marketplace
+
+
+
+def test_product_tenant_resolution_prefers_current_retailer_owner_mapping():
+    from app.api.commerce import effective_product_tenant_id
+
+    class TenantDB:
+        def scalar(self, statement):
+            return "current-tenant"
+
+    product = SimpleNamespace(tenant_id="stale-tenant", retailer_id="retailer-owner")
+    assert effective_product_tenant_id(TenantDB(), product) == "current-tenant"
+
+
+def test_product_tenant_resolution_falls_back_to_tenant_id_without_owner():
+    from app.api.commerce import effective_product_tenant_id
+
+    class TenantDB:
+        def scalar(self, statement):
+            return None
+
+    product = SimpleNamespace(tenant_id="tenant-legacy", retailer_id=None)
+    assert effective_product_tenant_id(TenantDB(), product) == "tenant-legacy"

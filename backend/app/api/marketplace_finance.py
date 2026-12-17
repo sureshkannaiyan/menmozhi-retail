@@ -41,6 +41,15 @@ def _profile(db: Session, tenant_id: str):
     return row
 
 
+def _saved_upi(row: MarketplaceSellerProfile):
+    if not row.bank_details_enc:
+        return ""
+    try:
+        return json.loads(_fernet().decrypt(row.bank_details_enc.encode()).decode()).get("upi_id", "")
+    except Exception:
+        return ""
+
+
 def _out(row: MarketplaceSellerProfile):
     return {
         "legal_name": row.legal_name,
@@ -52,6 +61,7 @@ def _out(row: MarketplaceSellerProfile):
         "bank_details_configured": bool(row.bank_details_enc),
         "bank_verified": bool(row.bank_verified),
         "bank_account_type": row.bank_account_type,
+        "upi_id": _saved_upi(row),
         "office_address": row.office_address or {},
     }
 
@@ -69,7 +79,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
     user: User = Depends(current_user), db: Session = Depends(get_db)):
     tenant = _tenant(db, user, tenant_slug)
     allowed = {"legal_name", "gst_registered", "gstin", "state", "country",
-        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "bank_account_type", "office_address", "clear_bank_details"}
+        "bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name", "bank_account_type", "upi_id", "office_address", "clear_bank_details"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported seller profile field.")
     row = _profile(db, tenant.id)
@@ -104,13 +114,20 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         row.office_address = {key: str(value).strip() for key, value in office.items() if key in (*required_address, "address_line_2")}
 
     bank_keys = ("bank_account_holder", "bank_account_number", "bank_ifsc", "bank_name")
-    supplied = any(key in data for key in bank_keys)
+    supplied = any(key in data for key in bank_keys) or "upi_id" in data
     if supplied:
-        holder = str(data.get("bank_account_holder") or "").strip()
-        account = re.sub(r"\s+", "", str(data.get("bank_account_number") or ""))
-        ifsc = str(data.get("bank_ifsc") or "").strip().upper()
-        bank_name = str(data.get("bank_name") or "").strip()
-        account_type = str(data.get("bank_account_type") or row.bank_account_type or "").strip().lower()
+        saved = {}
+        if row.bank_details_enc:
+            try:
+                saved = json.loads(_fernet().decrypt(row.bank_details_enc.encode()).decode())
+            except Exception:
+                saved = {}
+        holder = str(data.get("bank_account_holder") or saved.get("account_holder") or "").strip()
+        account = re.sub(r"\s+", "", str(data.get("bank_account_number") or saved.get("account_number") or ""))
+        ifsc = str(data.get("bank_ifsc") or saved.get("ifsc") or "").strip().upper()
+        bank_name = str(data.get("bank_name") or saved.get("bank_name") or "").strip()
+        upi_id = str(data.get("upi_id") if "upi_id" in data else saved.get("upi_id") or "").strip().lower()
+        account_type = str(data.get("bank_account_type") or row.bank_account_type or saved.get("account_type") or "").strip().lower()
         if account_type not in ("savings", "current"):
             raise HTTPException(400, "Choose Savings or Current account type.")
         if account_type == "current" and (not gst_registered or not gstin):
@@ -119,8 +136,11 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
             raise HTTPException(400, "Enter the account holder, bank name and a valid 8–18 digit account number.")
         if not re.fullmatch(r"[A-Z]{4}0[A-Z0-9]{6}", ifsc):
             raise HTTPException(400, "Enter a valid IFSC code.")
+        if upi_id and not re.fullmatch(r"[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9]{1,63}", upi_id):
+            raise HTTPException(400, "Enter a valid UPI ID.")
         encrypted = _fernet().encrypt(json.dumps({
-            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name, "account_type": account_type,
+            "account_holder": holder, "account_number": account, "ifsc": ifsc, "bank_name": bank_name,
+            "account_type": account_type, "upi_id": upi_id,
         }, separators=(",", ":")).encode()).decode()
         row.bank_details_enc = encrypted
         row.bank_account_last4 = account[-4:]
@@ -136,7 +156,7 @@ def update_seller_profile(data: dict, request: Request, tenant_slug: str | None 
         resource_type="marketplace_seller_profile", resource_id=row.id,
         after_data={"tenant_id": tenant.id, "gst_registered": row.gst_registered,
             "gstin_present": bool(row.gstin), "bank_details_configured": bool(row.bank_details_enc),
-            "bank_details_changed": supplied or bool(data.get("clear_bank_details"))},
+            "bank_details_changed": supplied or ("upi_id" in data) or bool(data.get("clear_bank_details"))},
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()

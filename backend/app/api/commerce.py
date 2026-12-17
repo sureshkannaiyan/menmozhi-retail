@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session, aliased
 from app.core.config import settings
 from app.core.database import get_db
 from app.api.deps import current_user, optional_current_user, allow_roles, has_permission
-from app.services.payment_accounts import retailer_credentials
+from app.services.payment_accounts import menmozhi_credentials
 from app.services.privacy import validate_registration_photo_consents
 from app.services.order_notifications import notify_new_order
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
@@ -278,17 +278,17 @@ def ensure_invoice(db, order):
  invoice=RetailInvoice(order_id=order.id,invoice_number=number,file_path=str(path),supplier_snapshot=supplier); db.add(invoice); return invoice
 
 def effective_product_tenant_id(db, product):
- # Older marketplace rows may still have retailer_id populated while tenant_id
- # was left NULL by an earlier import. Resolve only through the retailer owner
- # relationship; never infer ownership from the shopper's requested tenant.
+ # Resolve product ownership against the retailer owner relationship. Older
+ # imports can carry a stale tenant_id while retailer_id still identifies the
+ # current tenant owner; prefer that authoritative owner mapping when present.
  if not product:
   return None
- if product.tenant_id:
-  return product.tenant_id
  if db is not None and product.retailer_id:
-  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id, Tenant.deleted_at.is_(None)))
   if owner_tenant:
    return owner_tenant
+ if product.tenant_id:
+  return product.tenant_id
  return None
 
 
@@ -355,7 +355,12 @@ def commerce_config(tenant_slug:str|None=None,db:Session=Depends(get_db)):
   shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
  except Exception:
   shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
- return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+ try:
+  platform_gateway=menmozhi_credentials(db)
+  payment_mode='razorpay_test' if platform_gateway['mode']=='test' else 'razorpay_live'
+ except HTTPException:
+  payment_mode='simulation' if settings.APP_ENV.lower()!='production' else 'unconfigured'
+ return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':payment_mode,'simulation_enabled':payment_mode=='simulation','business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
  from app.core.security import validate_customer_password
@@ -548,7 +553,7 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
   if not existing.user_id: result['guest_access_token']=str(data.get('guest_access_token'))
   pay=db.scalar(select(RetailPayment).where(RetailPayment.order_id==existing.id))
   if pay and pay.gateway=='razorpay' and pay.gateway_order_id and existing.payment_status=='pending':
-   creds=retailer_credentials(db,existing.retailer_id)
+   creds=menmozhi_credentials(db)
    result['razorpay']={'key_id':creds['key_id'],'order_id':pay.gateway_order_id,'amount':int(money(pay.amount)*100),'currency':pay.currency}
   return result
  method=str(data.get('payment_method','razorpay')).lower()
@@ -665,10 +670,10 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
   try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Use only the Super Admin's Menmozhi platform Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
-   creds=retailer_credentials(db,seller_id)
+   creds=menmozhi_credentials(db)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException as gateway_error:
    if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
@@ -687,8 +692,8 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
     for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
-  creds=creds or retailer_credentials(db,seller_id)
-  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  creds=creds or menmozhi_credentials(db)
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the Super Admin Razorpay webhook secret before enabling gateway payments')
   try:
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
@@ -728,7 +733,7 @@ def guest_verify_payment(data:dict,db:Session=Depends(get_db)):
  payment_id=str(data.get('razorpay_payment_id') or '')
  if not payment_id: raise HTTPException(400,'Payment reference is required')
  if pay.gateway_payment_id and pay.gateway_payment_id!=payment_id: raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db,order.retailer_id)
+ creds=menmozhi_credentials(db)
  signature=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{payment_id}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(signature,str(data.get('razorpay_signature') or '')): raise HTTPException(400,'Payment signature verification failed')
  try:
@@ -796,7 +801,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if not pay: raise HTTPException(404,'Payment not found')
  if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
  if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db,order.retailer_id)
+ creds=menmozhi_credentials(db)
  sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
  try:
@@ -890,10 +895,10 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  order_for_signature=db.get(RetailOrder,pay.order_id)
  if not order_for_signature:
   return {'received':True,'matched':False}
- creds=retailer_credentials(db,order_for_signature.retailer_id)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ creds=menmozhi_credentials(db)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Menmozhi platform webhook signature is required')
  expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid Menmozhi platform webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
@@ -1419,7 +1424,7 @@ def refund_order(order_id:str,data:dict,user:User=Depends(notification_access),d
  refund_status='processed' if method=='manual' else 'requested'
  processed_at=datetime.now(timezone.utc) if method=='manual' else None
  if method=='gateway':
-  creds=retailer_credentials(db,o.retailer_id)
+  creds=menmozhi_credentials(db)
   try:
    response=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",
     auth=(creds['key_id'],creds['key_secret']),
@@ -1695,10 +1700,10 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
   try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Use only the Super Admin's Menmozhi platform Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
-   creds=retailer_credentials(db,seller_id)
+   creds=menmozhi_credentials(db)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException as gateway_error:
    if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
@@ -1717,8 +1722,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
        for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
-  creds=creds or retailer_credentials(db,seller_id)
-  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  creds=creds or menmozhi_credentials(db)
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the Super Admin Razorpay webhook secret before enabling gateway payments')
   try:
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
@@ -1740,7 +1745,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if not pay: raise HTTPException(404,'Payment not found')
  if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
  if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db,order.retailer_id)
+ creds=menmozhi_credentials(db)
  sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
  try:
@@ -1833,10 +1838,10 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  order_for_signature=db.get(RetailOrder,pay.order_id)
  if not order_for_signature:
   return {'received':True,'matched':False}
- creds=retailer_credentials(db,order_for_signature.retailer_id)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ creds=menmozhi_credentials(db)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Menmozhi platform webhook signature is required')
  expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid Menmozhi platform webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
@@ -2234,7 +2239,7 @@ def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
  if amount<=0 or amount>money(o.total): raise HTTPException(400,'Invalid refund amount')
  already= db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id)) or 0
  if money(already)+amount>money(pay.amount): raise HTTPException(409,'Refund amount exceeds the remaining captured amount')
- creds=retailer_credentials(db,o.retailer_id)
+ creds=menmozhi_credentials(db)
  try:
   r=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
  except Exception: raise HTTPException(502,'Unable to create refund with payment gateway')
@@ -2485,10 +2490,10 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
   try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Use only the Super Admin's Menmozhi platform Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
-   creds=retailer_credentials(db,seller_id)
+   creds=menmozhi_credentials(db)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException as gateway_error:
    if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
@@ -2507,8 +2512,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
        for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
-  creds=creds or retailer_credentials(db,seller_id)
-  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  creds=creds or menmozhi_credentials(db)
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the Super Admin Razorpay webhook secret before enabling gateway payments')
   try:
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
@@ -2530,7 +2535,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if not pay: raise HTTPException(404,'Payment not found')
  if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
  if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db,order.retailer_id)
+ creds=menmozhi_credentials(db)
  sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
  try:
@@ -2623,10 +2628,10 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  order_for_signature=db.get(RetailOrder,pay.order_id)
  if not order_for_signature:
   return {'received':True,'matched':False}
- creds=retailer_credentials(db,order_for_signature.retailer_id)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ creds=menmozhi_credentials(db)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Menmozhi platform webhook signature is required')
  expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid Menmozhi platform webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
@@ -3082,7 +3087,7 @@ def refund_order(order_id:str,data:dict,user:User=Depends(notification_access),d
  refund_status='processed' if method=='manual' else 'requested'
  processed_at=datetime.now(timezone.utc) if method=='manual' else None
  if method=='gateway':
-  creds=retailer_credentials(db,o.retailer_id)
+  creds=menmozhi_credentials(db)
   try:
    response=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",
     auth=(creds['key_id'],creds['key_secret']),
@@ -3358,10 +3363,10 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
  if method=='razorpay':
   payment_mode=(settings.PAYMENT_MODE or 'simulation').lower()
   try:
-   # Prefer the retailer's explicitly selected Demo/Test or Live account.
+   # Use only the Super Admin's Menmozhi platform Demo/Test or Live account.
    # Simulation is only a local-development fallback when no retailer account
    # has been configured; it never overrides stored gateway credentials.
-   creds=retailer_credentials(db,seller_id)
+   creds=menmozhi_credentials(db)
    gateway_mode='razorpay_test' if creds['mode']=='test' else 'razorpay_live'
   except HTTPException as gateway_error:
    if (gateway_error.status_code==503 and 'not configured' in str(gateway_error.detail).lower()
@@ -3380,8 +3385,8 @@ def update_customer_issue(issue_id:str,data:dict,user:User=Depends(notification_
        for ci in cart: db.delete(ci)
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
-  creds=creds or retailer_credentials(db,seller_id)
-  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  creds=creds or menmozhi_credentials(db)
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the Super Admin Razorpay webhook secret before enabling gateway payments')
   try:
    resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
   except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
@@ -3403,7 +3408,7 @@ def verify_payment(data:dict,user:User=Depends(shopper_user),db:Session=Depends(
  if not pay: raise HTTPException(404,'Payment not found')
  if pay.gateway!='razorpay': raise HTTPException(400,'This payment does not use Razorpay verification')
  if pay.gateway_payment_id and pay.gateway_payment_id!=data.get('razorpay_payment_id'): raise HTTPException(409,'This order is already linked to a different payment')
- creds=retailer_credentials(db,order.retailer_id)
+ creds=menmozhi_credentials(db)
  sig=hmac.new(creds['key_secret'].encode(),f"{pay.gateway_order_id}|{data.get('razorpay_payment_id','')}".encode(),hashlib.sha256).hexdigest()
  if not hmac.compare_digest(sig,str(data.get('razorpay_signature',''))): raise HTTPException(400,'Payment signature verification failed')
  try:
@@ -3496,10 +3501,10 @@ async def razorpay_webhook(request:Request,db:Session=Depends(get_db),signature:
  order_for_signature=db.get(RetailOrder,pay.order_id)
  if not order_for_signature:
   return {'received':True,'matched':False}
- creds=retailer_credentials(db,order_for_signature.retailer_id)
- if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Retailer webhook signature is required')
+ creds=menmozhi_credentials(db)
+ if not creds['webhook_secret'] or not signature: raise HTTPException(400,'Menmozhi platform webhook signature is required')
  expected=hmac.new(creds['webhook_secret'].encode(),raw,hashlib.sha256).hexdigest()
- if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid retailer webhook signature')
+ if not hmac.compare_digest(expected,signature): raise HTTPException(400,'Invalid Menmozhi platform webhook signature')
  event_id,digest=event_identity(raw,request.headers.get('X-Razorpay-Event-Id'))
  ledger,duplicate=begin_webhook(db,'razorpay_storefront',event_id,event_type,digest)
  if duplicate: return {'received':True,'duplicate':True,'event_id':event_id}
@@ -3897,7 +3902,7 @@ def refund_order(order_id:str,data:dict,user:User=Depends(allow_roles('admin','s
  if amount<=0 or amount>money(o.total): raise HTTPException(400,'Invalid refund amount')
  already= db.scalar(select(func.coalesce(func.sum(RetailRefund.amount),0)).where(RetailRefund.payment_id==pay.id)) or 0
  if money(already)+amount>money(pay.amount): raise HTTPException(409,'Refund amount exceeds the remaining captured amount')
- creds=retailer_credentials(db,o.retailer_id)
+ creds=menmozhi_credentials(db)
  try:
   r=requests.post(f"{creds['api_base_url']}/v1/payments/{pay.gateway_payment_id}/refund",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(amount*100),'notes':{'reason':reason,'order_number':o.order_number}},timeout=20); r.raise_for_status(); result=r.json()
  except Exception: raise HTTPException(502,'Unable to create refund with payment gateway')
