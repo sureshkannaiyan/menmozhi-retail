@@ -269,7 +269,8 @@ async def retailer_subscription_webhook(request: Request, db: Session = Depends(
         raise HTTPException(401, "Invalid Razorpay webhook signature.")
     event_type = str(payload.get("event") or "")
     sub_entity = ((payload.get("payload") or {}).get("subscription") or {}).get("entity") or {}
-    subscription_id = str(sub_entity.get("id") or "")
+    payment_entity = ((payload.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    subscription_id = str(sub_entity.get("id") or payment_entity.get("subscription_id") or "")
     if not subscription_id:
         return {"received": True, "ignored": True}
     event_id, digest = event_identity(raw, request.headers.get("X-Razorpay-Event-Id"))
@@ -291,7 +292,7 @@ async def retailer_subscription_webhook(request: Request, db: Session = Depends(
                 setattr(row, attr, datetime.fromtimestamp(int(sub_entity[key]), timezone.utc))
     if status in ("cancelled", "completed"):
         row.cancelled_at = datetime.now(timezone.utc)
-    payment = ((payload.get("payload") or {}).get("payment") or {}).get("entity") or {}
+    payment = payment_entity
     payment_id = str(payment.get("id") or "")
     if payment_id:
         row.last_payment_id = payment_id
@@ -309,17 +310,23 @@ async def retailer_subscription_webhook(request: Request, db: Session = Depends(
                 razorpay_payment_id=payment_id, issued_at=issued, paid_at=issued,
                 receipt_reference=payment_id,
             ))
-    if event_type == "subscription.halted" or event_type == "payment.failed":
+    if event_type in ("subscription.halted", "payment.failed"):
         # Keep failed payment visible for Super Admin follow-up; do not silently extend access.
-        issued = datetime.now(timezone.utc)
-        db.add(RetailerSubscriptionInvoice(
-            subscription_id=row.id, tenant_id=row.tenant_id,
-            invoice_number="MMR-" + issued.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:8].upper(),
-            billing_period=row.billing_period, subtotal=row.base_amount,
-            discount_amount=row.discount_amount, gst_rate=row.gst_rate,
-            gst_amount=row.gst_amount, total_amount=row.total_amount, status="failed",
-            issued_at=issued, notes="Razorpay reported a failed or halted subscription payment.",
-        ))
+        failed_payment_id = payment_id or None
+        duplicate_failure = db.scalar(select(RetailerSubscriptionInvoice).where(
+            RetailerSubscriptionInvoice.razorpay_payment_id == failed_payment_id
+        )) if failed_payment_id else None
+        if not duplicate_failure:
+            issued = datetime.now(timezone.utc)
+            db.add(RetailerSubscriptionInvoice(
+                subscription_id=row.id, tenant_id=row.tenant_id,
+                invoice_number="MMR-" + issued.strftime("%Y%m%d") + "-" + uuid.uuid4().hex[:8].upper(),
+                billing_period=row.billing_period, subtotal=row.base_amount,
+                discount_amount=row.discount_amount, gst_rate=row.gst_rate,
+                gst_amount=row.gst_amount, total_amount=row.total_amount, status="failed",
+                razorpay_payment_id=failed_payment_id, issued_at=issued,
+                notes="Razorpay reported a failed or halted subscription payment.",
+            ))
     db.add(AuditLog(actor_user_id=None, action="retailer_subscription.webhook",
                     resource_type="retailer_subscription", resource_id=row.id,
                     after_data={"event": event_type, "status": row.status, "payment_id": payment_id or None}))
