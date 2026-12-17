@@ -1,10 +1,10 @@
 import {useCallback,useEffect,useState} from 'react';
-import {api} from './store/auth';
+import {api,useAuth} from './store/auth';
 import {RefreshCw,Save,Receipt,ShieldCheck} from 'lucide-react';
 const emptyPlan={name:'',monthly_price:'',yearly_price:'',gst_rate:'18',yearly_discount_percent:'5',is_active:false};
 const money=v=>'₹'+Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
 export default function RetailerSubscriptions({notify=()=>{}}){
- const role=JSON.parse(localStorage.getItem('menmozhi_user')||'{}')?.role||'';
+ const role=useAuth(s=>s.user?.role)||'';
  const isSuper=role==='super_admin';
  const [plans,setPlans]=useState([]),[drafts,setDrafts]=useState({}),[tenants,setTenants]=useState([]),[tenantSlug,setTenantSlug]=useState(''),[current,setCurrent]=useState(null),[unpaid,setUnpaid]=useState([]),[loading,setLoading]=useState(true),[saving,setSaving]=useState(''),[period,setPeriod]=useState('monthly'),[starting,setStarting]=useState(false),[error,setError]=useState('');
  const load=useCallback(async()=>{setLoading(true);setError('');try{const p=await api.get(isSuper?'/retailer-subscriptions/admin/plans':'/retailer-subscriptions/plans');const rows=p.data.items||[];setPlans(rows);setDrafts(Object.fromEntries(rows.map(x=>[x.code,{...x}])));if(isSuper){const [t,u]=await Promise.all([api.get('/storefront/admin/tenants',{params:{page:1,page_size:200}}),api.get('/retailer-subscriptions/admin/unpaid')]);const tr=t.data.items||[];setTenants(tr);setUnpaid(u.data.items||[]);if(!tenantSlug&&tr.length)setTenantSlug(tr[0].slug)}}catch(e){setError(e.response?.data?.detail||'Unable to load subscription settings.')}finally{setLoading(false)}},[isSuper,tenantSlug]);
