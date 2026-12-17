@@ -86,12 +86,19 @@ class BookingIn(BaseModel):
 def slugify(value):
     return re.sub(r"[^a-z0-9]+","-",value.lower()).strip("-")[:220] or "service"
 
-def tenant_scope(db,user,tenant_slug=None):
+def tenant_scope(db,user,tenant_slug=None,retailer_email=None):
     if user.role.code=="super_admin":
+        if retailer_email:
+            owner=db.scalar(select(User).where(func.lower(User.email)==retailer_email.strip().lower()))
+            tenant=db.scalar(select(Tenant).where(Tenant.owner_user_id==owner.id)) if owner else None
+            if not owner or not tenant: raise HTTPException(404,"No retailer tenant was found for that email address.")
+            if tenant.status!="active" or not tenant.account_enabled or tenant.deleted_at: raise HTTPException(409,"This retailer account is not active.")
+            return tenant
         if not tenant_slug: raise HTTPException(400,"Select a retailer tenant.")
         tenant=db.scalar(select(Tenant).where(Tenant.slug==tenant_slug.lower()))
         if not tenant: raise HTTPException(404,"Tenant not found.")
         return tenant
+    if retailer_email: raise HTTPException(403,"Only Super Admin can assign catalogue items by retailer email.")
     return tenant_for_user(db,user)
 
 def can_manage(db,user):
@@ -289,9 +296,9 @@ def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db
     return {"items":[service_out(x,db) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
 
 @router.post("/services")
-def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None):
+def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None,retailer_email:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
-    tenant=tenant_scope(db,user,tenant_slug)
+    tenant=tenant_scope(db,user,tenant_slug,retailer_email)
     validate_service_offer(data)
     if data.category_id:
         cat=db.get(Category,data.category_id)
@@ -302,7 +309,7 @@ def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user
         suffix=f"-{n}";slug=base[:220-len(suffix)]+suffix;n+=1
     category_name=(db.scalar(select(Category.name).where(Category.id==data.category_id)) or "").lower() if data.category_id else ""
     eligible=bool(data.vto_eligible and any(token in category_name for token in ("interior","home design","modular kitchen","wardrobe design","furniture planning","3d home")) )
-    row=ServiceListing(tenant_id=tenant.id,provider_user_id=user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
+    row=ServiceListing(tenant_id=tenant.id,provider_user_id=tenant.owner_user_id if user.role.code=="super_admin" else user.id,slug=slug,**{**data.model_dump(),"vto_eligible":eligible})
     db.add(row);db.commit();db.refresh(row)
     return service_out(row,db)
 

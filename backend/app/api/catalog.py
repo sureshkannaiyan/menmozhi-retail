@@ -288,18 +288,24 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
             'reserved_quantity':inventory.reserved_quantity,'available':inventory.quantity-inventory.reserved_quantity}
 
 @router.post('/products')
-def create_product(data:ProductIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+def create_product(data:ProductIn,request:Request,retailer_email:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'product.create')
     sku=data.sku.strip()
     barcode=(data.barcode or '').strip() or None
     tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
+    if retailer_email:
+        if user.role.code!="super_admin": raise HTTPException(403,"Only Super Admin can assign catalogue items by retailer email.")
+        owner=db.scalar(select(User).where(func.lower(User.email)==retailer_email.strip().lower()))
+        tenant=db.scalar(select(Tenant).where(Tenant.owner_user_id==owner.id)) if owner else None
+        if not owner or not tenant: raise HTTPException(404,"No retailer tenant was found for that email address.")
+        if tenant.status!="active" or not tenant.account_enabled or tenant.deleted_at: raise HTTPException(409,"This retailer account is not active.")
     tenant_id=tenant.id if tenant else None
     validate_unique_sku(db,sku,tenant_id=tenant_id)
     validate_unique_barcode(db,barcode,tenant_id=tenant_id)
     if data.category_id:
         category=db.get(Category,data.category_id)
         tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
-        if not category or (user.role.code!="super_admin" and category.tenant_id not in (None,tenant.id)):
+        if not category or (tenant and category.tenant_id not in (None,tenant.id)):
             raise HTTPException(400,'Category not found in this store')
     if data.vto_eligible:
         require_retailer_tryon_activation(user,db,tenant.id if tenant else None)
@@ -307,13 +313,16 @@ def create_product(data:ProductIn,request:Request,user:User=Depends(current_user
             raise HTTPException(400,'Virtual Try-On can be enabled for product listings only.')
     if data.initial_stock>0:
         check_branch_access(db,user,data.branch_id)
+        if tenant and data.branch_id:
+            branch=db.get(Branch,data.branch_id)
+            if not branch or branch.tenant_id!=tenant.id: raise HTTPException(400,'Opening stock branch must belong to the selected retailer.')
     values=data.model_dump(exclude={'initial_stock','branch_id'})
     if data.category_id:
         selected_category=db.get(Category,data.category_id)
         if not selected_category or selected_category.listing_type != 'products':
             raise HTTPException(400,'Choose a product category.')
     values['sku']=sku; values['barcode']=barcode
-    values['retailer_id']=retailer_owner_id(user,db)
+    values['retailer_id']=tenant.owner_user_id if tenant else retailer_owner_id(user,db)
     values['tenant_id']=tenant.id if tenant else None
     initial_status, is_published = initial_product_publication(user)
     p=Product(**values,status=initial_status,is_published=is_published,created_by=user.id,updated_by=user.id);db.add(p);db.flush()
@@ -450,8 +459,11 @@ def add_image(product_id:str,data:ImageIn,user:User=Depends(current_user),db:Ses
     require_product_media(user,db);p=db.get(Product,product_id)
     if not p: raise HTTPException(404,'Product not found')
     require_product_owner(p,user,db)
+    existing=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)).all()
+    if len(existing)>=5:
+        raise HTTPException(400,'A product can have a maximum of 5 images. Remove an existing image before adding another.')
     if data.is_primary:
-        for img in db.scalars(select(ProductImage).where(ProductImage.product_id==p.id)).all(): img.is_primary=False
+        for img in existing: img.is_primary=False
     img=ProductImage(product_id=p.id,**data.model_dump());db.add(img);db.commit();db.refresh(img);return {'id':img.id,'image_url':img.image_url,'is_primary':img.is_primary}
 
 @router.get('/media/products/{filename}', include_in_schema=False)
