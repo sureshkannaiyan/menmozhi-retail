@@ -628,7 +628,10 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     email=data.email.lower()
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
     if not validate_password_strength(data.password): raise HTTPException(400,'Use at least 10 characters with uppercase, lowercase, number and symbol')
-    allowed_roles=('admin','end_user','customer') if user.role.code=='super_admin' else ('end_user','customer')
+    # Customer accounts are self-registered through the public OTP-verified
+    # registration flow. Workspace account management is for retailer staff;
+    # only Super Admin may create retailer administrators.
+    allowed_roles=('admin','end_user') if user.role.code=='super_admin' else ('end_user',)
     if data.role_code not in allowed_roles:
         raise HTTPException(400,'Retailer accounts can create staff and customer accounts only. Only Super Admin can create another retailer.')
     role=db.scalar(select(Role).where(Role.code==data.role_code))
