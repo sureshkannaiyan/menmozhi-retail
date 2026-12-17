@@ -1,0 +1,7 @@
+/* Single-action Virtual Try-On capture */
+.tryon-single-capture-card{display:grid;gap:12px;padding:16px!important;text-align:center}
+.tryon-single-capture-status{font-size:14px;font-weight:700;color:#17466b}
+.tryon-single-capture-card .tryon-submit-btn{width:100%;min-height:58px;justify-content:center;border:0;cursor:pointer;position:relative;z-index:3;pointer-events:auto}
+.tryon-single-capture-help{display:block;color:#64748b;font-size:12px;line-height:1.5}
+.tryon-product-card-actions,.product-card-actions{position:relative;z-index:5;pointer-events:auto}
+.product-card-actions button{position:relative;z-index:6;pointer-events:auto;touch-action:manipulation}
