@@ -44,10 +44,10 @@ def _plans(db):
     rows = db.scalars(select(RetailerSubscriptionPlan).order_by(RetailerSubscriptionPlan.code)).all()
     if not rows:
         rows = [
-            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=399, yearly_price=4788,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=True),
-            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=799, yearly_price=9588,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=True),
+            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=0, yearly_price=0,
+                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
+            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=0, yearly_price=0,
+                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
         ]
         db.add_all(rows)
         db.flush()
