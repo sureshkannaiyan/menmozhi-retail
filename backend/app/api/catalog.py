@@ -162,18 +162,18 @@ def categories(include_inactive:bool=False,listing_type:str='products',tenant_sl
     else:
         query=query.where(Category.is_active.is_(True))
     rows=db.scalars(query.order_by(Category.sort_order,Category.name)).all()
-    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active,'listing_type':c.listing_type or 'products'} for c in rows]
+    return [{'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'description':c.description,'sort_order':c.sort_order,'is_active':c.is_active,'tenant_owned':c.tenant_id is not None,'listing_type':c.listing_type or 'products'} for c in rows]
 
 @router.post('/categories')
 def create_category(data:CategoryIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
     require(user,db,'category.manage')
     tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else None
     category_tenant_id=tenant.id if tenant else None
-    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.tenant_id==category_tenant_id)):
+    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.tenant_id==category_tenant_id,Category.listing_type==data.listing_type)):
         raise HTTPException(409,'Category slug already exists in this store')
     if data.parent_id:
         parent=db.get(Category,data.parent_id)
-        if not parent or (user.role.code!="super_admin" and parent.tenant_id not in (None,category_tenant_id)):
+        if not parent or parent.listing_type != data.listing_type or parent.tenant_id not in (None,category_tenant_id):
             raise HTTPException(400,'Parent category not found in this store')
     c=Category(**data.model_dump(),tenant_id=category_tenant_id);db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id}
@@ -185,12 +185,32 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
     if user.role.code!="super_admin":
         tenant=tenant_for_user(db,user)
         if c.tenant_id != tenant.id: raise HTTPException(404,'Category not found')
+    if data.listing_type != c.listing_type: raise HTTPException(400,'Category type cannot be changed after creation.')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
-    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.id!=category_id,Category.tenant_id==c.tenant_id)): raise HTTPException(409,'Category slug already exists in this store')
+    if data.parent_id:
+        parent=db.get(Category,data.parent_id)
+        if not parent or parent.listing_type != c.listing_type or parent.tenant_id not in (None,c.tenant_id):
+            raise HTTPException(400,'Parent category not found in this store.')
+    if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.id!=category_id,Category.tenant_id==c.tenant_id,Category.listing_type==data.listing_type)): raise HTTPException(409,'Category slug already exists in this store')
     before={'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
     for k,v in data.model_dump().items(): setattr(c,k,v)
     db.add(AuditLog(actor_user_id=user.id,action='category.update',resource_type='category',resource_id=c.id,before_data=before,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
+
+@router.delete('/categories/{category_id}')
+def delete_category(category_id:str,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require(user,db,'category.manage')
+    c=db.get(Category,category_id)
+    if not c: raise HTTPException(404,'Category not found')
+    if user.role.code!='super_admin':
+        tenant=tenant_for_user(db,user)
+        if c.tenant_id!=tenant.id: raise HTTPException(404,'Category not found')
+    if c.tenant_id is None: raise HTTPException(403,'Shared marketplace categories cannot be deleted by retailers.')
+    before={'name':c.name,'slug':c.slug,'is_active':c.is_active}
+    c.is_active=False
+    db.add(AuditLog(actor_user_id=user.id,action='category.delete',resource_type='category',resource_id=c.id,before_data=before,after_data={'is_active':False},ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {'id':c.id,'deleted':True,'is_active':False}
 
 @router.get('/products')
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
