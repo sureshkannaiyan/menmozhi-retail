@@ -8,14 +8,37 @@ import HomePage from './HomePage';
 import ProductReviews, {ProductReviewSummary} from './ProductReviews';
 const money=(v,c='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency:c,maximumFractionDigits:0}).format(Number(v||0));
 const image=productImageUrl;
+function readStoredList(key){try{const value=JSON.parse(localStorage.getItem(key)||'[]');return Array.isArray(value)?value:[]}catch{return []}}
 export default function Storefront({tenantSlug=null}){
  const token=useAuth(s=>s.token),currentUser=useAuth(s=>s.user); const customerView=!currentUser||currentUser?.role==='customer';
  const storefrontParams={tenant_slug:tenantSlug||undefined};
  const cartStorageKey='menmozhi_shop_cart:'+(tenantSlug||'default');
  const wishlistStorageKey='menmozhi_shop_wishlist:'+(tenantSlug||'default');
  const sharedProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
- const [config,setConfig]=useState({}),[categories,setCategories]=useState([]),[branches,setBranches]=useState([]),[products,setProducts]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[sort,setSort]=useState('newest'),[branch,setBranch]=useState(''),[stock,setStock]=useState(''),[selected,setSelected]=useState(null),[selectedVariant,setSelectedVariant]=useState(null),[selectedColor,setSelectedColor]=useState(''),[selectedSize,setSelectedSize]=useState(''),[variantPrompt,setVariantPrompt]=useState([]),[activeImage,setActiveImage]=useState(0),[qty,setQty]=useState(1),[quantityConfirm,setQuantityConfirm]=useState(null),[confirmedQuantity,setConfirmedQuantity]=useState(null),[zoom,setZoom]=useState(1),[cart,setCart]=useState(()=>JSON.parse(localStorage.getItem(cartStorageKey)||'[]')),[wishlist,setWishlist]=useState(()=>JSON.parse(localStorage.getItem(wishlistStorageKey)||'[]')),[cartOpen,setCartOpen]=useState(false),[loading,setLoading]=useState(true),[loadingMore,setLoadingMore]=useState(false),[notice,setNotice]=useState(''); const loadMoreRef=useRef(null),detailHistoryActiveRef=useRef(false),productListScrollRef=useRef(0),closeListAtTopRef=useRef(false),loadSequenceRef=useRef(0);
- useEffect(()=>{Promise.all([api.get('/storefront/config',{params:storefrontParams}),api.get('/storefront/categories',{params:storefrontParams}),api.get('/storefront/branches',{params:storefrontParams})]).then(([a,b,c])=>{setConfig(a.data);setCategories(b.data);setBranches(c.data)}).catch(()=>{});if(token){api.get('/commerce/wishlist',{params:storefrontParams}).then(r=>setWishlist(r.data.product_ids)).catch(()=>{});}},[token,tenantSlug]);
+ const [config,setConfig]=useState({}),[categories,setCategories]=useState([]),[branches,setBranches]=useState([]),[products,setProducts]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[sort,setSort]=useState('newest'),[branch,setBranch]=useState(''),[stock,setStock]=useState(''),[selected,setSelected]=useState(null),[selectedVariant,setSelectedVariant]=useState(null),[selectedColor,setSelectedColor]=useState(''),[selectedSize,setSelectedSize]=useState(''),[variantPrompt,setVariantPrompt]=useState([]),[activeImage,setActiveImage]=useState(0),[qty,setQty]=useState(1),[quantityConfirm,setQuantityConfirm]=useState(null),[confirmedQuantity,setConfirmedQuantity]=useState(null),[zoom,setZoom]=useState(1),[cart,setCart]=useState(()=>readStoredList(cartStorageKey)),[wishlist,setWishlist]=useState(()=>readStoredList(wishlistStorageKey)),[cartOpen,setCartOpen]=useState(false),[loading,setLoading]=useState(true),[loadingMore,setLoadingMore]=useState(false),[notice,setNotice]=useState(''); const loadMoreRef=useRef(null),detailHistoryActiveRef=useRef(false),productListScrollRef=useRef(0),closeListAtTopRef=useRef(false),loadSequenceRef=useRef(0);
+ const configLoadSequenceRef=useRef(0);
+ useEffect(()=>{
+  const requestId=++configLoadSequenceRef.current;
+  setConfig({});setCategories([]);setBranches([]);setProducts([]);setTotal(0);
+  setSelected(null);setSelectedVariant(null);setSelectedColor('');setSelectedSize('');
+  setPage(1);setLoading(true);setNotice('');
+  Promise.all([
+   api.get('/storefront/config',{params:storefrontParams}),
+   api.get('/storefront/categories',{params:storefrontParams}),
+   api.get('/storefront/branches',{params:storefrontParams})
+  ]).then(([a,b,c])=>{
+   if(requestId!==configLoadSequenceRef.current)return;
+   setConfig(a.data||{});setCategories(Array.isArray(b.data)?b.data:[]);setBranches(Array.isArray(c.data)?c.data:[]);
+  }).catch(e=>{
+   if(requestId===configLoadSequenceRef.current)setNotice(e.response?.data?.detail||'Unable to load this retailer storefront. Please check the store URL.');
+  }).finally(()=>{if(requestId===configLoadSequenceRef.current)setLoading(false)});
+  if(token){
+   api.get('/commerce/wishlist',{params:storefrontParams}).then(r=>{
+    if(requestId===configLoadSequenceRef.current)setWishlist(Array.isArray(r.data.product_ids)?r.data.product_ids:[]);
+   }).catch(()=>{});
+  }else setWishlist(readStoredList(wishlistStorageKey));
+  return()=>{configLoadSequenceRef.current+=1;loadSequenceRef.current+=1};
+ },[token,tenantSlug]);
  async function shareProduct(product){try{const {data}=await api.get('/marketplace/share/product/'+product.id);if(navigator.share)await navigator.share({title:data.title,url:data.url});else{await navigator.clipboard.writeText(data.url);setNotice('Product link copied.')}}catch(e){if(e.name!=='AbortError')setNotice(e.response?.data?.detail||'Unable to share this product.')}}
  function downloadProduct(product){const blob=new Blob([JSON.stringify(product,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=(product.sku||product.id)+'.json';a.click();URL.revokeObjectURL(url)}
  async function load(){
@@ -35,8 +58,8 @@ export default function Storefront({tenantSlug=null}){
    if(requestId===loadSequenceRef.current){setLoading(false);setLoadingMore(false)}
   }
  }
- useEffect(()=>{loadSequenceRef.current+=1;setPage(1);setProducts([]);setLoadingMore(false)},[query,category,sort,branch,stock,pageSize]);
- useEffect(()=>{const t=setTimeout(load,250);return()=>clearTimeout(t)},[query,category,sort,branch,stock,page,pageSize]);
+ useEffect(()=>{loadSequenceRef.current+=1;setPage(1);setProducts([]);setLoadingMore(false)},[query,category,sort,branch,stock,pageSize,tenantSlug]);
+ useEffect(()=>{const t=setTimeout(load,250);return()=>clearTimeout(t)},[query,category,sort,branch,stock,page,pageSize,tenantSlug]);
  useEffect(()=>{
   const handleProductDetailPopState=()=>{
    if(!detailHistoryActiveRef.current)return;
