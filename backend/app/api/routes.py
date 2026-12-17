@@ -628,9 +628,10 @@ def create_staff(data: StaffCreateIn, request: Request, user: User = Depends(all
     email=data.email.lower()
     if db.scalar(select(User).where(User.email==email)): raise HTTPException(409,'An account with this email already exists')
     if not validate_password_strength(data.password): raise HTTPException(400,'Use at least 10 characters with uppercase, lowercase, number and symbol')
-    allowed_roles=('admin','end_user','customer') if user.role.code=='super_admin' else ('end_user','customer')
+    # Customer identities are created through public registration, not retailer staff management.
+    allowed_roles=('admin','end_user','customer') if user.role.code=='super_admin' else ('end_user',)
     if data.role_code not in allowed_roles:
-        raise HTTPException(400,'Retailer accounts can create staff and customer accounts only. Only Super Admin can create another retailer.')
+        raise HTTPException(400,'Retailers can create staff accounts only. Customers must register through the public registration page.')
     role=db.scalar(select(Role).where(Role.code==data.role_code))
     if not role: raise HTTPException(400,'Invalid role')
     branches=db.scalars(select(Branch).where(Branch.id.in_(data.branch_ids))).all() if data.branch_ids else []
@@ -836,9 +837,9 @@ def update_staff(user_id:str,data:StaffUpdateIn,request:Request,user:User=Depend
         target.phone=(payload['phone'] or '').strip() or None
     if 'role_code' in payload and payload['role_code']:
         next_role=payload['role_code']
-        allowed=('end_user','customer') if user.role.code=='admin' else ('admin','end_user','customer')
+        allowed=('end_user',) if user.role.code=='admin' else ('admin','end_user','customer')
         if next_role not in allowed:
-            raise HTTPException(400,'You cannot assign that account type')
+            raise HTTPException(400,'Retailers can assign staff roles only. Customer accounts are created through public registration.')
         if next_role=='admin' and user.role.code!='super_admin':
             raise HTTPException(403,'Only Super Admin can create retailer accounts')
         if user.role.code=='admin' and target.role.code=='admin':
