@@ -173,7 +173,7 @@ def create_category(data:CategoryIn,request:Request,user:User=Depends(current_us
         raise HTTPException(409,'Category slug already exists in this store')
     if data.parent_id:
         parent=db.get(Category,data.parent_id)
-        if not parent or (user.role.code!="super_admin" and parent.tenant_id not in (None,category_tenant_id)):
+        if not parent or parent.listing_type != data.listing_type or (user.role.code!="super_admin" and parent.tenant_id not in (None,category_tenant_id)):
             raise HTTPException(400,'Parent category not found in this store')
     c=Category(**data.model_dump(),tenant_id=category_tenant_id);db.add(c);db.flush();db.add(AuditLog(actor_user_id=user.id,action='category.create',resource_type='category',resource_id=c.id,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id}
@@ -185,6 +185,7 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
     if user.role.code!="super_admin":
         tenant=tenant_for_user(db,user)
         if c.tenant_id != tenant.id: raise HTTPException(404,'Category not found')
+    if data.listing_type != c.listing_type: raise HTTPException(400,'Category type cannot be changed after creation.')
     if data.parent_id==category_id: raise HTTPException(400,'Category cannot be its own parent')
     if db.scalar(select(Category.id).where(Category.slug==data.slug,Category.id!=category_id,Category.tenant_id==c.tenant_id,Category.listing_type==data.listing_type)): raise HTTPException(409,'Category slug already exists in this store')
     before={'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
