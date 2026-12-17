@@ -1,6 +1,6 @@
 """Merge retailer subscription and marketplace migration branches."""
 
-revision = "0040_merge_retailer_subscription_and_marketplace_heads"
+revision = "0040_merge_sub_heads"
 down_revision = (
     "0035_retailer_subscriptions",
     "0039_tenant_account_enabled",
