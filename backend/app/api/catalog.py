@@ -192,6 +192,21 @@ def update_category(category_id:str,data:CategoryIn,request:Request,user:User=De
     db.add(AuditLog(actor_user_id=user.id,action='category.update',resource_type='category',resource_id=c.id,before_data=before,after_data=data.model_dump(),ip_address=request.client.host if request.client else None));db.commit()
     return {'id':c.id,'name':c.name,'slug':c.slug,'parent_id':c.parent_id,'is_active':c.is_active}
 
+@router.delete('/categories/{category_id}')
+def delete_category(category_id:str,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    require(user,db,'category.manage')
+    c=db.get(Category,category_id)
+    if not c: raise HTTPException(404,'Category not found')
+    if user.role.code!='super_admin':
+        tenant=tenant_for_user(db,user)
+        if c.tenant_id!=tenant.id: raise HTTPException(404,'Category not found')
+    if c.tenant_id is None: raise HTTPException(403,'Shared marketplace categories cannot be deleted by retailers.')
+    before={'name':c.name,'slug':c.slug,'is_active':c.is_active}
+    c.is_active=False
+    db.add(AuditLog(actor_user_id=user.id,action='category.delete',resource_type='category',resource_id=c.id,before_data=before,after_data={'is_active':False},ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {'id':c.id,'deleted':True,'is_active':False}
+
 @router.get('/products')
 def list_products(q:str|None=None,category_id:str|None=None,status:str|None=None,brand:str|None=None,min_price:Decimal|None=None,max_price:Decimal|None=None,stock:str|None=None,branch_id:str|None=None,created_from:date|None=None,created_to:date|None=None,page:int=1,page_size:int=20,user:User=Depends(current_user),db:Session=Depends(get_db)):
     page=max(1,page);page_size=min(100,max(1,page_size));query=select(Product).where(Product.is_archived.is_(False))
