@@ -8,3 +8,89 @@
 
 /* Keep the capture workflow clean; actionable errors remain visible. */
 .tryon-single-capture-status,.tryon-single-capture-help,.tryon-inline-camera-actions{display:none!important}
+
+
+/* Responsive primary Try-On action and post-generation camera controls. */
+.tryon-pro .tryon-pro-main .tryon-single-capture-card {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+  justify-items: stretch !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  padding: clamp(10px, 2vw, 18px) !important;
+  margin: 12px 0 0 !important;
+  overflow: visible !important;
+}
+.tryon-pro .tryon-pro-main .tryon-single-capture-card .tryon-submit-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 10px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  min-height: clamp(54px, 6vw, 68px) !important;
+  height: auto !important;
+  margin: 0 !important;
+  padding: 12px clamp(14px, 3vw, 28px) !important;
+  border-radius: 18px !important;
+  line-height: 1.15 !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  text-align: center !important;
+  touch-action: manipulation !important;
+  -webkit-tap-highlight-color: transparent;
+}
+.tryon-result-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.tryon-result-controls .tryon-back-live-btn,
+.tryon-result-controls .tryon-output-retry {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  border: 1px solid #c8dcf6;
+  background: linear-gradient(110deg, #087fd0, #3156dc);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 6px 16px rgba(27, 87, 180, .18);
+}
+.tryon-result-controls .tryon-output-retry {
+  background: #fff;
+  color: #2059a5;
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .tryon-pro .tryon-pro-main .tryon-single-capture-card .tryon-submit-btn {
+    min-height: 58px !important;
+    border-radius: 15px !important;
+    font-size: clamp(16px, 4vw, 19px) !important;
+    padding: 12px 14px !important;
+  }
+  .tryon-result-controls { display: grid; grid-template-columns: 1fr; }
+  .tryon-result-controls button { width: 100%; min-height: 46px; }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .tryon-pro .tryon-pro-main .tryon-single-capture-card .tryon-submit-btn {
+    min-height: 62px !important;
+    font-size: 20px !important;
+  }
+}
+@media (min-width: 1101px) {
+  .tryon-pro .tryon-pro-main .tryon-single-capture-card .tryon-submit-btn {
+    max-width: 100% !important;
+    min-height: 66px !important;
+    font-size: 22px !important;
+  }
+}
