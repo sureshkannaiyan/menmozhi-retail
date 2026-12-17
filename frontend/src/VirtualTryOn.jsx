@@ -20,6 +20,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const initialProductId=useRef(new URLSearchParams(window.location.search).get('product_id')||'');
  const tryonClickTracked=useRef(false);
  const [activeTenantSlug,setActiveTenantSlug]=useState(initialTenantSlug||'');
+ const [tryonTenantOptions,setTryonTenantOptions]=useState([]),[tenantOptionsLoading,setTenantOptionsLoading]=useState(false);
+ const isSuperAdmin=currentUser?.role==='super_admin';
  const isRetailAdmin=['admin','super_admin','manager','staff','end_user'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
@@ -29,7 +31,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const [processingConsent,setProcessingConsent]=useState(true);
  const [storageConsent,setStorageConsent]=useState(false);
  const [products,setProducts]=useState([]),[source,setSource]=useState('catalogue'),[product,setProduct]=useState(new URLSearchParams(window.location.search).get('product_id')||''),[photos,setPhotos]=useState({}),[views,setViews]=useState(initialViewMode==='four'?['front','back','left','right']:['front']),[outputMode,setOutputMode]=useState(initialViewMode);
- const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),video=useRef(null),cameraStage=useRef(null);
+ const [target,setTarget]=useState('front'),[stream,setStream]=useState(null),[camera,setCamera]=useState(false),[facing,setFacing]=useState('user'),[captureCountdown,setCaptureCountdown]=useState(0),video=useRef(null),cameraStage=useRef(null),captureTimer=useRef(null);
  const [cameraResizeEnabled,setCameraResizeEnabled]=useState(false),[cameraSize,setCameraSize]=useState(readCameraSize);
  const [consent,setConsent]=useState(null),[consentLoaded,setConsentLoaded]=useState(false),[usage,setUsage]=useState(null),[job,setJob]=useState(null),[resultSources,setResultSources]=useState({}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
  const [bodyMeasurements,setBodyMeasurements]=useState(null),[bodyMeasurementLoaded,setBodyMeasurementLoaded]=useState(false),[bodyMeasurementUnit,setBodyMeasurementUnit]=useState('cm'),[bodyPromptOpen,setBodyPromptOpen]=useState(false),[bodyPromptDismissed,setBodyPromptDismissed]=useState(false),[bodyEditOnly,setBodyEditOnly]=useState(false),[bodyDraft,setBodyDraft]=useState({});
@@ -74,6 +76,22 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
     .catch(e=>setError(e.response?.data?.detail||'Unable to identify your retailer store.'));
   }
  },[initialTenantSlug,currentUser?.id]);
+ useEffect(()=>{
+  if(!isSuperAdmin)return;
+  let alive=true;setTenantOptionsLoading(true);
+  api.get('/storefront/admin/tenants').then(({data})=>{
+   if(!alive)return;
+   const options=(data.items||[]).filter(t=>t.status==='active'&&t.account_enabled!==false&&!t.deleted_at&&t.virtual_tryon_enabled);
+   setTryonTenantOptions(options);
+   setActiveTenantSlug(current=>options.some(t=>t.slug===current)?current:'');
+  }).catch(e=>{if(alive)setError(e.response?.data?.detail||'Unable to load retailer workspaces for Virtual Try-On.')})
+   .finally(()=>{if(alive)setTenantOptionsLoading(false)});
+  return()=>{alive=false};
+ },[isSuperAdmin]);
+ function chooseTryonTenant(slug){
+  setActiveTenantSlug(slug);setProduct('');setSource('catalogue');setPhotos({});setJob(null);setResultSources({});setError('');
+  const url=new URL(window.location.href);if(slug)url.searchParams.set('tenant',slug);else url.searchParams.delete('tenant');window.history.replaceState({},'',url);
+ }
  useEffect(()=>{
   const id=initialProductId.current;
   if(!id||tryonClickTracked.current||(guestMode&&!guestSession))return;
@@ -164,7 +182,21 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
   return()=>{cancelAnimationFrame(frame);window.removeEventListener('resize',clampToViewport)};
  },[]);
  
- useEffect(()=>()=>stream?.getTracks().forEach(t=>t.stop()),[stream]);
+ useEffect(()=>()=>{if(captureTimer.current)clearTimeout(captureTimer.current);stream?.getTracks().forEach(t=>t.stop())},[stream]);
+ useEffect(()=>{
+  if(!stream)return;
+  const tracks=stream.getVideoTracks();
+  const onEnded=()=>setCamera(false);
+  tracks.forEach(track=>track.addEventListener('ended',onEnded));
+  const onVisibility=()=>{
+   if(document.visibilityState!=='visible')return;
+   const live=tracks.some(track=>track.readyState==='live');
+   if(live){setCamera(true);if(video.current){video.current.srcObject=stream;video.current.play?.().catch(()=>{})}}
+   else setCamera(false);
+  };
+  document.addEventListener('visibilitychange',onVisibility);
+  return()=>{tracks.forEach(track=>track.removeEventListener('ended',onEnded));document.removeEventListener('visibilitychange',onVisibility)};
+ },[stream]);
  useEffect(()=>{
   if(!consentLoaded||!consent?.ai_photo_processing||stream)return;
   let cancelled=false;
@@ -279,6 +311,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
   setTimeout(()=>openCamera(target,next),80);
  }
  function capture(which=target){
+  if(captureTimer.current){clearTimeout(captureTimer.current);captureTimer.current=null}
+  setCaptureCountdown(0);
   const activeVideo=video.current;
   if(!activeVideo?.videoWidth){setError('The live camera is not ready yet. Please try again.');return}
   setTarget(which);
@@ -292,14 +326,30 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    const file=new File([blob],which+'-'+Date.now()+'.jpg',{type:'image/jpeg'});
    if(file.size>MAX){setError('Captured image is larger than 12 MB. Please try again.');return}
    setPhotos(prev=>({...prev,[which]:file}));
+   setCamera(false); // Hide the preview element, but keep the live MediaStream tracks warm for the next capture.
    setJob(null);setJobStartedAt(0);setPollTimedOut(false);setResultSources({});setError('');
   },'image/jpeg',.88);
+ }
+ function startCaptureCountdown(which=target){
+  if(captureTimer.current)clearTimeout(captureTimer.current);
+  setTarget(which);setError('');
+  const live=stream?.getVideoTracks?.().some(track=>track.readyState==='live');
+  if(!live){openCamera(which);return}
+  setCamera(true);setCaptureCountdown(3);
+  const tick=(remaining)=>{
+   captureTimer.current=setTimeout(()=>{
+    if(remaining<=1){captureTimer.current=null;setCaptureCountdown(0);capture(which);return}
+    setCaptureCountdown(remaining-1);tick(remaining-1);
+   },1000);
+  };
+  tick(3);
  }
  function acceptImage(file,which){
   if(!file)return;
   if(!ALLOWED_MIME.includes(file.type)){setError('Please choose a JPG, PNG or WEBP image.');return}
   if(file.size>MAX){setError('Each image must be 12 MB or smaller.');return}
   setPhotos(prev=>({...prev,[which]:file}));
+  setCamera(false); // Keep the camera stream alive while showing the uploaded photo preview.
   setJob(null);setJobStartedAt(0);setPollTimedOut(false);setResultSources({});setError('');
  }
  async function checkJobStatus(){
@@ -401,6 +451,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
   if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}
   if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
   const missing=views.filter(v=>!photos[v]);
+  if(isSuperAdmin&&!activeTenantSlug){setError('Select a retailer workspace before starting Virtual Try-On.');return}
   if(!views.length||missing.length){setError('Please capture your photo first. Click Capture, then press TryOn Now.');return}
   if(source==='catalogue'&&!product){setSelectProductPrompt(true);return}
   setBusy(true);try{
@@ -431,6 +482,8 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const generationBusy=!!job&&['queued','processing'].includes(job.status);
 
  return <main className={kioskMode?'tryon-page kiosk-tryon tryon-pro tryon-kiosk-mode':'tryon-page kiosk-tryon tryon-pro'}>{bodyPromptOpen&&<div className="tryon-modal-backdrop" role="dialog" aria-modal="true" aria-label="Add body measurements"><section className="tryon-modal-card"><button type="button" className="tryon-modal-close" onClick={()=>setBodyPromptOpen(false)} aria-label="Close">×</button><small>PRIVATE PROFILE DETAILS</small><h3>{bodyEditOnly?'Edit your body measurements':'Save your body measurements?'}</h3><p>{bodyEditOnly?'Update or clear any measurement. These details are private to your account and used only to guide Virtual Try-On.':'You have not saved your body measurements yet. Add optional measurements for future virtual try-on sessions.'}</p><label>Measurement unit</label><select className="form-select mb-2" value={bodyMeasurementUnit} onChange={e=>setBodyMeasurementUnit(e.target.value)}><option value="cm">Centimetres (cm)</option><option value="in">Inches (in)</option></select><div className="row g-2">{[['height','Height'],['chest_circumference','Chest circumference'],['waist_circumference','Waist circumference'],['hip_circumference','Hip circumference'],['arm_length','Arm length'],['upper_arm_circumference','Upper arm circumference'],['wrist_circumference','Wrist circumference'],['leg_length','Leg length'],['thigh_circumference','Thigh circumference'],['calf_circumference','Calf circumference'],['ankle_circumference','Ankle circumference']].map(([key,label])=><div className="col-6" key={key}><label>{label}</label><input className="form-control" type="number" min="1" max="300" step="0.1" value={bodyDraft[key]||''} onChange={e=>setBodyDraft(v=>({...v,[key]:e.target.value}))}/></div>)}</div><footer><button type="button" className="btn btn-outline-secondary" onClick={()=>{setBodyPromptOpen(false);setBodyEditOnly(false)}} disabled={busy}>Cancel</button><button type="button" className="btn btn-primary" onClick={savePromptMeasurements} disabled={busy}>{busy?'Saving…':bodyEditOnly?'Save Changes':'Add Measurements'}</button></footer></section></div>}
+  <header className="tryon-shared-header"><div className="tryon-shared-brand"><span className="tryon-shared-mark">M</span><div><small>MENMOZHI · VIRTUAL FITTING</small><h1>Virtual Try-On</h1><p>Preview your selected style with a consistent, guided fitting experience.</p></div></div>{isSuperAdmin?<label className="tryon-tenant-picker"><span>Retailer workspace</span><select value={activeTenantSlug} onChange={e=>chooseTryonTenant(e.target.value)} disabled={tenantOptionsLoading||!tryonTenantOptions.length}><option value="">{tenantOptionsLoading?'Loading retailers…':'Select a retailer'}</option>{tryonTenantOptions.map(t=><option key={t.id} value={t.slug}>{t.display_name||t.name} · {t.slug}</option>)}</select></label>:activeTenantSlug&&<div className="tryon-active-store"><small>STORE WORKSPACE</small><b>{currentUser?.role==='customer'?'Customer fitting':'Retailer fitting'}</b></div>}</header>
+  {isSuperAdmin&&!activeTenantSlug&&<div className="tryon-tenant-empty" role="status"><b>{tenantOptionsLoading?'Loading eligible retailer workspaces…':'No retailer workspace selected'}</b><span>{tenantOptionsLoading?'Please wait while active retailers with Virtual Try-On enabled are loaded.':'Select an active retailer with Virtual Try-On enabled to load its catalogue and start a fitting.'}</span></div>}
   {bodyMeasurementLoaded&&currentUser?.role==='customer'&&<button type="button" className="btn btn-outline-primary btn-sm tryon-measurements-shortcut" onClick={()=>{setBodyDraft(bodyMeasurements||{});setBodyEditOnly(true);setBodyPromptOpen(true)}}>{bodyMeasurements?'Edit body measurements':'Add body measurements'}</button>}<button type="button" className="tryon-home-shortcut" title="Home" aria-label="Go to home page" onClick={()=>{window.location.href='/'}}><Home size={17}/></button>
   {!consentLoaded?<div className="tryon-notice">Checking your account permissions…</div>:!allowed?<section className="tryon-consent-panel"><div className="tryon-consent-symbol"><ShieldCheck size={24}/></div><div className="tryon-consent-copy"><span className="tryon-eyebrow">PHOTO PRIVACY</span><h2>Before we create your look</h2><p>Your selected images are securely sent for processing to create your virtual fitting preview. You can continue without retaining original photos on this retailer server.</p><label><input type="checkbox" checked={processingConsent} onChange={e=>setProcessingConsent(e.target.checked)}/><span><b>I agree to photo processing for Virtual Try-On <em>Required</em></b><small>I understand my photo is processed to generate the requested preview.</small></span></label><label><input type="checkbox" checked={storageConsent} onChange={e=>setStorageConsent(e.target.checked)}/><span><b>Allow retailer to retain my original photos <em>Optional</em></b><small>When unchecked, originals are removed from application storage after processing.</small></span></label><button type="button" className="tryon-consent-accept" onClick={acceptPhotoConsent} disabled={!processingConsent||guestBusy}>{guestBusy?'Saving permission…':'Accept & continue'}</button></div></section>:null}
   <div className="tryon-product-rail" aria-label="Select a catalogue product">
@@ -452,8 +505,9 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
      <button type="button" className="tryon-camera-size-reset" title="Reset webcam size" aria-label="Reset webcam preview size" onClick={()=>{cameraResizeDrag.current=null;cameraSizeRef.current=null;try{localStorage.removeItem(CAMERA_SIZE_KEY)}catch{}setCameraResizeEnabled(false);setCameraSize(null)}}><Expand size={14}/></button>
      {cameraResizeEnabled&&<button type="button" className="tryon-camera-resize-handle" title="Drag to resize the camera preview" aria-label="Drag to resize camera preview" onPointerDown={beginCameraResize} onPointerMove={moveCameraResize} onPointerUp={finishCameraResize} onPointerCancel={finishCameraResize}><MoveDiagonal size={15}/></button>}
      <button type="button" className="tryon-camera-switch" title="Switch camera" aria-label="Switch camera" onClick={switchCamera} disabled={!stream}><SwitchCamera size={16}/></button>
+     {captureCountdown>0&&<div className="tryon-capture-countdown" role="status" aria-live="assertive"><span>{captureCountdown}</span><small>Get ready</small></div>}
      {generationBusy?<div className="tryon-generation-stage">
-      {stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
+      {previewUrls[target]||previewUrls.front?<img className="tryon-generation-source-image" src={previewUrls[target]||previewUrls.front} alt="Captured photo being processed for virtual try-on"/>:stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">
        <i className="tryon-gen-orbit orbit-a"/><i className="tryon-gen-orbit orbit-b"/><i className="tryon-gen-orbit orbit-c"/>
        <i className="tryon-gen-scan scan-a"/><i className="tryon-gen-scan scan-b"/>
@@ -462,11 +516,11 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
       <div className="tryon-generation-caption"><span className="tryon-generation-spinner"><Sparkles size={24}/></span><b>{job.status==='queued'?'Preparing your fitting room':'Creating your look'}</b><small>{job.provider_stage==='request_started'?'Applying the visible garment and refining fabric details':'Scanning the customer view and fitting the selected item'}</small><em>{job.provider_current_view?LABEL[job.provider_current_view]||job.provider_current_view:'Virtual Try-On in progress'}</em></div>
      </div>:job?.status==='succeeded'?Object.keys(resultSources).length>0?<div className={Object.keys(resultSources).length===1?'tryon-stage-results single':'tryon-stage-results multi'}>{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{LABEL[view]||view}</b><img src={url} alt={(LABEL[view]||view)+' virtual try-on result'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={()=>shareResult(view,url)}><Share2 size={13}/> Share</button></div></article>)}</div>:<div className="tryon-stage-loading"><RefreshCw size={28} className="spin"/><b>Loading your fitting preview…</b></div>
      :job?.status==='failed'?<div className="tryon-stage-failed"><AlertCircle size={30}/><b>We couldn't complete this fitting</b><span>{job.error||'Please retry your fitting.'}</span><button type="button" onClick={retryCurrent}>Try again</button></div>
-     :stream&&camera?<><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="tryon-inline-live on"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="tryon-physical-camera-tip"><b>In-store garment</b><span>Hold the garment close to the area where you would wear it. Keep your face and the complete item visible in the same frame.</span></div>}</>
-     :previewUrls[target]||previewUrls.front?<img src={previewUrls[target]||previewUrls.front} alt="Customer camera preview"/>
+     :!camera&&(previewUrls[target]||previewUrls.front)?<div className="tryon-captured-preview-wrap"><img className="tryon-captured-preview" src={previewUrls[target]||previewUrls.front} alt="Captured customer photo preview"/><span className="tryon-captured-badge"><CheckCircle2 size={14}/> Photo captured</span><button type="button" className="tryon-preview-retake" onClick={()=>{setCamera(true);openCamera(target)}} aria-label="Retake photo" title="Retake photo"><RotateCcw size={17}/></button></div>
+     :stream&&camera?<div className="tryon-live-camera-wrap"><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="tryon-inline-live on"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="tryon-physical-camera-tip"><b>In-store garment</b><span>Hold the garment close to the area where you would wear it. Keep your face and the complete item visible in the same frame.</span></div>}</div>
      :<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>{source==='physical'?'Allow camera access in your browser, then stand in frame holding the garment where it would be worn.':'Allow camera access in your browser to start the live fitting preview.'}</span></div>}
     </div>
-    <div className="tryon-inline-camera-actions"><span>Capture target: <b>{LABEL[target]}</b></span>{job?.status==='succeeded'&&Object.keys(resultSources).length>0&&<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam}><Camera size={15}/> Back to live webcam</button>}</div>
+    <div className="tryon-inline-camera-actions"><span>{previewUrls[target]?'Previewing captured photo':'Capture target'}: <b>{LABEL[target]}</b></span>{(job?.status==='succeeded'||previewUrls[target])&&<button type="button" className="tryon-back-live-btn" onClick={backToLiveWebcam} title="Use the same camera again"><Camera size={15}/> {job?.status==='succeeded'?'Capture another photo':'Retake photo'}</button>}</div>
    </div>
    <div className="tryon-pro-card"><div className="tryon-section-head"><span className="tryon-step-no">02</span><div><h2>Capture your photos</h2><p>Choose the angles you want to preview. For in-store garments, hold the item visibly in-frame for each angle.</p></div></div>
     <div className="tryon-view-options tryon-output-mode">
@@ -474,7 +528,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
      <button type="button" className={outputMode==='four'?'chosen':''} onClick={()=>setViewMode('four')}><Layers size={16}/> Multiview</button>
     </div>
     <p className="tryon-mode-hint">{outputMode==='single'?'One generated image using your front-facing photo. For an in-store garment, hold the item in-frame.':'Four separately generated images using your front, back, left and right photos. Hold the item in-frame for every angle.'}</p>
-    <div className="tryon-capture-list">{views.map(view=><div className="tryon-capture-item" key={view}><div className="tryon-capture-thumb">{previewUrls[view]?<img src={previewUrls[view]} alt={`${LABEL[view]} original photo`}/>:<Camera size={21}/>}</div><div className="tryon-capture-meta"><b>{LABEL[view]}</b><span>{photos[view]?(photos[view].name||'Photo ready to submit'):'No photo yet'}</span></div><button type="button" className={photos[view]?'tryon-retake-btn':'tryon-capture-btn'} onClick={()=>capture(view)}><Camera size={16}/>{photos[view]?'Retake':'Capture'}</button><button type="button" className="tryon-upload-btn" onClick={()=>uploadInputs.current[view]?.click()}><Upload size={15}/> Upload</button><input ref={el=>{uploadInputs.current[view]=el}} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],view);e.target.value=''}}/></div>)}</div>
+    <div className="tryon-capture-list">{views.map(view=><div className="tryon-capture-item" key={view}><div className="tryon-capture-thumb">{previewUrls[view]?<img src={previewUrls[view]} alt={`${LABEL[view]} original photo`}/>:<Camera size={21}/>}</div><div className="tryon-capture-meta"><b>{LABEL[view]}</b><span>{photos[view]?(photos[view].name||'Photo ready to submit'):'No photo yet'}</span></div><button type="button" className={photos[view]?'tryon-retake-btn tryon-capture-icon-btn':'tryon-capture-btn tryon-capture-icon-btn'} onClick={()=>startCaptureCountdown(view)} aria-label={photos[view]?'Retake '+LABEL[view]+' photo':'Capture '+LABEL[view]+' photo'} title={photos[view]?'Retake photo (3-second timer)':'Capture photo (3-second timer)'}><Camera size={18}/></button><button type="button" className="tryon-upload-btn tryon-upload-icon-btn" onClick={()=>uploadInputs.current[view]?.click()} aria-label={'Upload '+LABEL[view]+' photo'} title="Upload photo instead"><Upload size={17}/></button><input ref={el=>{uploadInputs.current[view]=el}} type="file" accept="image/jpeg,image/png,image/webp" hidden onChange={e=>{acceptImage(e.target.files?.[0],view);e.target.value=''}}/></div>)}</div>
     <div className="tryon-capture-progress"><div><span>{completed} of {views.length} photos captured</span><b>{views.length?Math.round(completed/views.length*100):0}%</b></div><div className="tryon-progress-track"><i style={{width:`${views.length?completed/views.length*100:0}%`}}/></div></div>
    </div>
    {error&&<div className="tryon-error d-flex align-items-center gap-2" role="alert"><AlertCircle size={18}/><span className="flex-grow-1">{String(error)}</span><button type="button" className="btn-close btn-close-white flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
