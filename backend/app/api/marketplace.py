@@ -227,7 +227,7 @@ def import_category(payload:dict,user:User=Depends(current_user),db:Session=Depe
             parent=Category(tenant_id=tenant.id,name=parent_name,slug=parent_slug,listing_type=listing_type,is_active=True)
             db.add(parent);db.flush()
         parent_id=parent.id
-    existing=db.scalar(select(Category).where(Category.tenant_id==tenant.id,Category.slug==slug))
+    existing=db.scalar(select(Category).where(Category.tenant_id==tenant.id,Category.slug==slug,Category.listing_type==listing_type))
     if existing:
         if parent_id and not existing.parent_id:
             existing.parent_id=parent_id
