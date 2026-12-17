@@ -6,7 +6,7 @@ class Settings(BaseSettings):
     SECRET_KEY: str = "unsafe-development-key-change-me"
     ACCESS_TOKEN_MINUTES: int = 20
     REFRESH_TOKEN_DAYS: int = 14
-    DATABASE_URL: str = "postgresql+psycopg://menmozhi:menmozhi_dev_password@localhost:5432/menmozhi_retail"
+    DATABASE_URL: str = "postgresql+psycopg://menmozhi:menmozhi_dev_password@localhost:5432/menmozhi_retail_utf8"
     VALKEY_URL: str = "redis://localhost:6379/0"
     ADMIN_EMAIL: str = "admin@example.com"
     # Explicitly promote an existing, operator-designated account at startup.
