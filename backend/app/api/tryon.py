@@ -30,12 +30,24 @@ UPLOAD.mkdir(parents=True,exist_ok=True)
 ALLOWED={"image/jpeg":"jpg","image/png":"png","image/webp":"webp"}
 
 def effective_product_tenant_id(db, product):
+    """Resolve tenant ownership consistently with the public storefront scope.
+
+    Legacy catalogue rows may be associated with a retailer through either
+    retailer_id or created_by while tenant_id is still NULL. The storefront
+    deliberately exposes both forms, so Try-On must resolve both as well.
+    """
     if not product:
         return None
     if product.tenant_id:
         return product.tenant_id
-    if product.retailer_id:
-        return db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
+    owner_ids = []
+    for owner_id in (getattr(product, "retailer_id", None), getattr(product, "created_by", None)):
+        if owner_id and owner_id not in owner_ids:
+            owner_ids.append(owner_id)
+    for owner_id in owner_ids:
+        tenant_id = db.scalar(select(Tenant.id).where(Tenant.owner_user_id == owner_id))
+        if tenant_id:
+            return tenant_id
     return None
 
 
