@@ -104,15 +104,16 @@ def save_menmozhi_credentials(db: Session, key_id: str, key_secret: str,
 
 
 def menmozhi_credentials(db: Session | None = None):
-    if db is not None:
-        row = db.scalar(select(BusinessSetting).where(BusinessSetting.key == "menmozhi_razorpay"))
-        if row and row.value.get("key_id") and row.value.get("key_secret_enc"):
-            return _decrypt_row(row, "Menmozhi platform")
+    """Return platform credentials exclusively from server-side environment settings.
+
+    The database argument remains optional for call-site compatibility, but payment
+    credentials are never read from or written to dashboard-managed settings.
+    """
     key_id = settings.MENMOZHI_RAZORPAY_KEY_ID or settings.RAZORPAY_KEY_ID
     secret = settings.MENMOZHI_RAZORPAY_KEY_SECRET or settings.RAZORPAY_KEY_SECRET
     webhook = settings.MENMOZHI_RAZORPAY_WEBHOOK_SECRET or settings.RAZORPAY_WEBHOOK_SECRET
     if not key_id or not secret:
-        raise HTTPException(503, "Menmozhi platform Razorpay credentials are not configured in Super Admin Billing")
+        raise HTTPException(503, "Menmozhi platform Razorpay credentials are not configured in the backend .env")
     mode = "test" if key_id.startswith("rzp_test_") else "live" if key_id.startswith("rzp_live_") else ""
     if not mode:
         raise HTTPException(503, "Menmozhi Razorpay Key ID is invalid")
