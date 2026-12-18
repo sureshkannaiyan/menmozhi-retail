@@ -22,7 +22,7 @@ The Try-On history endpoint reports input and output image counts and separates 
 
 The backend is authoritative for all prices. It accepts whole input/output image counts between 1 and 500 and calculates:
 
-- Subtotal = (input image count × ₹1.30) + (output image count × ₹5.00)
+- Subtotal = output image count × ₹1.20; source/input images are not charged separately
 - GST = 18% of subtotal
 - Total payable = subtotal + GST, rounded to two decimals using half-up rounding
 
