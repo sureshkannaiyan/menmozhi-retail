@@ -360,23 +360,50 @@ def _cancel_subscription_gateway(row, gateway):
 def admin_subscriptions(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role.code != "super_admin":
         raise HTTPException(403, "Super Admin access required.")
+
+    # Return every active retailer tenant, including retailers who have never
+    # subscribed or whose previous subscription has ended.
+    tenants = db.scalars(
+        select(Tenant).where(Tenant.deleted_at.is_(None)).order_by(Tenant.display_name)
+    ).all()
     rows = db.execute(
         select(RetailerSubscription, Tenant)
         .join(Tenant, Tenant.id == RetailerSubscription.tenant_id)
-        .where(RetailerSubscription.status.in_(("created", "authenticated", "active", "pending")))
-        .order_by(Tenant.display_name, RetailerSubscription.created_at.desc())
+        .where(Tenant.deleted_at.is_(None))
+        .order_by(RetailerSubscription.created_at.desc())
     ).all()
     latest = {}
     for row, tenant in rows:
-        latest.setdefault(tenant.id, (row, tenant))
-    return {"items": [{
-        "id": row.id, "tenant_id": tenant.id, "tenant_name": tenant.display_name,
-        "tenant_slug": tenant.slug, "plan_code": row.plan_code,
-        "billing_period": row.billing_period, "status": row.status,
-        "base_amount": str(row.base_amount), "discount_amount": str(row.discount_amount),
-        "gst_amount": str(row.gst_amount), "total_amount": str(row.total_amount),
-        "created_at": row.created_at,
-    } for row, tenant in latest.values()]}
+        latest.setdefault(tenant.id, row)
+
+    now = datetime.now(timezone.utc)
+    items = []
+    for tenant in tenants:
+        row = latest.get(tenant.id)
+        status = str(row.status or "").lower() if row else "not_subscribed"
+        end_at = (row.current_end_at or row.next_charge_at) if row else None
+        subscribed = bool(row and status == "active" and (not end_at or end_at.replace(tzinfo=end_at.tzinfo or timezone.utc) > now))
+        items.append({
+            "id": row.id if row else None,
+            "tenant_id": tenant.id,
+            "tenant_name": tenant.display_name,
+            "tenant_slug": tenant.slug,
+            "subscription_status": "active" if subscribed else ("not_subscribed" if not row or status in ("cancelled", "completed", "expired", "halted") else status),
+            "status": status,
+            "is_subscribed": subscribed,
+            "plan_code": row.plan_code if row else None,
+            "billing_period": row.billing_period if row else None,
+            "base_amount": str(row.base_amount) if row else None,
+            "discount_amount": str(row.discount_amount) if row else None,
+            "gst_amount": str(row.gst_amount) if row else None,
+            "total_amount": str(row.total_amount) if row else None,
+            "subscription_date": row.activated_at or row.created_at if row else None,
+            "created_at": row.created_at if row else None,
+            "renewal_date": end_at if row else None,
+            "next_charge_at": row.next_charge_at if row else None,
+            "cancelled_at": row.cancelled_at if row else None,
+        })
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/admin/subscriptions/{subscription_id}/cancel")
