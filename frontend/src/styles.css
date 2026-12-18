@@ -3622,3 +3622,98 @@ body { overflow-x: hidden; }
  .kiosk-shell.mm-kiosk-v2 .kiosk-camera-column,
  .kiosk-shell.mm-kiosk-v2 .kiosk-product-panel{transition:box-shadow .18s ease,border-color .18s ease}
 }
+
+
+/* Virtual Try-On: full-bleed camera with a floating, scrollbar-free product catalogue. */
+.kiosk-shell.mm-kiosk-v2{
+  padding:0!important;gap:0!important;
+  width:100vw!important;max-width:100vw!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-layout{
+  position:relative!important;
+  width:100%!important;max-width:none!important;
+  margin:0!important;padding:0!important;
+  height:calc(100svh - 66px)!important;
+  grid-template-columns:minmax(0,1fr) minmax(220px,278px)!important;
+  gap:8px!important;overflow:hidden!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-camera-column{
+  grid-column:1!important;grid-row:1!important;
+  min-width:0!important;width:100%!important;height:100%!important;
+  margin:0!important;padding:0!important;gap:0!important;
+  border:0!important;border-radius:0!important;box-shadow:none!important;
+  background:transparent!important;overflow:hidden!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-camera-stage{
+  width:100%!important;max-width:none!important;
+  height:100%!important;min-height:0!important;
+  flex:1 1 auto!important;aspect-ratio:auto!important;
+  margin:0!important;border:0!important;border-radius:0!important;
+  box-shadow:none!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-rail{
+  position:absolute!important;z-index:12!important;
+  left:12px!important;top:12px!important;bottom:12px!important;
+  width:clamp(150px,12vw,205px)!important;height:auto!important;
+  min-height:0!important;max-height:none!important;
+  padding:9px!important;border:1px solid rgba(219,228,239,.88)!important;
+  border-radius:15px!important;background:rgba(255,255,255,.91)!important;
+  box-shadow:0 8px 28px rgba(15,35,60,.16)!important;
+  backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-rail-label{padding:3px 5px 8px!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-list{
+  min-height:0!important;max-height:none!important;
+  overflow-y:auto!important;overflow-x:hidden!important;
+  scrollbar-width:none!important;-ms-overflow-style:none!important;
+  overscroll-behavior:contain!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-list::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-list>button{
+  flex:none!important;width:100%!important;min-width:0!important;
+  grid-template-columns:54px minmax(0,1fr)!important;
+  min-height:76px!important;height:76px!important;max-height:76px!important;
+  padding:6px!important;gap:7px!important;border-radius:11px!important;
+  background:rgba(255,255,255,.94)!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-thumb{
+  width:54px!important;height:60px!important;min-height:60px!important;
+  max-height:60px!important;border-radius:8px!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-name{min-width:0!important;padding-right:10px!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-name b{font-size:10px!important;line-height:1.3!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-name small{font-size:10px!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-instore-capture{flex:0 0 auto!important;margin-top:8px!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-panel{
+  grid-column:2!important;grid-row:1!important;
+  min-width:0!important;width:100%!important;height:100%!important;
+  margin:0!important;border-radius:15px!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-corner-actions{z-index:30!important;top:8px!important;right:8px!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-corner-actions button{width:38px!important;height:38px!important}
+@media(max-width:900px){
+ .kiosk-shell.mm-kiosk-v2 .kiosk-layout{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto!important;height:calc(100svh - 58px)!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-camera-column{grid-column:1!important;grid-row:1!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-panel{grid-column:1!important;grid-row:2!important;max-height:190px!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-rail{left:8px!important;top:8px!important;bottom:8px!important;width:clamp(132px,25vw,180px)!important}
+}
+@media(max-width:640px){
+ .kiosk-shell.mm-kiosk-v2 .kiosk-layout{height:auto!important;min-height:calc(100svh - 60px)!important;grid-template-rows:minmax(430px,65svh) auto!important;overflow:visible!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-camera-column{min-height:430px!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-rail{width:132px!important;max-height:calc(65svh - 16px)!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-list>button{grid-template-columns:42px minmax(0,1fr)!important;height:64px!important;min-height:64px!important;max-height:64px!important}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-thumb{width:42px!important;height:48px!important;min-height:48px!important;max-height:48px!important}
+}
+
+/* Hide visual scrollbars while preserving touch, wheel and keyboard scrolling. */
+.tryon-product-strip,.tryon-product-mini-list,.kiosk-product-list{
+  scrollbar-width:none!important;-ms-overflow-style:none!important;
+}
+.tryon-product-strip::-webkit-scrollbar,.tryon-product-mini-list::-webkit-scrollbar,.kiosk-product-list::-webkit-scrollbar{
+  display:none!important;width:0!important;height:0!important;
+}
+.tryon-page.tryon-pro{max-width:none!important;margin:0!important;padding:0!important}
+.tryon-page.tryon-pro .tryon-pro-grid{max-width:none!important;margin:0!important;gap:0!important}
+.tryon-page.tryon-pro .tryon-pro-main{min-width:0!important}
+.tryon-page.tryon-pro .tryon-inline-camera{padding:0!important;margin:0!important}
+.tryon-page.tryon-pro .tryon-inline-camera-stage{width:100%!important;max-width:100%!important}
