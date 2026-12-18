@@ -230,6 +230,7 @@ def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=No
     if email: query=query.where(User.email.ilike(f"%{email.strip()}%"))
     if mobile: query=query.where(User.phone.ilike(f"%{mobile.strip()}%"))
     if category_id: query=query.where(ServiceListing.category_id==category_id)
+    if category: query=query.where(Category.name.ilike(f"%{category.strip()}%"))
     if created_from: query=query.where(ServiceListing.created_at>=created_from)
     if created_to: query=query.where(ServiceListing.created_at<=created_to)
     if status: query=query.where(ServiceListing.status==status)
@@ -432,7 +433,7 @@ def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db
     return {"items":[service_out(x,db) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
 
 @router.get("/admin/services")
-def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=None,category_id:str|None=None,
+def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=None,category_id:str|None=None,category:str|None=None,
     created_from:datetime|None=None,created_to:datetime|None=None,status:str|None=None,
     page:int=1,page_size:int=25,user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
