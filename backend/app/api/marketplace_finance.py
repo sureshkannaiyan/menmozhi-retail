@@ -322,6 +322,8 @@ def start_listing_subscription(request: Request, listing_type: str = "services",
 @router.post("/subscription/cancel")
 def cancel_listing_subscription(request: Request, listing_type: str = "services", tenant_slug: str | None = None,
     user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Only Super Admin can cancel marketplace listing subscriptions.")
     tenant = _tenant(db, user, tenant_slug)
     kind = _listing_type(listing_type)
     row = db.scalar(select(MarketplaceListingSubscription).where(
