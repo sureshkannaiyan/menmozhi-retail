@@ -251,6 +251,19 @@ def set_customer_contact_access(customer_id:str,data:dict,user:User=Depends(curr
     return {"customer_id":customer_id,"free_contacts":allowance}
 
 
+@router.put("/admin/service-contact-access")
+def set_customer_contact_access_by_email(data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    email=str(data.get("email") or "").strip().lower()
+    customer=db.scalar(select(User).where(func.lower(User.email)==email))
+    if not customer or customer.role.code!="customer": raise HTTPException(404,"Customer account not found.")
+    allowance=max(3,min(500,int(data.get("free_contacts",3))))
+    row=_business_json(db,"service_contact_override:"+customer.id)
+    row.value={"free_contacts":allowance,"updated_by":user.id,"updated_at":datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    return {"customer_email":customer.email,"free_contacts":allowance}
+
+
 @router.get("/storefront/services/{service_slug}/contact")
 def reveal_service_contact(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
