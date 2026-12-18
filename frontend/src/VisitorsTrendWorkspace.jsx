@@ -43,7 +43,7 @@ export default function VisitorsTrendWorkspace(){
   setRevealingId(viewerUserId);setContactError('');
   try{
    const {data:order}=await api.post('/marketplace/provider/contact-reveal/order',{viewer_user_id:viewerUserId});
-   if(order.already_unlocked){await loadListingAnalytics();return}
+   if(order.already_unlocked){await loadListingAnalytics();setRevealingId('');return}
    if(!window.Razorpay){
     await new Promise((resolve,reject)=>{
      const existing=document.querySelector('script[data-menmozhi-razorpay]');
