@@ -18,6 +18,12 @@ export default function Storefront({tenantSlug=null}){
  const [config,setConfig]=useState({}),[categories,setCategories]=useState([]),[branches,setBranches]=useState([]),[products,setProducts]=useState([]),[total,setTotal]=useState(0),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24),[query,setQuery]=useState(''),[category,setCategory]=useState(''),[sort,setSort]=useState('newest'),[branch,setBranch]=useState(''),[stock,setStock]=useState(''),[selected,setSelected]=useState(null),[selectedVariant,setSelectedVariant]=useState(null),[selectedColor,setSelectedColor]=useState(''),[selectedSize,setSelectedSize]=useState(''),[variantPrompt,setVariantPrompt]=useState([]),[activeImage,setActiveImage]=useState(0),[qty,setQty]=useState(1),[quantityConfirm,setQuantityConfirm]=useState(null),[confirmedQuantity,setConfirmedQuantity]=useState(null),[zoom,setZoom]=useState(1),[cart,setCart]=useState(()=>readStoredList(cartStorageKey)),[wishlist,setWishlist]=useState(()=>readStoredList(wishlistStorageKey)),[cartOpen,setCartOpen]=useState(false),[loading,setLoading]=useState(true),[loadingMore,setLoadingMore]=useState(false),[notice,setNotice]=useState(''); const loadMoreRef=useRef(null),detailHistoryActiveRef=useRef(false),productListScrollRef=useRef(0),closeListAtTopRef=useRef(false),loadSequenceRef=useRef(0);
  const configLoadSequenceRef=useRef(0);
  useEffect(()=>{
+  const previousRestoration=window.history.scrollRestoration;
+  window.history.scrollRestoration='manual';
+  window.scrollTo({top:0,left:0,behavior:'auto'});
+  return()=>{window.history.scrollRestoration=previousRestoration};
+ },[tenantSlug]);
+ useEffect(()=>{
   const requestId=++configLoadSequenceRef.current;
   setConfig({});setCategories([]);setBranches([]);setProducts([]);setTotal(0);
   setSelected(null);setSelectedVariant(null);setSelectedColor('');setSelectedSize('');
@@ -189,6 +195,7 @@ export default function Storefront({tenantSlug=null}){
   </button>
   <div className="shop-search"><Search size={18}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search products, brands and collections" aria-label="Search products, brands and collections"/></div>
   <nav className="shop-actions" aria-label="Store navigation">
+   <button className="shop-orders-link" type="button" aria-label="Home" title="Back to store home" onClick={()=>{if(selected)closeProductDetails(true);else window.scrollTo({top:0,left:0,behavior:'smooth'})}}><Store size={18}/><span>Home</span></button>
    <button className="shop-orders-link" type="button" aria-label="Services" title="Browse services" onClick={()=>window.location.href='/services/'+encodeURIComponent(tenantSlug||'')}><Briefcase size={18}/><span>Services</span></button><button className="shop-kiosk-link" type="button" aria-label="Kiosk Mode" title="Kiosk Mode" onClick={()=>window.location.href=`/kiosk/${encodeURIComponent(tenantSlug||'')}`}><MonitorPlay size={18}/><span>Kiosk Mode</span></button>
    {currentUser?.role==='customer'&&<button className="shop-orders-link" type="button" onClick={()=>window.location.href='/my-bookings'} aria-label="My service bookings" title="My service bookings"><ClipboardList size={18}/><span>Bookings</span></button>}{token?<button className="shop-orders-link" type="button" aria-label="Orders" title="Orders" onClick={()=>window.location.href='/my-orders'}><ClipboardList size={19}/><span>Orders</span></button>:<button className="shop-orders-link" type="button" aria-label="Sign in" title="Sign in" onClick={()=>window.location.href='/login?tenant='+encodeURIComponent(tenantSlug||'')}><UserRound size={19}/><span>Sign in</span></button>}
    <button className="shop-cart-link" type="button" aria-label={`Cart, ${cartCount} items`} title="Cart" onClick={()=>setCartOpen(true)}><ShoppingBag size={20}/><span>Cart</span><i>{cartCount}</i></button>
