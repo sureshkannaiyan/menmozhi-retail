@@ -431,6 +431,27 @@ def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db
     rows=db.scalars(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id).order_by(ServiceListing.created_at.desc())).all()
     return {"items":[service_out(x,db) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
 
+@router.get("/admin/services")
+def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=None,category_id:str|None=None,
+    created_from:datetime|None=None,created_to:datetime|None=None,status:str|None=None,
+    page:int=1,page_size:int=25,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    query=select(ServiceListing,Tenant,User,Category).join(Tenant,Tenant.id==ServiceListing.tenant_id).join(User,User.id==Tenant.owner_user_id).outerjoin(Category,Category.id==ServiceListing.category_id)
+    if q:
+        term=f"%{q.strip()}%"
+        query=query.where(or_(ServiceListing.name.ilike(term),ServiceListing.description.ilike(term),Tenant.display_name.ilike(term),Tenant.slug.ilike(term)))
+    if email: query=query.where(User.email.ilike(f"%{email.strip()}%"))
+    if mobile: query=query.where(User.phone.ilike(f"%{mobile.strip()}%"))
+    if category_id: query=query.where(ServiceListing.category_id==category_id)
+    if created_from: query=query.where(ServiceListing.created_at>=created_from)
+    if created_to: query=query.where(ServiceListing.created_at<=created_to)
+    if status: query=query.where(ServiceListing.status==status)
+    total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    size=min(100,max(1,page_size));page=max(1,page)
+    rows=db.execute(query.order_by(ServiceListing.created_at.desc()).offset((page-1)*size).limit(size)).all()
+    return {"items":[{"service":service_out(s,db),"tenant":{"id":t.id,"slug":t.slug,"name":t.display_name},"owner":{"name":u.full_name,"email":u.email,"mobile":u.phone},"category":cat.name if cat else "Uncategorised","created_at":s.created_at.isoformat() if s.created_at else None} for s,t,u,cat in rows],"total":total,"page":page,"page_size":size,"pages":(total+size-1)//size}
+
+
 @router.post("/services")
 def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None,retailer_email:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
