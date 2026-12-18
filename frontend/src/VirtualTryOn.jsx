@@ -426,7 +426,6 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    catch(error){setProductNotice(error.response?.data?.detail||'Unable to add this product to your retailer cart.');return false}
   }
   setProductNotice(`${item.name} added to your cart.`);
-  setInfoProduct(null);
   return true;
  }
  async function buyProductNow(item){
