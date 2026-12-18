@@ -716,8 +716,22 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
    db.rollback()
    response=getattr(exc,'response',None)
    status=getattr(response,'status_code',None)
-   logger.exception("Razorpay order creation failed order_id=%s gateway_status=%s",order.id,status)
-   raise HTTPException(502, f"Razorpay could not create the payment order (gateway status: {status or 'connection error'}). Please retry or contact the store.") from exc
+   gateway_code=None
+   gateway_description=None
+   if response is not None:
+    try:
+     payload=response.json()
+     gateway_error=payload.get('error') if isinstance(payload,dict) else None
+     if isinstance(gateway_error,dict):
+      gateway_code=str(gateway_error.get('code') or '')[:80] or None
+      gateway_description=str(gateway_error.get('description') or gateway_error.get('reason') or '')[:240] or None
+    except (ValueError, TypeError):
+     pass
+   logger.exception("Razorpay order creation failed order_id=%s gateway_status=%s gateway_code=%s gateway_description=%s",order.id,status,gateway_code,gateway_description)
+   detail=f"Razorpay could not create the payment order (gateway status: {status or 'connection error'})."
+   if gateway_code: detail+=f" Error code: {gateway_code}."
+   if gateway_description: detail+=f" {gateway_description}"
+   raise HTTPException(502, detail+" Please retry or contact the store.") from exc
   except (ValueError, KeyError) as exc:
    db.rollback()
    logger.exception("Invalid Razorpay order response order_id=%s",order.id)
