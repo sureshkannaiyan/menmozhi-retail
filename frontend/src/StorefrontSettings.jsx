@@ -185,7 +185,7 @@ export default function StorefrontSettings(){
       <small className="text-muted">Status: {listingSubscription?.subscription?.status||'Not subscribed'}{listingSubscription?.subscription?.next_charge_at?' · Next charge: '+new Date(listingSubscription.subscription.next_charge_at).toLocaleDateString():''}</small></div>
      <div className="d-flex gap-2">
       {(!listingSubscription?.subscription||!['active','authenticated','created','pending'].includes(listingSubscription.subscription.status))&&<button type="button" className="btn btn-primary" disabled={subscriptionBusy} onClick={startListingSubscription}>{subscriptionBusy?'Please wait…':'Subscribe annually'}</button>}
-      {listingSubscription?.subscription&&['active','authenticated','created','pending'].includes(listingSubscription.subscription.status)&&<button type="button" className="btn btn-outline-danger" disabled={subscriptionBusy} onClick={cancelListingSubscription}>Cancel auto-renewal</button>}
+      {isSuperAdmin&&listingSubscription?.subscription&&['active','authenticated','created','pending'].includes(listingSubscription.subscription.status)&&<button type="button" className="btn btn-outline-danger" disabled={subscriptionBusy} onClick={cancelListingSubscription}>Cancel auto-renewal</button>}
      </div>
     </div>
    </div>
