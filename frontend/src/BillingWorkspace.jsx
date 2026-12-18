@@ -1,7 +1,7 @@
 import SellerBusinessProfile from './SellerBusinessProfile';
 import {useEffect,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {CreditCard,RefreshCw,ShieldCheck,Wallet} from 'lucide-react';
+import {RefreshCw,ShieldCheck,Wallet} from 'lucide-react';
 import TryOnProviderSettings from './TryOnProviderSettings';
 
 function loadRazorpay(){return new Promise((resolve,reject)=>{if(window.Razorpay)return resolve(true);const existing=document.querySelector('script[data-razorpay-checkout]');if(existing){existing.addEventListener('load',()=>resolve(true),{once:true});existing.addEventListener('error',()=>reject(new Error('Unable to load Razorpay Checkout')),{once:true});return;}const s=document.createElement('script');s.src='https://checkout.razorpay.com/v1/checkout.js';s.async=true;s.dataset.razorpayCheckout='true';s.onload=()=>resolve(true);s.onerror=()=>reject(new Error('Unable to load Razorpay Checkout'));document.head.appendChild(s);});}
