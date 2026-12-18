@@ -6,7 +6,7 @@ from sqlalchemy import select, func, or_, and_
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.api.deps import allow_roles, current_user, has_permission
-from app.services.payment_accounts import menmozhi_credentials, save_menmozhi_credentials, save_retailer_credentials, retailer_credentials
+from app.services.payment_accounts import menmozhi_credentials
 from app.services.webhook_events import event_identity, begin_webhook, finish_webhook
 from app.models import BusinessSetting, User, UserSession, RetailOrder, RetailPayment, RetailRefund, RetailOrderItem, Product, TryOnJob, ClientServiceWallet, ClientCreditTransaction, ClientCreditPackage, ClientSubscription, ClientCreditPurchase, AIUsageRecord, AIPricingRule, RetailerAICreditSubscription
 from app.services.device_analytics import DEVICE_TYPES, session_duration_seconds
@@ -189,32 +189,6 @@ def list_packages(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_
     return {'items':[{'id':x.id,'code':x.code,'name':x.name,'credits':d(x.credits),'price':d(x.price),'currency':x.currency,'validity_days':x.validity_days,'is_active':x.is_active} for x in db.scalars(select(ClientCreditPackage).order_by(ClientCreditPackage.price)).all()]}
 
 
-
-@router.get('/billing/razorpay/config')
-def get_retailer_gateway(user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    tenant_id=user.retailer_id or user.id
-    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==f'retailer_razorpay:{tenant_id}'))
-    v=row.value if row else {}
-    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
-
-@router.put('/billing/razorpay/config')
-def set_retailer_gateway(payload:dict,user:User=Depends(allow_roles('admin')),db:Session=Depends(get_db)):
-    tenant_id=user.retailer_id or user.id
-    save_retailer_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')),
-        retailer_id=tenant_id,mode=str(payload.get('mode') or ''),api_base_url=str(payload.get('api_base_url') or 'https://api.razorpay.com'))
-    return {'saved':True,'message':'Retailer Razorpay credentials encrypted and saved'}
-
-@router.get('/billing/platform-razorpay/config')
-def get_platform_gateway(user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
-    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key=='menmozhi_razorpay'))
-    v=row.value if row else {}
-    return {'configured':bool(v.get('key_id')),'key_id':v.get('key_id',''),'mode':v.get('mode'),'api_base_url':v.get('api_base_url','https://api.razorpay.com'),'secret_configured':bool(v.get('key_secret_enc')),'webhook_configured':bool(v.get('webhook_secret_enc'))}
-
-@router.put('/billing/platform-razorpay/config')
-def set_platform_gateway(payload:dict,user:User=Depends(allow_roles('super_admin')),db:Session=Depends(get_db)):
-    save_menmozhi_credentials(db,str(payload.get('key_id','')),str(payload.get('key_secret','')),str(payload.get('webhook_secret','')),
-        mode=str(payload.get('mode') or ''),api_base_url=str(payload.get('api_base_url') or 'https://api.razorpay.com'))
-    return {'saved':True,'message':'Menmozhi platform Razorpay credentials encrypted and saved'}
 
 @router.get('/billing/ai-image-pricing')
 def get_ai_image_pricing(user:User=Depends(allow_roles(*STAFF)),db:Session=Depends(get_db)):
