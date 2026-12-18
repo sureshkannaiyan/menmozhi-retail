@@ -1,5 +1,6 @@
 import {useCallback,useEffect,useState} from 'react';
 import {api,useAuth} from './store/auth';
+import {Save} from 'lucide-react';
 
 const EMPTY_BRANDING={primary_color:'#2456a6',accent_color:'#65a8e8',logo_url:''};
 const EMPTY_HOME={hero_kicker:'THE COLLECTION',hero_title:'',hero_subtitle:'',hero_cta_label:'Explore collection',hero_image_url:'',hero_badge:'NEW',hero_badge_subtitle:'SEASON',show_benefits:true,benefits:['Curated collections','Trusted quality','Easy shopping experience']};
@@ -125,6 +126,7 @@ export default function StorefrontSettings(){
   }catch(e){setMessage(e.response?.data?.detail||'Unable to save seller tax and payout profile.')}
   finally{setSellerBusy(false)}
  }
+ async function saveCheckoutSettings(){setBusy(true);setMessage('');try{const payload={cod_enabled:!!commerce.cod_enabled,shipping_fee:Number(commerce.shipping_fee||0)};if(!Number.isFinite(payload.shipping_fee)||payload.shipping_fee<0)throw new Error('Enter a valid non-negative shipping fee.');await api.put('/storefront/admin/settings',payload,{params:tenantParams});setCommerce(v=>({...v,shipping_fee:payload.shipping_fee.toFixed(2)}));setMessage('Checkout and delivery settings saved successfully.')}catch(e){setMessage(e.response?.data?.detail||e.message||'Unable to save checkout settings.')}finally{setBusy(false)}}
  async function saveStorefront(){
   setBusy(true);setMessage('');
   try{
@@ -240,7 +242,8 @@ export default function StorefrontSettings(){
      <label className="form-check-label" htmlFor="cod-enabled">Enable Cash on Delivery (COD)</label>
     </div>
     <label className="d-block"><span className="d-block small fw-semibold mb-1">Shipping fee (₹)</span><input className="form-control" type="number" min="0" step="0.01" value={commerce.shipping_fee??'0'} onChange={e=>setCommerce(v=>({...v,shipping_fee:e.target.value}))}/></label>
-    <small className="text-muted">These settings apply only to this retailer's customer checkout.</small>
+    <small className="text-muted d-block mt-2">These settings apply only to this retailer's customer checkout.</small>
+    <div className="d-flex justify-content-end mt-3"><button type="button" className="btn btn-primary" onClick={saveCheckoutSettings} disabled={busy} aria-label="Save checkout and delivery settings" title="Save checkout and delivery settings"><Save size={17} className="me-1"/>{busy?'Saving…':'Save settings'}</button></div>
    </div>
    <div className="row g-3">
     <div className="col-lg-5"><div className="panel-card">
