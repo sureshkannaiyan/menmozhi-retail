@@ -128,6 +128,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
         "description": p.description,
         "attributes": p.attributes or {},
         "selling_price": str(p.discount_price or p.selling_price),
+        "delivery_fee": str((p.attributes or {}).get("delivery_fee", 0) or 0),
         "mrp": str(p.selling_price),
         "currency": p.currency,
         "tax_rate": str(p.tax_rate),
