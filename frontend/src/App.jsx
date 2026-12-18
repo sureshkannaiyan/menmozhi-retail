@@ -32,7 +32,7 @@ import VisitorsTrendWorkspace from './VisitorsTrendWorkspace';
 import KioskExperience from './KioskExperience';
 import Pagination from './Pagination';
 import {useEffect,useRef,useState} from 'react';
-import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,CalendarDays,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ChevronLeft,ShieldCheck,MonitorPlay,Sparkles,Building2,Pencil,Info,Check,X,Images,Trash2,Share2,Download} from 'lucide-react';
+import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,CalendarDays,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck,MonitorPlay,Sparkles,Building2,Pencil,Info,Check,X,Images,Trash2,Share2,Download} from 'lucide-react';
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
 const nav=[['Overview',LayoutDashboard],['Tenant Management',Building2],['Subscriptions',CreditCard],['Business Profile',Store],['Branches',GitBranch],['Users & Roles',Users],['Audit Logs',Activity],['Products',Package],['Categories',Tags],['Marketplace Categories',Tags],['Services & Bookings',CalendarDays],['Inventory',Boxes],['Orders',ShoppingBag],['Commerce History',Activity],['Issues Tracker',ShieldCheck],['Billing',CreditCard],['CRM',Users],['Reports',ChartNoAxesCombined],['Visitors Trend',Activity],['AI Credits',CreditCard],['Virtual Try-On',Sparkles],['Settings',Settings]];
