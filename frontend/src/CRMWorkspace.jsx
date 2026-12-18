@@ -146,7 +146,7 @@ export default function CRMWorkspace(){
       <td>{x.source?.replace('_',' ')||'—'}</td>
       <td><select className="form-select form-select-sm" value={x.stage} onChange={e=>updateStage(x.id,e.target.value)}>{STAGES.map(s=><option key={s}>{s}</option>)}</select></td>
       <td><div className="d-flex gap-1"><input aria-label={'Next follow-up for '+x.name} type="datetime-local" className="form-control form-control-sm" value={followupDraft[x.id]??localDateTime(x.next_followup_at)} onChange={e=>setFollowupDraft(v=>({...v,[x.id]:e.target.value}))}/><button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>saveFollowup(x)}>Save</button></div></td>
-      <td>{x.assigned_to||'—'}</td>
+      <td>{x.assigned_to_name||'—'}</td>
      </tr>)}
      {!shown.length&&<tr><td colSpan="5" className="text-muted text-center py-4">{loading?'Loading leads…':'No leads found. Add a new lead using the form.'}</td></tr>}
     </tbody></table></div>
