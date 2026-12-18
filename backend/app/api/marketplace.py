@@ -561,6 +561,39 @@ def provider_listing_analytics(
         item["unique_visitors"] = len(item.pop("_visitors"))
         listings.append(item)
     listings.sort(key=lambda item: (item["unique_visitors"], item["views"]), reverse=True)
+    viewer_ids = {event.user_id for event in events if event.user_id}
+    consent_rows = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.event_type == "contact_consent",
+        CommerceActivityEvent.user_id.in_(viewer_ids or [""]),
+    )).all()
+    consented_ids = {event.user_id for event in consent_rows}
+    reveal_rows = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.event_type == "contact_revealed",
+    )).all()
+    revealed_ids = {(event.extra_data or {}).get("viewer_user_id") for event in reveal_rows}
+    visitor_rows = {}
+    for event in events:
+        if not event.user_id:
+            continue
+        viewer = db.get(User, event.user_id)
+        if not viewer or viewer.role.code != "customer":
+            continue
+        row = visitor_rows.setdefault(viewer.id, {
+            "user_id": viewer.id,
+            "name": viewer.full_name or "Customer",
+            "visits": 0,
+            "contact_consent": viewer.id in consented_ids,
+            "phone_masked": ("••••••" + str(viewer.phone)[-2:]) if viewer.phone else None,
+            "phone": viewer.phone if viewer.id in revealed_ids and viewer.id in consented_ids else None,
+            "last_seen_at": event.created_at,
+        })
+        row["visits"] += 1
+        if event.created_at and (not row["last_seen_at"] or event.created_at > row["last_seen_at"]):
+            row["last_seen_at"] = event.created_at
+    visitors = sorted(visitor_rows.values(), key=lambda row: row["last_seen_at"] or datetime.min.replace(tzinfo=timezone.utc), reverse=True)
     return {
         "tenant": {"id": tenant.id, "name": tenant.display_name, "slug": tenant.slug},
         "total_views": sum(item["views"] for item in listings),
@@ -568,6 +601,7 @@ def provider_listing_analytics(
         "product_listings": sum(1 for item in listings if item["listing_type"] == "product"),
         "service_listings": sum(1 for item in listings if item["listing_type"] == "service"),
         "listings": listings,
+        "visitors": visitors,
         "start_date": start.isoformat() if start else None,
         "end_date": end.isoformat() if end else None,
     }
