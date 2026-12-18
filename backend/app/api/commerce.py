@@ -62,6 +62,11 @@ def resolve_checkout_retailer_id(db,user,product_retailer_ids):
   .where(User.email==settings.ADMIN_EMAIL.strip().lower(),Role.code=='admin')
  )
  return (retailer_owner.retailer_id or retailer_owner.id) if retailer_owner else None
+def cart_variant_tenant_scope(tenant_id):
+ # Match storefront visibility: legacy variants may have no tenant_id.
+ # Product ownership is checked independently before this predicate is used.
+ return or_(ProductVariant.tenant_id==tenant_id,ProductVariant.tenant_id.is_(None))
+
 CENT=Decimal('0.01')
 def money(v): return Decimal(str(v)).quantize(CENT,rounding=ROUND_HALF_UP)
 def address_dict(a): return {k:getattr(a,k) for k in ['id','label','recipient_name','phone','line1','line2','city','state','pincode','country','is_default']}
@@ -485,7 +490,7 @@ def cart_add(data:dict,user:User=Depends(shopper_user),db:Session=Depends(get_db
  tenant_slug=str(data.get('tenant_slug') or '').strip() or None
  tenant=resolve_public_tenant(db,tenant_slug) if tenant_slug else (db.get(Tenant,product_tenant_id) if product_tenant_id else None)
  if not tenant or (product_tenant_id and tenant.id!=product_tenant_id) or (not product_tenant_id and p.retailer_id!=tenant.owner_user_id) or tenant.status!='active': raise HTTPException(404,'Product is not available in this store')
- if vid and not db.scalar(select(ProductVariant).where(ProductVariant.id==vid,ProductVariant.product_id==pid,ProductVariant.tenant_id==tenant.id,ProductVariant.is_active.is_(True))): raise HTTPException(400,'Invalid product variant')
+ if vid and not db.scalar(select(ProductVariant).where(ProductVariant.id==vid,ProductVariant.product_id==pid,cart_variant_tenant_scope(tenant.id),ProductVariant.is_active.is_(True))): raise HTTPException(400,'Invalid product variant')
  row=db.scalar(select(ShoppingCartItem).where(ShoppingCartItem.user_id==user.id,ShoppingCartItem.tenant_id==tenant.id,ShoppingCartItem.product_id==pid,ShoppingCartItem.variant_id==vid))
  if row:
   row.quantity=min(50,row.quantity+qty)
