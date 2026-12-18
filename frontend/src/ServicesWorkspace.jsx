@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {CalendarDays,Plus,RefreshCw,Share2,Download,Copy,Briefcase,PackageCheck} from 'lucide-react';
+import {CalendarDays,Plus,RefreshCw,Share2,Download,Copy,Briefcase,PackageCheck,Search,ChevronLeft,ChevronRight} from 'lucide-react';
 
 const blank={name:'',category_id:'',description:'',service_type:'appointment',pricing_mode:'fixed',price:'',offer_price:'',offer_enabled:false,offer_starts_at:'',offer_ends_at:'',currency:'INR',duration_minutes:60,location_mode:'at_provider',location_text:'',contact_phone:'',availability:{timezone:'Asia/Kolkata',days:[1,2,3,4,5,6],start:'09:00',end:'18:00'},booking_enabled:true,vto_eligible:false,status:'draft'};
 const WEEKDAYS=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -13,10 +13,25 @@ export default function ServicesWorkspace(){
  const [catalogue,setCatalogue]=useState([]),[form,setForm]=useState(blank),[editing,setEditing]=useState(null);
  const [imageUploading,setImageUploading]=useState(false);
  const [tab,setTab]=useState('services'),[busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[savedPopup,setSavedPopup]=useState(false),[error,setError]=useState('');
+ const [adminFilters,setAdminFilters]=useState({q:'',email:'',mobile:'',category:'',created_from:'',created_to:'',status:''});
+ const [adminResults,setAdminResults]=useState({items:[],total:0,page:1,pages:1});
+ const [adminPage,setAdminPage]=useState(1),[adminBusy,setAdminBusy]=useState(false);
+ const [accessEmail,setAccessEmail]=useState(''),[accessLimit,setAccessLimit]=useState(10),[accessNotice,setAccessNotice]=useState('');
  const [bookingEditing,setBookingEditing]=useState(null),[bookingForm,setBookingForm]=useState({starts_at:'',quoted_price:'',customer_note:'',service_address:''});
  const isSuper=user?.role==='super_admin';
  useEffect(()=>{if(isSuper)api.get('/storefront/admin/tenants').then(r=>{const list=(r.data.items||[]).filter(t=>t.status==='active');setTenants(list);if(list.length===1)setTenantSlug(list[0].slug)}).catch(()=>{});},[isSuper]);
  useEffect(()=>{api.get('/marketplace/category-catalogue',{params:{listing_type:'services'}}).then(r=>setCatalogue(r.data.categories||[])).catch(()=>{});},[]);
+ async function searchAllServices(page=1){
+  if(!isSuper)return;setAdminBusy(true);setError('');
+  try{const params={...adminFilters,page,page_size:20};Object.keys(params).forEach(k=>{if(params[k]==='')delete params[k]});const {data}=await api.get('/marketplace/admin/services',{params});setAdminResults(data);setAdminPage(page)}
+  catch(e){setError(e.response?.data?.detail||'Unable to search retailer services.')}
+  finally{setAdminBusy(false)}
+ }
+ async function grantContactAccess(e){
+  e.preventDefault();setAccessNotice('');
+  try{const {data}=await api.put('/marketplace/admin/service-contact-access',{email:accessEmail,free_contacts:Number(accessLimit)});setAccessNotice(`Free provider contacts for ${data.customer_email} set to ${data.free_contacts}.`)}
+  catch(e){setAccessNotice(e.response?.data?.detail||'Unable to update customer contact allowance.')}
+ }
  async function load(){setBusy(true);setError('');try{const params=isSuper?{tenant_slug:tenantSlug}:{};if(isSuper&&!tenantSlug){setItems([]);setBookings([]);return}const [s,b,c]=await Promise.all([api.get('/marketplace/services',{params}),api.get('/marketplace/bookings',{params}),api.get('/categories',{params:{listing_type:'services',tenant_slug:isSuper?tenantSlug:undefined}})]);setItems(s.data.items||[]);setBookings(b.data.items||[]);setCategories((c.data||[]).filter(x=>x.listing_type==='services'));}catch(e){setError(e.response?.data?.detail||'Unable to load services and bookings.')}finally{setBusy(false)}}
  useEffect(()=>{if(!isSuper||tenantSlug)load()},[tenantSlug,user?.id]);
  const categoryOptions=useMemo(()=>categories,[categories]);
@@ -49,6 +64,21 @@ export default function ServicesWorkspace(){
  async function addCategory(name){try{await api.post('/marketplace/categories/import',{name,listing_type:'services',tenant_slug:isSuper?tenantSlug:undefined});const {data}=await api.get('/categories',{params:{listing_type:'services',tenant_slug:isSuper?tenantSlug:undefined}});setCategories((data||[]).filter(x=>x.listing_type==='services'));setNotice('Service category added to your tenant.')}catch(e){setError(e.response?.data?.detail||'Unable to add category.')}}
  return <div className="workspace-wrap">
   <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3"><div><h4 className="mb-1">Services & Bookings</h4><p className="text-muted mb-0">Publish services, manage appointments and receive booking requests.</p></div><button className="btn btn-outline-primary btn-sm" onClick={load} disabled={busy}><RefreshCw size={15}/> Refresh</button></div>
+  {isSuper&&<section className="panel-card mb-3">
+   <div className="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3"><div><h5 className="mb-1">All retailer services</h5><p className="text-muted small mb-0">Search services across retailers by business, email, mobile, category and creation date.</p></div><button type="button" className="btn btn-outline-primary btn-sm" onClick={()=>searchAllServices(1)} disabled={adminBusy}><RefreshCw size={14}/> Search</button></div>
+   <div className="row g-2">
+    <div className="col-md-4"><input className="form-control form-control-sm" placeholder="Service / business name" value={adminFilters.q} onChange={e=>setAdminFilters(v=>({...v,q:e.target.value}))}/></div>
+    <div className="col-md-4"><input className="form-control form-control-sm" placeholder="Retailer email" type="search" value={adminFilters.email} onChange={e=>setAdminFilters(v=>({...v,email:e.target.value}))}/></div>
+    <div className="col-md-4"><input className="form-control form-control-sm" placeholder="Retailer mobile" value={adminFilters.mobile} onChange={e=>setAdminFilters(v=>({...v,mobile:e.target.value}))}/></div>
+    <div className="col-md-3"><input className="form-control form-control-sm" placeholder="Service category" value={adminFilters.category} onChange={e=>setAdminFilters(v=>({...v,category:e.target.value}))}/></div>
+    <div className="col-md-3"><label className="small">Created from</label><input className="form-control form-control-sm" type="date" value={adminFilters.created_from} onChange={e=>setAdminFilters(v=>({...v,created_from:e.target.value?new Date(e.target.value+'T00:00:00+05:30').toISOString():''}))}/></div>
+    <div className="col-md-3"><label className="small">Created to</label><input className="form-control form-control-sm" type="date" value={adminFilters.created_to} onChange={e=>setAdminFilters(v=>({...v,created_to:e.target.value?new Date(e.target.value+'T23:59:59+05:30').toISOString():''}))}/></div>
+    <div className="col-md-3"><select className="form-select form-select-sm" value={adminFilters.status} onChange={e=>setAdminFilters(v=>({...v,status:e.target.value}))}><option value="">All statuses</option><option value="published">Published</option><option value="draft">Draft</option><option value="paused">Paused</option></select></div>
+   </div>
+   <div className="table-responsive mt-3"><table className="table table-sm align-middle"><thead><tr><th>Service</th><th>Retailer</th><th>Email</th><th>Mobile</th><th>Category</th><th>Created</th><th>Status</th></tr></thead><tbody>{adminResults.items.map(x=><tr key={x.service.id}><td><b>{x.service.name}</b></td><td>{x.tenant.name}</td><td>{x.owner.email}</td><td>{x.owner.mobile||'—'}</td><td>{x.category}</td><td>{x.created_at?new Date(x.created_at).toLocaleDateString('en-IN'):'—'}</td><td>{x.service.status}</td></tr>)}{!adminResults.items.length&&<tr><td colSpan="7" className="text-center text-muted py-3">{adminBusy?'Searching…':'No matching services. Run a search to view results.'}</td></tr>}</tbody></table></div>
+   <div className="d-flex justify-content-between align-items-center"><small className="text-muted">{adminResults.total} services · Page {adminResults.page} of {adminResults.pages}</small><div className="d-flex gap-2"><button className="btn btn-sm btn-outline-primary" disabled={adminPage<=1||adminBusy} onClick={()=>searchAllServices(adminPage-1)}><ChevronLeft size={14}/> Previous</button><button className="btn btn-sm btn-outline-primary" disabled={adminPage>=adminResults.pages||adminBusy} onClick={()=>searchAllServices(adminPage+1)}>Next <ChevronRight size={14}/></button></div></div>
+  </section>
+  <section className="panel-card mb-3"><h5>Customer contact-view allowance</h5><p className="small text-muted">Grant a customer additional free provider contacts without requiring the ₹49 unlock payment.</p><form className="row g-2 align-items-end" onSubmit={grantContactAccess}><div className="col-md-6"><label className="form-label small">Customer email</label><input className="form-control" type="email" required value={accessEmail} onChange={e=>setAccessEmail(e.target.value)} placeholder="customer@example.com"/></div><div className="col-md-3"><label className="form-label small">Free contacts</label><input className="form-control" type="number" min="3" max="500" value={accessLimit} onChange={e=>setAccessLimit(e.target.value)}/></div><div className="col-md-3"><button className="btn btn-primary w-100">Save allowance</button></div></form>{accessNotice&&<div className="small mt-2 text-success">{accessNotice}</div>}</section>}
   {isSuper&&<div className="panel-card mb-3"><label className="form-label">Retailer tenant</label><select className="form-select" value={tenantSlug} onChange={e=>setTenantSlug(e.target.value)}><option value="">Select tenant</option>{tenants.map(t=><option key={t.id} value={t.slug}>{t.name}</option>)}</select></div>}
   {notice&&<div className="alert alert-success py-2">{notice}<button type="button" className="btn-close float-end" aria-label="Close" onClick={()=>setNotice('')}/></div>}{error&&<div className="alert alert-danger py-2">{error}</div>}
   {savedPopup&&<div className="mm-modal-backdrop" role="presentation"><section className="mm-modal" role="dialog" aria-modal="true" aria-labelledby="service-saved-title"><div className="mm-modal-head"><div><span className="mm-modal-kicker">SERVICE MANAGEMENT</span><h5 id="service-saved-title">Service listing saved.</h5><p>Your service listing has been saved successfully.</p></div><button type="button" className="mm-modal-close" aria-label="Close" onClick={()=>setSavedPopup(false)}>×</button></div><div className="mm-modal-actions"><button type="button" className="btn btn-primary" onClick={()=>setSavedPopup(false)}>Close</button></div></section></div>}
