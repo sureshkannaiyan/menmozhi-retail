@@ -1373,7 +1373,7 @@ def update_order(order_id:str,data:dict,user:User=Depends(notification_access),d
  if not o or not order_is_in_scope(db,user,order_id):
   raise HTTPException(404,'Order not found')
  new=data.get('status')
- allowed={'processing','packed','ready_for_pickup','shipped','in_transit','delivered','collected','cancelled','returned'}
+ allowed={'confirmed','processing','packed','ready_for_pickup','shipped','in_transit','delivered','collected','cancelled','returned'}
  if new not in allowed: raise HTTPException(400,'Invalid order status')
  if new=='returned' and o.status not in ('delivered','collected','shipped','in_transit'):
   raise HTTPException(409,'Only shipped, delivered or collected orders can be marked returned')
