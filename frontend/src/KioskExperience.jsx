@@ -278,28 +278,31 @@ export default function KioskExperience({tenantSlug=null}){
   setCaptureTarget('front');
  }
 
- function addToCart(product=selected,quantity=1){
+ async function addToCart(product=selected,quantity=1){
   const variant=product?.id===selected?.id?selectedVariant:null;
-  if(!product||product.in_stock===false){setNotice('This product is currently out of stock.');return}
-  if(product.variants?.length&&!variant){setNotice('Please choose a product option before adding it to cart.');setProductDetailsOpen(true);return}
-  if(variant?.in_stock===false){setNotice('This product option is out of stock.');return}
+  if(!product||product.in_stock===false){setNotice('This product is currently out of stock.');return false}
+  if(product.variants?.length&&!variant){setNotice('Please choose a product option before adding it to cart.');setProductDetailsOpen(true);return false}
+  if(variant?.in_stock===false){setNotice('This product option is out of stock.');return false}
   const key=`${product.id}:${variant?.id||'base'}`;
   const line={key,id:product.id,variant_id:variant?.id||null,variant_name:variant?.name||'',name:product.name,sku:variant?.sku||product.sku,price:variant?.selling_price||product.selling_price,image:variant?.image_url||product.images?.[0]?.image_url||'',quantity};
-  const old=readLocalArray(kioskCartStorageKey);
-  const found=old.find(item=>item.key===key);
-  const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
-  localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
-  setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
-  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
-  setNotice(`${product.name} added to cart`);
+  try{
+   if(token)await api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug||undefined});
+   const old=readLocalArray(kioskCartStorageKey),found=old.find(item=>item.key===key);
+   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
+   localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
+   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
+   setNotice(`${product.name} added to cart`);
+   return true;
+  }catch(error){setNotice(error.response?.data?.detail||'Unable to add this product to your cart. Please try again.');return false}
  }
- function buyNow(){
+ async function buyNow(){
   if(!selected||!available)return;
   if(needsVariant){setProductDetailsOpen(true);setNotice('Choose a product option before buying.');return}
-  addToCart(selected,1);
-  window.setTimeout(()=>{window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')},80);
+  const added=await addToCart(selected,1);
+  if(added)window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'');
  }
- function toggleWishlist(product=selected){
+ 
+function toggleWishlist(product=selected){
   if(!product)return;
   const saved=wishlist.includes(product.id);
   const next=saved?wishlist.filter(id=>id!==product.id):[...wishlist,product.id];
@@ -426,7 +429,7 @@ export default function KioskExperience({tenantSlug=null}){
  return <main className="kiosk-shell mm-kiosk-v2" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
   <div className="kiosk-corner-actions" aria-label="Kiosk quick actions">
    {!token&&<button type="button" title="New visitor" aria-label="Start new visitor" onClick={startNewVisitor}><RefreshCw size={15}/></button>}
-   <button type="button" title="Back to product list" aria-label="Back to product list" onClick={()=>{stopCamera();window.location.href=tenantSlug?'/shop/'+encodeURIComponent(tenantSlug):'/shop'}}><ArrowLeft size={17}/></button>
+   <button type="button" title="Back to product list" aria-label="Back to product list" onClick={()=>{stopCamera();window.location.href=token?'/dashboard?section=Overview':tenantSlug?'/shop/'+encodeURIComponent(tenantSlug):'/shop'}}><ArrowLeft size={17}/></button>
    <button type="button" title="Camera settings" aria-label="Camera settings" onClick={()=>setSettingsOpen(true)}><Settings size={16}/></button>
    <button type="button" title="Go to home page" aria-label="Go to home page" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={17}/></button>
   </div>
@@ -505,7 +508,7 @@ export default function KioskExperience({tenantSlug=null}){
   </div>
 
   {selectProductPrompt&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Select your product to try"><section className="kiosk-select-product-dialog"><button type="button" className="kiosk-select-product-close" aria-label="Close" onClick={()=>setSelectProductPrompt(false)}><X size={18}/></button><span><ShoppingBag size={24}/></span><h2>Select your product to try</h2><p>Choose a catalogue product from the left, or switch to In-store capture to try a garment you are holding.</p><div><button type="button" onClick={()=>setSelectProductPrompt(false)}>Choose a product</button><button type="button" onClick={()=>{setSource('physical');setSelected(null);setSelectedVariant(null);setSelectProductPrompt(false);setTryonError('')}}><Camera size={15}/> In-store capture</button></div></section></div>}
-  {productDetailsOpen&&selected&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Product details"><section className="kiosk-details-dialog"><header><div><small>PRODUCT INFORMATION</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setProductDetailsOpen(false)} aria-label="Close details"><X size={20}/></button></header><div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={30}/>}</div><div><div className="kiosk-detail-price">{money(selectedVariant?.selling_price||selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p><dl><dt>SKU</dt><dd>{selectedVariant?.sku||selected.sku||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd></dl></div></div><footer><button type="button" className="kiosk-secondary-action" onClick={()=>setProductDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={()=>{addToCart();setProductDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer></section></div>}
+  {productDetailsOpen&&selected&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Product details"><section className="kiosk-details-dialog"><header><div><small>PRODUCT INFORMATION</small><h2>{selected.name}</h2></div><button type="button" onClick={()=>setProductDetailsOpen(false)} aria-label="Close details"><X size={20}/></button></header><div className="kiosk-details-body"><div className="kiosk-details-image">{image?<img src={image} alt={selected.name}/>:<ImageIcon size={30}/>}</div><div><div className="kiosk-detail-price">{money(selectedVariant?.selling_price||selected.selling_price,currency)}</div><p>{selected.description||'No product description available.'}</p><dl><dt>SKU</dt><dd>{selectedVariant?.sku||selected.sku||'—'}</dd><dt>Availability</dt><dd>{fmtStock(selected)}</dd></dl></div></div><footer><button type="button" className="kiosk-secondary-action" onClick={()=>setProductDetailsOpen(false)}>Close</button><button type="button" className="kiosk-cart-action" onClick={async()=>{if(await addToCart())setProductDetailsOpen(false)}} disabled={!available}>Add to Cart</button><button type="button" className="kiosk-buy-action" onClick={buyNow} disabled={!available}>Buy Now</button></footer></section></div>}
   {topupOpen&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Try-On credit top-up"><section className="kiosk-topup-dialog"><header><div><small>SECURE IMAGE CREDIT TOP-UP</small><h2>Add Try-On credits</h2></div><button type="button" onClick={()=>setTopupOpen(false)}><X size={19}/></button></header><div className="kiosk-topup-fields"><label>Input images<input type="number" min="1" max="500" value={topupInput} onChange={e=>{setTopupInput(e.target.value);setTopupQuote(null)}}/></label><label>Output images<input type="number" min="1" max="500" value={topupOutput} onChange={e=>{setTopupOutput(e.target.value);setTopupQuote(null)}}/></label></div><button type="button" className="kiosk-quote-button" onClick={quoteTopup} disabled={topupBusy}>{topupBusy?'Calculating…':'Calculate total'}</button>{topupQuote&&<div className="kiosk-topup-quote">{[['Input images',topupQuote.input_images],['Output images',topupQuote.output_images],['Subtotal','₹'+Number(topupQuote.subtotal).toFixed(2)],['GST','₹'+Number(topupQuote.gst_amount).toFixed(2)],['Total','₹'+Number(topupQuote.total_amount).toFixed(2)]].map(([label,value])=><div key={label}><span>{label}</span><b>{value}</b></div>)}</div>}{topupError&&<p className="kiosk-camera-error">{topupError}</p>}<footer><button type="button" onClick={()=>setTopupOpen(false)}>Cancel</button><button type="button" onClick={payTopup} disabled={!topupQuote||topupBusy}>Pay securely with Razorpay</button></footer></section></div>}
   {settingsOpen&&<div className="kiosk-details-backdrop" role="dialog" aria-modal="true" aria-label="Kiosk camera settings"><section className="kiosk-settings-dialog"><header><h2>Camera settings</h2><button type="button" onClick={()=>setSettingsOpen(false)}><X size={20}/></button></header><p>Choose the camera connected to this kiosk display.</p><select value={deviceId} onChange={e=>{setDeviceId(e.target.value);startCamera(e.target.value)}}><option value="">Default camera</option>{devices.map((device,index)=><option key={device.deviceId||index} value={device.deviceId}>{device.label||'Camera '+(index+1)}</option>)}</select><button className="kiosk-buy-action" type="button" onClick={()=>{startCamera(deviceId);setSettingsOpen(false)}}>Restart camera</button></section></div>}
  </main>;

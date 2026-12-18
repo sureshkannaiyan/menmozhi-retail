@@ -1,19 +1,20 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-import re, uuid, secrets, hashlib, hmac
+import re, uuid, secrets, hashlib, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import User, Tenant, Category
+from app.models import User, Tenant, Category, BusinessSetting
 from app.models.services import ServiceListing, ServiceBooking
 from app.models.service_reviews import ServiceReview
 from app.api.deps import current_user, optional_current_user, has_permission
 from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting, save_tenant_setting
 from app.core.storage import PRODUCT_UPLOADS
 from app.services.service_booking_notifications import notify_service_booking
+from app.services.payment_accounts import menmozhi_credentials
 
 router=APIRouter(prefix="/marketplace",tags=["marketplace"])
 
@@ -206,6 +207,135 @@ def service_out(row, db=None):
       "booking_enabled":row.booking_enabled,"vto_eligible":row.vto_eligible,"status":row.status,
       "share_path":f"/services/{row.tenant_id}/{row.slug}"}
 
+
+
+
+def _business_json(db, key):
+    row=db.scalar(select(BusinessSetting).where(BusinessSetting.key==key))
+    if not row:
+        row=BusinessSetting(key=key,value={});db.add(row);db.flush()
+    if not isinstance(row.value,dict): row.value={}
+    return row
+
+
+@router.get("/admin/services")
+def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=None,
+    category_id:str|None=None,created_from:datetime|None=None,created_to:datetime|None=None,
+    status:str|None=None,page:int=1,page_size:int=25,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    query=select(ServiceListing,Tenant,User,Category).join(Tenant,Tenant.id==ServiceListing.tenant_id).join(User,User.id==Tenant.owner_user_id).outerjoin(Category,Category.id==ServiceListing.category_id)
+    if q:
+        term=f"%{q.strip()}%"
+        query=query.where(or_(ServiceListing.name.ilike(term),ServiceListing.description.ilike(term),Tenant.display_name.ilike(term),Tenant.slug.ilike(term)))
+    if email: query=query.where(User.email.ilike(f"%{email.strip()}%"))
+    if mobile: query=query.where(User.phone.ilike(f"%{mobile.strip()}%"))
+    if category_id: query=query.where(ServiceListing.category_id==category_id)
+    if category: query=query.where(Category.name.ilike(f"%{category.strip()}%"))
+    if created_from: query=query.where(ServiceListing.created_at>=created_from)
+    if created_to: query=query.where(ServiceListing.created_at<=created_to)
+    if status: query=query.where(ServiceListing.status==status)
+    total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    rows=db.execute(query.order_by(ServiceListing.created_at.desc()).offset((max(1,page)-1)*min(100,max(1,page_size))).limit(min(100,max(1,page_size)))).all()
+    return {"items":[{"service":service_out(s,db),"tenant":{"id":t.id,"slug":t.slug,"name":t.display_name},"owner":{"name":u.full_name,"email":u.email,"mobile":u.phone},"category":cat.name if cat else "Uncategorised","created_at":s.created_at.isoformat() if s.created_at else None} for s,t,u,cat in rows],"total":total,"page":max(1,page),"page_size":min(100,max(1,page_size)),"pages":(total+min(100,max(1,page_size))-1)//min(100,max(1,page_size))}
+
+
+@router.put("/admin/service-contact-access/{customer_id}")
+def set_customer_contact_access(customer_id:str,data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    customer=db.get(User,customer_id)
+    if not customer or customer.role.code!="customer": raise HTTPException(404,"Customer account not found.")
+    allowance=max(0,min(500,int(data.get("free_contacts",3))))
+    row=_business_json(db,"service_contact_override:"+customer_id)
+    row.value={"free_contacts":allowance,"updated_by":user.id,"updated_at":datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    return {"customer_id":customer_id,"free_contacts":allowance}
+
+
+@router.put("/admin/service-contact-access")
+def set_customer_contact_access_by_email(data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    email=str(data.get("email") or "").strip().lower()
+    customer=db.scalar(select(User).where(func.lower(User.email)==email))
+    if not customer or customer.role.code!="customer": raise HTTPException(404,"Customer account not found.")
+    allowance=max(3,min(500,int(data.get("free_contacts",3))))
+    row=_business_json(db,"service_contact_override:"+customer.id)
+    row.value={"free_contacts":allowance,"updated_by":user.id,"updated_at":datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    return {"customer_email":customer.email,"free_contacts":allowance}
+
+
+@router.get("/storefront/services/{service_slug}/contact")
+def reveal_service_contact(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
+    tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
+    row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
+    if not row: raise HTTPException(404,"Service not found.")
+    profile=tenant_setting(db,tenant.id,"business_profile",{}) or {}
+    email=str(profile.get("email") or "")
+    phone=str(profile.get("phone") or row.contact_phone or "")
+    if user and user.role.code=="super_admin": return {"unlocked":True,"email":email,"phone":phone,"free_remaining":999}
+    if not user or user.role.code!="customer": return {"unlocked":False,"email_masked":_mask_email(email),"phone_masked":_mask_phone(phone),"free_remaining":0,"message":"Sign in as a customer to view provider contacts."}
+    category_key=str(row.category_id or "all")
+    access_key=f"service_contact_access:{user.id}:{category_key}"
+    access=_business_json(db,access_key)
+    state=access.value
+    viewed=list(state.get("viewed_tenants") or [])
+    override=_business_json(db,"service_contact_override:"+user.id).value
+    free_limit=max(3,int(override.get("free_contacts",3) or 3))
+    unlocked=bool(state.get("paid_unlocked"))
+    already=tenant.id in viewed
+    if not already and not unlocked and len(viewed)>=free_limit:
+        db.commit()
+        return {"unlocked":False,"email_masked":_mask_email(email),"phone_masked":_mask_phone(phone),"free_remaining":0,"payment_required":True,"price":49,"message":"You have used your free provider contacts for this service category."}
+    if not already and not unlocked:
+        viewed.append(tenant.id);state["viewed_tenants"]=viewed;access.value=state
+    db.commit()
+    return {"unlocked":True,"email":email,"phone":phone,"free_remaining":max(0,free_limit-len(viewed)),"paid_unlocked":unlocked}
+
+
+def _mask_email(value):
+    if "@" not in value:return "Hidden"
+    name,domain=value.split("@",1)
+    return (name[:1]+"***@" + domain) if name else "***@"+domain
+
+
+def _mask_phone(value):
+    digits="".join(ch for ch in value if ch.isdigit())
+    return ("+" if value.strip().startswith("+") else "")+"••••••"+digits[-4:] if digits else "Hidden"
+
+
+@router.post("/service-contacts/unlock/order")
+def create_service_contact_unlock(data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="customer": raise HTTPException(403,"Customer account required.")
+    category_id=str(data.get("category_id") or "all")
+    credentials=menmozhi_credentials(db)
+    response=requests.post(credentials["api_base_url"]+"/v1/orders",auth=(credentials["key_id"],credentials["key_secret"]),json={"amount":4900,"currency":"INR","receipt":"svc-"+uuid.uuid4().hex[:18],"notes":{"user_id":user.id,"category_id":category_id,"purpose":"service_contact_unlock"}},timeout=20)
+    if response.status_code>=400: raise HTTPException(502,"Unable to create contact unlock payment order.")
+    order=response.json()
+    row=_business_json(db,"service_contact_payment:"+order["id"])
+    row.value={"user_id":user.id,"category_id":category_id,"amount":4900,"status":"created"}
+    db.commit()
+    return {"order_id":order["id"],"amount":4900,"currency":"INR","key_id":credentials["key_id"]}
+
+
+@router.post("/service-contacts/unlock/verify")
+def verify_service_contact_unlock(data:dict,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    order_id=str(data.get("razorpay_order_id") or "")
+    payment_id=str(data.get("razorpay_payment_id") or "")
+    signature=str(data.get("razorpay_signature") or "")
+    row=_business_json(db,"service_contact_payment:"+order_id)
+    if row.value.get("user_id")!=user.id or row.value.get("status")=="paid": raise HTTPException(404,"Payment order not found.")
+    credentials=menmozhi_credentials(db)
+    expected=hmac.new(credentials["key_secret"].encode(),f"{order_id}|{payment_id}".encode(),hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected,signature): raise HTTPException(400,"Payment signature verification failed.")
+    check=requests.get(credentials["api_base_url"]+"/v1/payments/"+payment_id,auth=(credentials["key_id"],credentials["key_secret"]),timeout=20)
+    if check.status_code>=400 or check.json().get("order_id")!=order_id or check.json().get("status")!="captured" or int(check.json().get("amount",0))!=4900:
+        raise HTTPException(400,"Payment is not captured or does not match the contact unlock amount.")
+    row.value={**row.value,"status":"paid","payment_id":payment_id}
+    access=_business_json(db,f"service_contact_access:{user.id}:{row.value.get('category_id') or 'all'}")
+    access.value={**access.value,"paid_unlocked":True,"paid_at":datetime.now(timezone.utc).isoformat()}
+    db.commit()
+    return {"success":True,"message":"Provider contacts unlocked for this service category."}
+
 @router.post("/services/images/upload")
 async def upload_service_image(file: UploadFile = File(...), user: User = Depends(current_user), db: Session = Depends(get_db)):
     """Optimise and store a service gallery image for an authorised service manager."""
@@ -315,6 +445,27 @@ def manage_services(tenant_slug:str|None=None,user:User=Depends(current_user),db
     rows=db.scalars(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id).order_by(ServiceListing.created_at.desc())).all()
     return {"items":[service_out(x,db) for x in rows],"total":len(rows),"tenant":{"id":tenant.id,"slug":tenant.slug,"name":tenant.display_name}}
 
+@router.get("/admin/services")
+def admin_search_services(q:str|None=None,email:str|None=None,mobile:str|None=None,category_id:str|None=None,category:str|None=None,
+    created_from:datetime|None=None,created_to:datetime|None=None,status:str|None=None,
+    page:int=1,page_size:int=25,user:User=Depends(current_user),db:Session=Depends(get_db)):
+    if user.role.code!="super_admin": raise HTTPException(403,"Super Admin access required.")
+    query=select(ServiceListing,Tenant,User,Category).join(Tenant,Tenant.id==ServiceListing.tenant_id).join(User,User.id==Tenant.owner_user_id).outerjoin(Category,Category.id==ServiceListing.category_id)
+    if q:
+        term=f"%{q.strip()}%"
+        query=query.where(or_(ServiceListing.name.ilike(term),ServiceListing.description.ilike(term),Tenant.display_name.ilike(term),Tenant.slug.ilike(term)))
+    if email: query=query.where(User.email.ilike(f"%{email.strip()}%"))
+    if mobile: query=query.where(User.phone.ilike(f"%{mobile.strip()}%"))
+    if category_id: query=query.where(ServiceListing.category_id==category_id)
+    if created_from: query=query.where(ServiceListing.created_at>=created_from)
+    if created_to: query=query.where(ServiceListing.created_at<=created_to)
+    if status: query=query.where(ServiceListing.status==status)
+    total=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    size=min(100,max(1,page_size));page=max(1,page)
+    rows=db.execute(query.order_by(ServiceListing.created_at.desc()).offset((page-1)*size).limit(size)).all()
+    return {"items":[{"service":service_out(s,db),"tenant":{"id":t.id,"slug":t.slug,"name":t.display_name},"owner":{"name":u.full_name,"email":u.email,"mobile":u.phone},"category":cat.name if cat else "Uncategorised","created_at":s.created_at.isoformat() if s.created_at else None} for s,t,u,cat in rows],"total":total,"page":page,"page_size":size,"pages":(total+size-1)//size}
+
+
 @router.post("/services")
 def create_service(data:ServiceIn,request:Request,user:User=Depends(current_user),db:Session=Depends(get_db),tenant_slug:str|None=None,retailer_email:str|None=None):
     if not can_manage(db,user): raise HTTPException(403,"Service management permission required.")
@@ -354,7 +505,22 @@ def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,ca
     if category_id: query=query.where(ServiceListing.category_id==category_id)
     if q: query=query.where(ServiceListing.name.ilike(f"%{q.strip()}%"))
     rows=db.scalars(query.order_by(ServiceListing.created_at.desc())).all()
-    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x,db) for x in rows]}
+    profile=tenant_setting(db,tenant.id,"business_profile",{}) or {}
+    branding=tenant_setting(db,tenant.id,"business_branding",{}) or {}
+    profile=profile if isinstance(profile,dict) else {}
+    branding=branding if isinstance(branding,dict) else {}
+    return {"tenant":{"slug":tenant.slug,"name":profile.get("display_name") or tenant.display_name,
+        "legal_name":profile.get("legal_name") or "","tagline":profile.get("tagline") or "",
+        "description":profile.get("description") or profile.get("about") or "",
+        "email_masked":_mask_email(str(profile.get("email") or "")),
+        "phone_masked":_mask_phone(str(profile.get("phone") or "")),
+        "website":profile.get("website") or "","logo_url":branding.get("logo_url"),
+        "cover_image_url":branding.get("cover_image_url") or profile.get("cover_image_url"),
+        "address":profile.get("address") or profile.get("address_line1") or "",
+        "city":profile.get("city") or "","state":profile.get("state") or "",
+        "pincode":profile.get("pincode") or profile.get("postal_code") or "",
+        "country":profile.get("country") or "India"},
+        "items":[{k:v for k,v in service_out(x,db).items() if k!="contact_phone"} for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
 def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
@@ -362,6 +528,7 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")
     result = service_out(row, db)
+    result.pop("contact_phone", None)
     profile = tenant_setting(db, tenant.id, "business_profile", {})
     branding = tenant_setting(db, tenant.id, "business_branding", {})
     profile = profile if isinstance(profile, dict) else {}
@@ -370,13 +537,24 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
         "tenant_slug": tenant.slug, "display_name": profile.get("display_name") or tenant.display_name,
         "legal_name": profile.get("legal_name") or "", "tagline": profile.get("tagline") or "",
         "description": profile.get("description") or profile.get("about") or "",
-        "email": profile.get("email") or "", "phone": profile.get("phone") or row.contact_phone or "",
+        "email_masked": _mask_email(str(profile.get("email") or "")),
+        "phone_masked": _mask_phone(str(profile.get("phone") or row.contact_phone or "")),
         "website": profile.get("website") or "", "logo_url": branding.get("logo_url"),
         "cover_image_url": branding.get("cover_image_url") or profile.get("cover_image_url"),
         "address": profile.get("address") or profile.get("address_line1") or "",
         "city": profile.get("city") or "", "state": profile.get("state") or "",
         "pincode": profile.get("pincode") or profile.get("postal_code") or "",
+        "country": profile.get("country") or "India",
+        "business_hours": profile.get("business_hours") or profile.get("working_hours") or {},
+        "business_type": profile.get("business_type") or "",
+        "products_offered": [],
+        "services_offered": [],
     }
+    from app.models.catalog import Product
+    product_names=db.scalars(select(Product.name).where(Product.tenant_id==tenant.id,Product.is_archived.is_(False),Product.is_published.is_(True),Product.status=="approved").order_by(Product.name).limit(12)).all()
+    service_names=db.scalars(select(ServiceListing.name).where(ServiceListing.tenant_id==tenant.id,ServiceListing.status=="published").order_by(ServiceListing.name).limit(20)).all()
+    result["provider"]["products_offered"]=product_names
+    result["provider"]["services_offered"]=service_names
     return result
 
 @router.post("/storefront/services/{service_id}/book")
