@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {api} from './store/auth';
+import {api,useAuth} from './store/auth';
 import {Activity,CalendarDays,Monitor,RefreshCw,Smartphone,Tablet,Tv,MonitorPlay} from 'lucide-react';
 
 const DEVICES=[
@@ -19,6 +19,8 @@ const durationText=value=>{
 const deviceIcon=type=>type==='mobile'?Smartphone:type==='tablet'?Tablet:type==='smart_tv'?Tv:type==='kiosk'?MonitorPlay:Monitor;
 
 export default function VisitorsTrendWorkspace(){
+ const currentUser=useAuth(s=>s.user);
+ const [listingData,setListingData]=useState(null),[listingLoading,setListingLoading]=useState(false),[listingError,setListingError]=useState('');
  const [data,setData]=useState(null);
  const [start,setStart]=useState(new Date(Date.now()-29*86400000).toISOString().slice(0,10));
  const [end,setEnd]=useState(new Date().toISOString().slice(0,10));
@@ -36,7 +38,15 @@ export default function VisitorsTrendWorkspace(){
   }catch(e){setError(e.response?.data?.detail||'Unable to load visitor analytics.');}
   finally{setLoading(false);}
  }
+ async function loadListingAnalytics(){
+  if(!currentUser||currentUser.role==='super_admin')return;
+  setListingLoading(true);setListingError('');
+  try{const {data:response}=await api.get('/marketplace/provider/listing-analytics',{params:{start_date:start,end_date:end}});setListingData(response)}
+  catch(e){setListingError(e.response?.data?.detail||'Unable to load product and service listing views.')}
+  finally{setListingLoading(false)}
+ }
  useEffect(()=>{load(1)},[start,end,device]);
+ useEffect(()=>{loadListingAnalytics()},[start,end,currentUser?.id,currentUser?.role]);
 
  const max=Math.max(1,...(data?.trend||[]).map(x=>x.sessions));
  const devices=data?.device_breakdown||[];
@@ -51,6 +61,17 @@ export default function VisitorsTrendWorkspace(){
   <div className="row g-3 mb-3">
    {[['Total sessions',data?.total_sessions??'—','Logins in selected period'],['Active sessions',data?.active_sessions??'—','Seen in the last five minutes'],['Devices recorded',devices.length,'Device categories with sessions']].map(([label,value,sub])=><div className="col-md-4" key={label}><div className="metric-card"><div className="metric-title">{label}</div><div className="metric-value">{value}</div><div className="metric-sub">{sub}</div></div></div>)}
   </div>
+  {currentUser?.role!=='super_admin'&&<section className="panel-card visitors-sessions-card mb-3">
+   <div className="visitors-panel-heading"><div><h5>Product & service listing visitors</h5><p>Unique visitors are counted once per listing within the 24-hour deduplication window.</p></div><button type="button" className="btn btn-sm btn-outline-primary" onClick={loadListingAnalytics} disabled={listingLoading}><RefreshCw size={14} className={listingLoading?'spin':''}/> Refresh</button></div>
+   {listingError&&<div className="alert alert-danger py-2">{listingError}</div>}
+   <div className="row g-3 mb-3">
+    {[['Listing views',listingData?.total_views??'—'],['Unique visitors',listingData?.unique_visitors??'—'],['Product listings',listingData?.product_listings??'—'],['Service listings',listingData?.service_listings??'—']].map(([label,value])=><div className="col-6 col-lg-3" key={label}><div className="metric-card"><div className="metric-title">{label}</div><div className="metric-value">{value}</div></div></div>)}
+   </div>
+   <div className="table-responsive"><table className="table align-middle"><thead><tr><th>Listing</th><th>Type</th><th>Total views</th><th>Unique visitors</th></tr></thead><tbody>
+    {(listingData?.listings||[]).map(item=><tr key={item.listing_type+':'+item.listing_id}><td><b>{item.listing_name}</b></td><td>{item.listing_type==='product'?'Product':'Service'}</td><td>{item.views}</td><td><b>{item.unique_visitors}</b></td></tr>)}
+    {!listingData?.listings?.length&&<tr><td colSpan="4" className="text-center text-muted py-4">{listingLoading?'Loading listing analytics…':'No listing views recorded for this period yet.'}</td></tr>}
+   </tbody></table></div>
+  </section>}
   <div className="row g-3 mb-3">
    <div className="col-lg-8"><div className="panel-card visitors-chart-card"><div className="visitors-panel-heading"><div><h5>Daily visitor trend</h5><p>Successful logins grouped by login date</p></div><CalendarDays size={19}/></div>
     <div className="visitors-bars">{(data?.trend||[]).map(point=><div className="visitors-bar-column" key={point.date} title={`${point.date}: ${point.sessions} logins`}><b>{point.sessions}</b><i style={{height:`${Math.max(4,(point.sessions/max)*100)}%`}}/><small>{new Date(point.date+'T00:00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short'})}</small></div>)}{!data?.trend?.length&&<div className="visitors-empty">No login activity for this date range.</div>}</div>
