@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user
 from app.core.database import get_db
 from app.models import (
-    AuditLog, Tenant, User, BusinessSetting, RetailerSubscriptionPlan, RetailerSubscription,
+    AuditLog, Tenant, TenantSetting, User, BusinessSetting, RetailerSubscriptionPlan, RetailerSubscription,
     RetailerSubscriptionInvoice, WebhookEvent,
 )
 from app.services.payment_accounts import menmozhi_credentials
@@ -82,7 +82,22 @@ def _quote(plan, period):
 def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = _plans(db)
     db.commit()
-    return {"items": [_plan_out(p) for p in rows if p.is_active]}
+    items = [_plan_out(p) for p in rows if p.is_active]
+    if user.role.code == "admin":
+        tenant = tenant_for_user(db, user)
+        pricing_row = db.scalar(select(TenantSetting).where(
+            TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+        overrides = pricing_row.value if pricing_row and isinstance(pricing_row.value, dict) else {}
+        for item in items:
+            for period in ("monthly", "yearly"):
+                key = f"{item['code']}_{period}_price"
+                if key in overrides:
+                    item[f"{period}_price"] = overrides[key]
+                    if period == "yearly":
+                        item["yearly_discount_percent"] = "0"
+            if "gst_rate" in overrides:
+                item["gst_rate"] = overrides["gst_rate"]
+    return {"items": items}
 
 
 @router.get("/admin/plans")
@@ -136,6 +151,58 @@ def update_plan(code: str, data: dict, request: Request,
     return _plan_out(plan)
 
 
+@router.get("/admin/tenants/{tenant_id}/pricing")
+def get_tenant_subscription_pricing(tenant_id: str, user: User = Depends(current_user),
+                                    db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.deleted_at:
+        raise HTTPException(404, "Retailer tenant not found.")
+    row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    return {"tenant_id": tenant.id, "overrides": row.value if row and isinstance(row.value, dict) else {}}
+
+
+@router.put("/admin/tenants/{tenant_id}/pricing")
+def update_tenant_subscription_pricing(tenant_id: str, data: dict, request: Request,
+                                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.deleted_at:
+        raise HTTPException(404, "Retailer tenant not found.")
+    allowed = {"silver_monthly_price", "silver_yearly_price", "gold_monthly_price",
+               "gold_yearly_price", "gst_rate"}
+    if set(data) - allowed:
+        raise HTTPException(400, "Unsupported retailer pricing field.")
+    clean = {}
+    try:
+        for key, value in data.items():
+            if value in (None, ""):
+                continue
+            amount = Decimal(str(value))
+            maximum = Decimal("100") if key == "gst_rate" else Decimal("10000000")
+            if not amount.is_finite() or amount < 0 or amount > maximum:
+                raise ValueError()
+            clean[key] = str(_money(amount))
+    except (ValueError, ArithmeticError):
+        raise HTTPException(400, "Enter valid non-negative retailer-specific prices and GST.")
+    row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    before = row.value if row and isinstance(row.value, dict) else {}
+    if row is None:
+        row = TenantSetting(tenant_id=tenant.id, key="retailer_subscription_pricing", value={})
+        db.add(row)
+    row.value = clean
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.retailer_pricing_updated",
+                    resource_type="tenant", resource_id=tenant.id,
+                    before_data=before, after_data=clean,
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"tenant_id": tenant.id, "overrides": clean}
+
+
 @router.get("/current")
 def current_subscription(tenant_slug: str | None = None,
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -183,11 +250,47 @@ def start_subscription(data: dict, request: Request,
     existing = db.scalar(select(RetailerSubscription).where(
         RetailerSubscription.tenant_id == tenant.id,
         RetailerSubscription.status.in_(("created", "authenticated", "active", "pending"))
-    ).with_for_update())
-    if existing:
-        raise HTTPException(409, "This retailer already has a pending or active subscription.")
-    quote = _quote(plan, period)
+    ).order_by(RetailerSubscription.created_at.desc()).with_for_update())
     gateway = menmozhi_credentials(db)
+    if existing:
+        # Plan changes replace the prior Razorpay subscription. Cancel at the gateway
+        # immediately before creating the replacement so two plans cannot bill together.
+        if existing.razorpay_subscription_id:
+            try:
+                cancel_response = requests.post(
+                    f"{gateway['api_base_url']}/v1/subscriptions/{existing.razorpay_subscription_id}/cancel",
+                    auth=(gateway["key_id"], gateway["key_secret"]),
+                    json={"cancel_at_cycle_end": 0},
+                    timeout=20,
+                )
+                cancel_response.raise_for_status()
+            except requests.RequestException:
+                db.rollback()
+                raise HTTPException(502, "The existing Razorpay subscription could not be cancelled. No plan change was made.")
+        existing.status = "cancelled"
+        existing.cancelled_at = datetime.now(timezone.utc)
+        db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.replaced",
+                        resource_type="retailer_subscription", resource_id=existing.id,
+                        after_data={"tenant_id": tenant.id, "previous_plan": existing.plan_code,
+                                    "replacement_plan": code},
+                        ip_address=request.client.host if request.client else None))
+        db.flush()
+        # Persist the gateway cancellation before creating the replacement. If the
+        # replacement creation fails, the old record must not appear billable locally.
+        db.commit()
+    quote = _quote(plan, period)
+    pricing_row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    overrides = pricing_row.value if pricing_row and isinstance(pricing_row.value, dict) else {}
+    price_key = f"{code}_{period}_price"
+    if price_key in overrides or "gst_rate" in overrides:
+        base = _money(overrides.get(price_key, quote["base"]))
+        discount = quote["discount"] if price_key not in overrides else Decimal("0")
+        taxable = base - discount
+        gst_rate = Decimal(str(overrides.get("gst_rate", quote["gst_rate"])))
+        gst = _money(taxable * gst_rate / Decimal("100"))
+        quote = {"base": base, "discount": discount, "gst_rate": gst_rate,
+                 "gst": gst, "total": taxable + gst}
     owner = db.get(User, tenant.owner_user_id)
     if not owner:
         raise HTTPException(409, "Retailer owner account was not found.")
@@ -239,6 +342,123 @@ def start_subscription(data: dict, request: Request,
             "billing_period": period, "base_amount": str(quote["base"]),
             "discount_amount": str(quote["discount"]), "gst_amount": str(quote["gst"]),
             "total_amount": str(quote["total"]), "currency": "INR"}
+
+
+def _cancel_subscription_gateway(row, gateway):
+    if not row.razorpay_subscription_id:
+        return
+    response = requests.post(
+        f"{gateway['api_base_url']}/v1/subscriptions/{row.razorpay_subscription_id}/cancel",
+        auth=(gateway["key_id"], gateway["key_secret"]),
+        json={"cancel_at_cycle_end": 0},
+        timeout=20,
+    )
+    response.raise_for_status()
+
+
+@router.get("/admin/subscriptions")
+def admin_subscriptions(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+
+    # Return every active retailer tenant, including retailers who have never
+    # subscribed or whose previous subscription has ended.
+    tenants = db.scalars(
+        select(Tenant).where(Tenant.deleted_at.is_(None)).order_by(Tenant.display_name)
+    ).all()
+    rows = db.execute(
+        select(RetailerSubscription, Tenant)
+        .join(Tenant, Tenant.id == RetailerSubscription.tenant_id)
+        .where(Tenant.deleted_at.is_(None))
+        .order_by(RetailerSubscription.created_at.desc())
+    ).all()
+    latest = {}
+    for row, tenant in rows:
+        latest.setdefault(tenant.id, row)
+
+    now = datetime.now(timezone.utc)
+    items = []
+    for tenant in tenants:
+        row = latest.get(tenant.id)
+        status = str(row.status or "").lower() if row else "not_subscribed"
+        end_at = (row.current_end_at or row.next_charge_at) if row else None
+        subscribed = bool(row and status == "active" and (not end_at or end_at.replace(tzinfo=end_at.tzinfo or timezone.utc) > now))
+        items.append({
+            "id": row.id if row else None,
+            "tenant_id": tenant.id,
+            "tenant_name": tenant.display_name,
+            "tenant_slug": tenant.slug,
+            "subscription_status": "active" if subscribed else ("not_subscribed" if not row or status in ("cancelled", "completed", "expired", "halted") else status),
+            "status": status,
+            "is_subscribed": subscribed,
+            "plan_code": row.plan_code if row else None,
+            "billing_period": row.billing_period if row else None,
+            "base_amount": str(row.base_amount) if row else None,
+            "discount_amount": str(row.discount_amount) if row else None,
+            "gst_amount": str(row.gst_amount) if row else None,
+            "total_amount": str(row.total_amount) if row else None,
+            "subscription_date": row.activated_at or row.created_at if row else None,
+            "created_at": row.created_at if row else None,
+            "renewal_date": end_at if row else None,
+            "next_charge_at": row.next_charge_at if row else None,
+            "cancelled_at": row.cancelled_at if row else None,
+        })
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/admin/subscriptions/{subscription_id}/cancel")
+def admin_cancel_subscription(subscription_id: str, request: Request,
+                              user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    row = db.scalar(select(RetailerSubscription).where(
+        RetailerSubscription.id == subscription_id
+    ).with_for_update())
+    if not row:
+        raise HTTPException(404, "Subscription not found.")
+    if row.status not in ("created", "authenticated", "active", "pending"):
+        raise HTTPException(409, "This subscription is already closed.")
+    gateway = menmozhi_credentials(db)
+    try:
+        _cancel_subscription_gateway(row, gateway)
+    except requests.RequestException:
+        db.rollback()
+        raise HTTPException(502, "Razorpay could not cancel this subscription. The local record was not changed.")
+    row.status = "cancelled"
+    row.cancelled_at = datetime.now(timezone.utc)
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.admin_cancelled",
+                    resource_type="retailer_subscription", resource_id=row.id,
+                    after_data={"tenant_id": row.tenant_id, "plan_code": row.plan_code},
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"cancelled": True, "subscription_id": row.id, "status": row.status}
+
+
+@router.post("/admin/subscriptions/cancel-all")
+def admin_cancel_all_subscriptions(request: Request,
+                                   user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    rows = db.scalars(select(RetailerSubscription).where(
+        RetailerSubscription.status.in_(("created", "authenticated", "active", "pending"))
+    ).order_by(RetailerSubscription.created_at.desc()).with_for_update()).all()
+    gateway = menmozhi_credentials(db)
+    cancelled, failed = [], []
+    for row in rows:
+        try:
+            _cancel_subscription_gateway(row, gateway)
+            row.status = "cancelled"
+            row.cancelled_at = datetime.now(timezone.utc)
+            db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.admin_cancelled_all",
+                            resource_type="retailer_subscription", resource_id=row.id,
+                            after_data={"tenant_id": row.tenant_id, "plan_code": row.plan_code},
+                            ip_address=request.client.host if request.client else None))
+            cancelled.append(row.id)
+        except requests.RequestException:
+            failed.append(row.id)
+    db.commit()
+    return {"cancelled_count": len(cancelled), "failed_count": len(failed),
+            "cancelled_subscription_ids": cancelled, "failed_subscription_ids": failed}
 
 
 @router.get("/admin/unpaid")

@@ -8,7 +8,7 @@ from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Branch, UserBranchAccess, AuditLog, Tenant
+from app.models import User, Branch, UserBranchAccess, AuditLog, Tenant, RetailerSubscription
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
 from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
@@ -18,9 +18,37 @@ from app.services.vto_eligibility import vto_category_allowed
 
 router=APIRouter()
 
+def validate_product_delivery_fee(attributes):
+    attributes = dict(attributes or {})
+    try:
+        fee = Decimal(str(attributes.get('delivery_fee', 0) or 0))
+    except Exception:
+        raise HTTPException(400, 'Product delivery fee must be a valid amount.')
+    if not fee.is_finite() or fee < 0 or fee > Decimal('10000000'):
+        raise HTTPException(400, 'Product delivery fee must be between ₹0 and ₹1,00,00,000.')
+    attributes['delivery_fee'] = str(fee.quantize(Decimal('0.01')))
+    return attributes
+
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
         raise HTTPException(403, f'Missing permission: {permission}')
+
+def require_product_subscription(db, tenant):
+    """Retailers need an active plan unless Super Admin granted a product exemption."""
+    if tenant is None:
+        return
+    if tenant.products_subscription_exempt:
+        return
+    active = db.scalar(select(RetailerSubscription.id).where(
+        RetailerSubscription.tenant_id == tenant.id,
+        RetailerSubscription.status == "active",
+    ).limit(1))
+    if not active:
+        raise HTTPException(
+            403,
+            "An active retailer subscription is required to add products. Please subscribe or contact Menmozhi Super Admin."
+        )
+
 
 def require_retailer_tryon_activation(user, db, tenant_id=None):
     if user.role.code == "super_admin":
@@ -141,9 +169,10 @@ def product_dict(p, db):
     imgs=db.scalars(select(ProductImage).where(ProductImage.product_id==p.id).order_by(ProductImage.sort_order)).all()
     variants=db.scalars(select(ProductVariant).where(ProductVariant.product_id==p.id,ProductVariant.is_active.is_(True))).all()
     category=db.get(Category,p.category_id) if p.category_id else None
+    retailer_tenant=db.get(Tenant,p.tenant_id) if p.tenant_id else None
     stock_total=int(db.scalar(select(func.coalesce(func.sum(Inventory.quantity),0)).where(Inventory.product_id==p.id)) or 0)
     stock_reserved=int(db.scalar(select(func.coalesce(func.sum(Inventory.reserved_quantity),0)).where(Inventory.product_id==p.id)) or 0)
-    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':bool(p.vto_eligible and vto_category_allowed(category)),'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
+    return {'id':p.id,'sku':p.sku,'barcode':p.barcode,'name':p.name,'category_id':p.category_id,'category_name':category.name if category else None,'retailer_name':retailer_tenant.display_name if retailer_tenant else 'Platform catalogue','retailer_slug':retailer_tenant.slug if retailer_tenant else None,'brand':p.brand,'description':p.description,'attributes':p.attributes or {},'delivery_fee':str((p.attributes or {}).get('delivery_fee',0) or 0),'purchase_price':str(p.purchase_price) if p.purchase_price is not None else None,'selling_price':str(p.selling_price),'discount_price':str(p.discount_price) if p.discount_price is not None else None,'currency':p.currency,'hsn_sac':p.hsn_sac,'tax_rate':str(p.tax_rate),'vto_eligible':bool(p.vto_eligible and vto_category_allowed(category)),'cod_enabled':bool(p.cod_enabled),'retailer_id':p.retailer_id,'approved_once':p.status=='approved' or db.scalar(select(func.count(ProductApproval.id)).where(ProductApproval.product_id==p.id,ProductApproval.decision=='approve'))>0,'low_stock_threshold':p.low_stock_threshold,'stock_total':stock_total,'stock_reserved':stock_reserved,'available_stock':max(0,stock_total-stock_reserved),'status':p.status,'is_published':p.is_published,'images':[{'id':i.id,'image_url':i.image_url,'alt_text':i.alt_text,'is_primary':i.is_primary,'sort_order':i.sort_order} for i in imgs],'variants':[{'id':v.id,'sku':v.sku,'barcode':v.barcode,'name':v.name,'attributes':v.attributes or {},'selling_price':str(v.selling_price) if v.selling_price is not None else None,'image_url':v.image_url} for v in variants],'created_at':p.created_at}
 
 @router.get('/categories')
 def categories(include_inactive:bool=False,listing_type:str='products',tenant_slug:str|None=None,user:User=Depends(current_user),db:Session=Depends(get_db)):
@@ -320,6 +349,8 @@ def create_product(data:ProductIn,request:Request,retailer_email:str|None=None,u
         if not owner or not tenant: raise HTTPException(404,"No retailer tenant was found for that email address.")
         if tenant.status!="active" or not tenant.account_enabled or tenant.deleted_at: raise HTTPException(409,"This retailer account is not active.")
     tenant_id=tenant.id if tenant else None
+    if user.role.code != "super_admin":
+        require_product_subscription(db, tenant)
     validate_unique_sku(db,sku,tenant_id=tenant_id)
     validate_unique_barcode(db,barcode,tenant_id=tenant_id)
     if data.category_id:
@@ -337,6 +368,7 @@ def create_product(data:ProductIn,request:Request,retailer_email:str|None=None,u
             branch=db.get(Branch,data.branch_id)
             if not branch or branch.tenant_id!=tenant.id: raise HTTPException(400,'Opening stock branch must belong to the selected retailer.')
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['attributes'] = validate_product_delivery_fee(values.get('attributes'))
     if data.category_id:
         selected_category=db.get(Category,data.category_id)
         if not selected_category or selected_category.listing_type != 'products':
@@ -408,6 +440,7 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['attributes'] = validate_product_delivery_fee(values.get('attributes'))
     values['sku']=sku; values['barcode']=barcode
     for k,v in values.items(): setattr(p,k,v)
     if data.initial_stock>0:

@@ -3482,3 +3482,143 @@ body { overflow-x: hidden; }
 
 /* Compact Virtual Try-On camera controls and captured-photo workflow */
 .tryon-measurements-overlay{position:absolute!important;right:12px!important;bottom:12px!important;top:auto!important;z-index:8;width:36px;height:36px;border:1px solid #ffffffbb;border-radius:50%;display:grid;place-items:center;background:#073b67e8;color:#fff;box-shadow:0 3px 12px #092d4d55;padding:0}.tryon-captured-preview-wrap{position:absolute;inset:0;overflow:hidden;background:#10283e}.tryon-captured-preview{width:100%;height:100%;object-fit:contain}.tryon-captured-actions{position:absolute;right:12px;bottom:12px;display:flex;gap:8px;z-index:7}.tryon-captured-actions button{width:40px;height:40px;border:1px solid #ffffffc9;border-radius:12px;background:#073b67e8;color:#fff;display:grid;place-items:center;box-shadow:0 3px 12px #092d4d55}.tryon-captured-actions button:disabled{opacity:.45}.tryon-capture-list{display:grid;gap:8px}.tryon-capture-item{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:nowrap;padding:8px;border-radius:12px}.tryon-capture-meta{flex:1;min-width:0}.tryon-capture-meta b,.tryon-capture-meta span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tryon-capture-icon-btn,.tryon-upload-icon-btn{flex:0 0 38px!important;width:38px!important;height:38px!important;min-width:38px!important;padding:0!important;display:grid!important;place-items:center!important;border-radius:10px!important}.tryon-output-mode{display:flex!important;flex-wrap:nowrap!important;gap:8px!important}.tryon-output-mode button{flex:1 1 0!important;min-width:0!important;min-height:38px!important;padding:6px 10px!important;display:flex!important;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-size:13px!important}.tryon-inline-camera-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap}.tryon-back-live-btn{white-space:nowrap!important;padding:7px 10px!important;font-size:12px!important}.tryon-pro .tryon-inline-camera-stage{width:100%!important;max-width:100%!important}.tryon-pro .tryon-inline-camera-stage.has-saved-size{width:min(100%,var(--tryon-camera-width,100%))!important}@media(max-width:767px){.tryon-pro-grid{grid-template-columns:minmax(0,1fr)!important}.tryon-pro .tryon-inline-camera-stage{min-height:clamp(230px,48vw,390px)!important;aspect-ratio:4/3!important}.tryon-capture-item{gap:6px;padding:6px}.tryon-capture-thumb{width:42px!important;height:42px!important;flex:0 0 42px!important}.tryon-capture-meta{font-size:12px}.tryon-capture-icon-btn,.tryon-upload-icon-btn{width:34px!important;height:34px!important;min-width:34px!important;flex-basis:34px!important}.tryon-output-mode button{font-size:12px!important}.tryon-inline-camera-actions{font-size:12px}.tryon-back-live-btn{padding:6px 8px!important}}
+
+
+/* Virtual Try-On catalogue: fixed card geometry and independent scrolling. */
+.tryon-product-strip{align-items:stretch;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-gutter:stable;min-height:132px}
+.tryon-product-tile{height:122px;min-height:122px;flex-basis:118px;flex-shrink:0}
+.tryon-product-select{height:100%;grid-template-rows:68px 1fr auto;align-content:start}
+.tryon-product-tile-image{height:68px;min-height:68px;aspect-ratio:1.45/1}
+.tryon-product-tile-image img,.tryon-product-mini-list img{display:block;max-width:100%;max-height:100%;object-fit:contain}
+.tryon-pro-grid{grid-template-columns:minmax(220px,290px) minmax(0,1fr);align-items:start}
+.tryon-product-rail-side{position:sticky;top:12px;min-width:0;max-height:calc(100svh - 24px);grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden}
+.tryon-product-mini-list{min-height:0;max-height:none;height:100%;grid-auto-rows:minmax(61px,auto);align-content:start;overflow-y:auto;overscroll-behavior:contain}
+.tryon-product-mini-list>button{min-height:61px;max-height:72px;overflow:hidden}
+.tryon-product-mini-list>button>span{width:44px;height:48px;min-height:48px}
+.tryon-home-shortcut.tryon-back-products{display:grid;place-items:center}
+.kiosk-layout{height:calc(100svh - 2 * clamp(10px,1.5vw,24px));min-height:560px;grid-template-rows:minmax(0,1fr)}
+.kiosk-product-rail{height:100%;min-height:0}
+.kiosk-product-list{flex:1;min-height:0;grid-auto-rows:88px;align-content:start;overflow-y:auto;overflow-x:hidden}
+.kiosk-product-list>button{height:88px;min-height:88px;max-height:88px;grid-template-columns:64px minmax(0,1fr);overflow:hidden}
+.kiosk-product-thumb{width:64px;height:70px;min-height:70px;max-height:70px;flex:none}
+.kiosk-product-thumb img{display:block;width:100%;height:100%;object-fit:contain}
+.kiosk-product-name{max-width:100%;overflow:hidden;padding-right:16px}
+.kiosk-product-name b{display:-webkit-box;max-height:30px;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:10px;line-height:1.35;overflow-wrap:anywhere}
+.kiosk-product-name small{font-size:10px;white-space:nowrap}
+.kiosk-corner-actions{display:flex;gap:8px;z-index:30}
+.kiosk-corner-actions button{flex:0 0 40px}
+@media(max-width:1100px){
+ .tryon-pro-grid{grid-template-columns:minmax(0,240px) minmax(0,1fr);gap:12px}
+ .kiosk-layout{height:auto;min-height:0;grid-template-columns:minmax(170px,210px) minmax(0,1fr);grid-template-rows:minmax(460px,auto) auto}
+ .kiosk-product-rail{height:100%;min-height:460px}
+ .kiosk-product-list{max-height:calc(100svh - 190px)}
+}
+@media(max-width:700px){
+ .tryon-pro-grid{grid-template-columns:1fr}
+ .tryon-product-rail-side{position:relative;top:auto;max-height:340px}
+ .tryon-product-mini-list{max-height:240px}
+ .kiosk-layout{display:flex;flex-direction:column;height:auto;min-height:0}
+ .kiosk-product-rail{height:auto;min-height:0;max-height:360px}
+ .kiosk-product-list{flex:1;max-height:260px;grid-auto-rows:82px}
+ .kiosk-product-list>button{height:82px;min-height:82px;max-height:82px}
+ .kiosk-camera-column{min-height:420px}
+}
+
+
+/* Professional neutral surfaces for every Virtual Try-On experience. */
+.tryon-page.tryon-pro{
+  width:100%;max-width:none;min-height:100svh;
+  margin:0;padding:clamp(18px,2.4vw,36px) clamp(14px,2.2vw,32px) 44px;
+  color:#24364b;background:#fff!important;
+}
+.tryon-page.tryon-pro .tryon-pro-header{max-width:1600px;margin:0 auto 22px}
+.tryon-page.tryon-pro .tryon-pro-grid,
+.tryon-page.tryon-pro .tryon-product-rail{max-width:1600px;margin-left:auto;margin-right:auto}
+.tryon-page.tryon-pro .tryon-pro-header h1{color:#172b43}
+.tryon-page.tryon-pro .tryon-pro-header p{color:#68788c}
+.tryon-page.tryon-pro .tryon-eyebrow{color:#64748b}
+.tryon-page.tryon-pro .tryon-pro-card,
+.tryon-page.tryon-pro .tryon-product-rail,
+.tryon-page.tryon-pro .tryon-product-rail-side{
+  background:#fff!important;border:1px solid #e5eaf0;
+  box-shadow:0 5px 20px rgba(15,35,60,.045);
+}
+.tryon-page.tryon-pro .tryon-inline-camera,
+.tryon-page.tryon-pro .tryon-product-tile{
+  background:#f8fafc;border-color:#e2e8f0;
+}
+.tryon-page.tryon-pro .tryon-product-tile.selected{
+  background:#f1f5f9;border-color:#64748b;box-shadow:0 0 0 2px rgba(100,116,139,.10);
+}
+.tryon-page.tryon-pro .tryon-product-select,
+.tryon-page.tryon-pro .tryon-product-mini-list>button{color:#334155}
+.tryon-page.tryon-pro .tryon-product-mini-list>button.active{
+  background:#f1f5f9;border-color:#64748b;box-shadow:none;
+}
+.tryon-page.tryon-pro .tryon-product-select small,
+.tryon-page.tryon-pro .tryon-product-mini-list small{color:#475569}
+.tryon-page.tryon-pro .tryon-product-rail-title,
+.tryon-page.tryon-pro .tryon-section-head h2{color:#24364b}
+.tryon-page.tryon-pro .tryon-credit-pill{
+  background:#f8fafc;border-color:#e2e8f0;box-shadow:none;
+}
+.tryon-page.tryon-pro .tryon-credit-pill strong{color:#334155}
+.tryon-page.tryon-pro .tryon-generate-btn{
+  background:#26384d!important;box-shadow:0 5px 14px rgba(15,35,60,.12)!important;
+}
+.tryon-page.tryon-pro .tryon-home-shortcut.tryon-back-products{
+  background:#fff;color:#334155;border:1px solid #dbe2ea;
+  box-shadow:0 3px 12px rgba(15,35,60,.08);
+}
+
+/* The full-screen in-store kiosk uses the same clean white/grey visual system. */
+.kiosk-shell.mm-kiosk-v2{
+  color:#24364b!important;
+  background:#f4f6f9!important;
+  background-image:none!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-topbar{color:#24364b!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-brand b,
+.kiosk-shell.mm-kiosk-v2 .kiosk-page-title h1{
+  color:#1e293b!important;text-shadow:none!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-brand small,
+.kiosk-shell.mm-kiosk-v2 .kiosk-page-title small{color:#64748b!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-brand-mark{
+  background:#e8edf3!important;color:#334155!important;box-shadow:none!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-top-actions button,
+.kiosk-shell.mm-kiosk-v2 .kiosk-corner-actions button{
+  background:#fff!important;color:#334155!important;border:1px solid #dce3eb!important;
+  box-shadow:0 2px 8px rgba(15,35,60,.07)!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-rail,
+.kiosk-shell.mm-kiosk-v2 .kiosk-camera-column,
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-panel{
+  background:#fff!important;border:1px solid #e2e8ef!important;
+  box-shadow:0 5px 22px rgba(15,35,60,.055)!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-rail-label{color:#475569!important}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-list>button{
+  background:#fff!important;color:#334155!important;border-color:#e2e8f0!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-list>button.selected{
+  background:#f1f5f9!important;border:1px solid #64748b!important;box-shadow:0 0 0 2px rgba(100,116,139,.10)!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-camera-stage{
+  border-color:#dce3eb!important;box-shadow:inset 0 0 0 5px rgba(255,255,255,.35)!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-source-tabs button.active{
+  background:#334155!important;border-color:#334155!important;color:#fff!important;box-shadow:none!important;
+}
+.kiosk-shell.mm-kiosk-v2 .kiosk-capture-actions button,
+.kiosk-shell.mm-kiosk-v2 .kiosk-product-panel button{
+  box-shadow:none;
+}
+@media(prefers-reduced-motion:no-preference){
+ .tryon-page.tryon-pro .tryon-pro-card,
+ .tryon-page.tryon-pro .tryon-product-rail,
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-rail,
+ .kiosk-shell.mm-kiosk-v2 .kiosk-camera-column,
+ .kiosk-shell.mm-kiosk-v2 .kiosk-product-panel{transition:box-shadow .18s ease,border-color .18s ease}
+}

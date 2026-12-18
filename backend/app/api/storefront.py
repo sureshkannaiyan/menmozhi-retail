@@ -128,6 +128,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
         "description": p.description,
         "attributes": p.attributes or {},
         "selling_price": str(p.discount_price or p.selling_price),
+        "delivery_fee": str((p.attributes or {}).get("delivery_fee", 0) or 0),
         "mrp": str(p.selling_price),
         "currency": p.currency,
         "tax_rate": str(p.tax_rate),
@@ -146,6 +147,9 @@ def product_payload(p, db, tenant_id, branch_id=None):
 @router.get("/admin/tenants")
 def storefront_admin_tenants(
     q: str | None = None,
+    location: str | None = None,
+    pincode: str | None = None,
+    state: str | None = None,
     page: int = 1,
     page_size: int = 20,
     user: User = Depends(allow_roles("super_admin")),
@@ -163,6 +167,20 @@ def storefront_admin_tenants(
             or_(User.full_name.ilike(pattern), User.email.ilike(pattern), User.phone.ilike(pattern)),
         ).exists()
         stmt = stmt.where(or_(Tenant.display_name.ilike(pattern), Tenant.slug.ilike(pattern), owner_match))
+    if state and state.strip():
+        stmt = stmt.where(select(Branch.id).where(
+            Branch.tenant_id == Tenant.id, Branch.state.ilike(f"%{state.strip()}%")
+        ).exists())
+    if pincode and pincode.strip():
+        stmt = stmt.where(select(Branch.id).where(
+            Branch.tenant_id == Tenant.id, Branch.pincode.ilike(f"%{pincode.strip()}%")
+        ).exists())
+    if location and location.strip():
+        pattern = f"%{location.strip()}%"
+        stmt = stmt.where(select(Branch.id).where(
+            Branch.tenant_id == Tenant.id,
+            or_(Branch.address.ilike(pattern), Branch.city.ilike(pattern), Branch.state.ilike(pattern))
+        ).exists())
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     tenants = db.scalars(stmt.order_by(Tenant.display_name, Tenant.slug)
                          .offset((page - 1) * page_size).limit(page_size)).all()
@@ -180,6 +198,9 @@ def storefront_admin_tenants(
             "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt,
             "products_subscription_exempt": tenant.products_subscription_exempt,
             "virtual_tryon_enabled": bool(vto.get("enabled", False)),
+            "branches": [{"name": b.name, "phone": b.phone, "address": b.address,
+                          "city": b.city, "state": b.state, "pincode": b.pincode}
+                         for b in db.scalars(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True))).all()],
             "deleted_at": tenant.deleted_at.isoformat() if tenant.deleted_at else None,
             "primary_color": branding.get("primary_color"), "logo_url": branding.get("logo_url"),
             "owner_email": owner.email if owner else None,
@@ -213,6 +234,9 @@ def update_admin_tenant(
     slug = str(data.get("slug", tenant.slug) or "").strip().lower()
     custom_domain = str(data.get("custom_domain", tenant.custom_domain or "") or "").strip().lower() or None
     status = str(data.get("status", tenant.status) or "").strip().lower()
+    products_subscription_exempt = data.get("products_subscription_exempt", tenant.products_subscription_exempt)
+    if not isinstance(products_subscription_exempt, bool):
+        raise HTTPException(400, "products_subscription_exempt must be boolean.")
 
     if len(display_name) < 2 or len(display_name) > 160:
         raise HTTPException(400, "Store name must contain 2 to 160 characters.")
@@ -239,6 +263,7 @@ def update_admin_tenant(
     tenant.slug = slug
     tenant.custom_domain = custom_domain
     tenant.status = status
+    tenant.products_subscription_exempt = products_subscription_exempt
     owner.full_name = owner_name
     owner.phone = phone
     if owner.email != owner_email:
@@ -255,7 +280,8 @@ def update_admin_tenant(
         resource_id=tenant.id,
         before_data=before,
         after_data={"display_name": display_name, "slug": slug, "custom_domain": custom_domain,
-                    "status": status, "owner_name": owner_name, "owner_email": owner_email, "phone": phone},
+                    "status": status, "owner_name": owner_name, "owner_email": owner_email, "phone": phone,
+                    "products_subscription_exempt": products_subscription_exempt},
         ip_address=request.client.host if request.client else None,
     ))
     db.commit()
@@ -263,6 +289,7 @@ def update_admin_tenant(
         "id": tenant.id, "slug": tenant.slug, "name": tenant.display_name, "display_name": tenant.display_name,
         "custom_domain": tenant.custom_domain, "status": tenant.status, "owner_email": owner.email,
         "owner_name": owner.full_name, "phone": owner.phone,
+        "products_subscription_exempt": tenant.products_subscription_exempt,
     }
 
 

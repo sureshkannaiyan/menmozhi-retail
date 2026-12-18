@@ -349,7 +349,7 @@ def get_cart(db,user_id,tenant_id=None):
    'price':str(price),'quantity':row.quantity,'stock':stock,
    'stock_pool_key':f"{p.id}:{stock_variant_id or 'base'}",
    'stock_pool_shared':bool(row.variant_id and not variant_stock_managed),
-   'tax_rate':str(p.tax_rate),'cod_enabled':bool(p.cod_enabled),'image':image
+   'tax_rate':str(p.tax_rate),'delivery_fee':str(money((p.attributes or {}).get('delivery_fee',0))),'cod_enabled':bool(p.cod_enabled),'image':image
   })
  return out
 
@@ -661,7 +661,9 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
  fulfilment_branch_ids={inv.branch_id for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations if inv.branch_id}
  has_unassigned_inventory=any(inv.branch_id is None for ci,p,v,allocations,price,tax,line in lines for inv,allocated_qty in allocations)
  order_branch_id=next(iter(fulfilment_branch_ids)) if len(fulfilment_branch_ids)==1 and not has_unassigned_inventory else None
- ship=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE)); discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
+ base_shipping=money(commerce.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
+ product_delivery=sum((money((p.attributes or {}).get('delivery_fee',0))*ci.quantity for ci,p,v,allocations,price,tax,line in lines),Decimal('0.00'))
+ ship=base_shipping+product_delivery; discount=Decimal('0.00'); total=subtotal-discount+tax_total+ship
  guest_token=(str(data.get('guest_access_token') or '') if not user else None)
  if not user and (not guest_token or len(guest_token)<32 or len(guest_token)>200): raise HTTPException(400,'A secure guest access token is required. Please refresh checkout and try again.')
  order=RetailOrder(order_number='MMZ-'+datetime.now(timezone.utc).strftime('%y%m%d')+'-'+uuid4().hex[:8].upper(),user_id=user.id if user else None,guest_name=address_snapshot['recipient_name'] if not user else None,guest_email=(str(data.get('email') or '').strip().lower() or None) if not user else None,guest_phone=address_snapshot['phone'] if not user else None,guest_access_token_hash=hashlib.sha256(guest_token.encode()).hexdigest() if guest_token else None,guest_access_expires_at=datetime.now(timezone.utc)+timedelta(days=30) if guest_token else None,retailer_id=seller_id,tenant_id=tenant.id,branch_id=order_branch_id,status='pending_payment' if method=='razorpay' else 'confirmed',payment_status='pending',payment_method=method,address_snapshot=address_snapshot,subtotal=subtotal,discount=discount,tax_amount=tax_total,shipping_amount=ship,total=total,currency='INR',idempotency_key=idempotency_key,notes=notes,buyer_gst_requested=buyer_gst_requested,buyer_gstin=buyer_gstin,buyer_gst_name=buyer_gst_name)
@@ -716,8 +718,22 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
    db.rollback()
    response=getattr(exc,'response',None)
    status=getattr(response,'status_code',None)
-   logger.exception("Razorpay order creation failed order_id=%s gateway_status=%s",order.id,status)
-   raise HTTPException(502, f"Razorpay could not create the payment order (gateway status: {status or 'connection error'}). Please retry or contact the store.") from exc
+   gateway_code=None
+   gateway_description=None
+   if response is not None:
+    try:
+     payload=response.json()
+     gateway_error=payload.get('error') if isinstance(payload,dict) else None
+     if isinstance(gateway_error,dict):
+      gateway_code=str(gateway_error.get('code') or '')[:80] or None
+      gateway_description=str(gateway_error.get('description') or gateway_error.get('reason') or '')[:240] or None
+    except (ValueError, TypeError):
+     pass
+   logger.exception("Razorpay order creation failed order_id=%s gateway_status=%s gateway_code=%s gateway_description=%s",order.id,status,gateway_code,gateway_description)
+   detail=f"Razorpay could not create the payment order (gateway status: {status or 'connection error'})."
+   if gateway_code: detail+=f" Error code: {gateway_code}."
+   if gateway_description: detail+=f" {gateway_description}"
+   raise HTTPException(502, detail+" Please retry or contact the store.") from exc
   except (ValueError, KeyError) as exc:
    db.rollback()
    logger.exception("Invalid Razorpay order response order_id=%s",order.id)
