@@ -642,6 +642,14 @@ def listing_contact_consent(
             raise HTTPException(404, "Service listing is not available.")
         name = listing.name
         product_id = None
+    view_events = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.event_type == "listing_viewed",
+    )).all()
+    if not any((event.extra_data or {}).get("listing_type") == kind
+               and (event.extra_data or {}).get("listing_id") == listing_id for event in view_events):
+        raise HTTPException(409, "Open this product or service listing before sharing your contact details.")
     existing = db.scalars(select(CommerceActivityEvent).where(
         CommerceActivityEvent.tenant_id == tenant.id,
         CommerceActivityEvent.user_id == user.id,
@@ -828,6 +836,6 @@ def provider_contact_reveals(
         if not consent_events:
             continue
         contacts.append({"user_id": viewer.id, "name": viewer.full_name,
-                         "email": viewer.email, "phone": viewer.phone,
+                         "phone": viewer.phone,
                          "unlocked_at": event.created_at})
     return {"items": contacts, "total": len(contacts)}
