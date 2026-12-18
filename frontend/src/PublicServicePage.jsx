@@ -6,6 +6,7 @@ export default function PublicServicePage({tenantSlug,serviceSlug}){
  const [service,setService]=useState(null),[date,setDate]=useState(''),[time,setTime]=useState('10:00'),[note,setNote]=useState(''),[address,setAddress]=useState(''),[message,setMessage]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[guestBooking,setGuestBooking]=useState(null),[guest,setGuest]=useState({name:'',email:'',phone:''}),[reviews,setReviews]=useState({items:[],total:0,average_rating:0,rating_counts:{}}),[reviewError,setReviewError]=useState(''),[confirmBooking,setConfirmBooking]=useState(false);const [contactConsent,setContactConsent]=useState(false),[contactConsentBusy,setContactConsentBusy]=useState(false);
  useEffect(()=>{api.get('/marketplace/storefront/services/'+encodeURIComponent(serviceSlug),{params:{tenant_slug:tenantSlug}}).then(r=>setService(r.data)).catch(e=>setError(e.response?.data?.detail||'Service not found.'))},[tenantSlug,serviceSlug]);
  useEffect(()=>{if(service?.id)api.get('/reviews/services/'+service.id).then(r=>setReviews(r.data)).catch(()=>setReviewError('Reviews are temporarily unavailable.'))},[service?.id]);
+ useEffect(()=>{setContactConsent(false)},[tenantSlug,serviceSlug]);
  async function allowProviderContact(){
   if(!token||currentUser?.role!=='customer'){setError('Sign in with a customer account to manage contact-sharing permission.');return}
   setContactConsentBusy(true);
