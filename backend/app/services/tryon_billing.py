@@ -2,8 +2,8 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
 
-INPUT_IMAGE_PRICE = Decimal("1.30")
-OUTPUT_IMAGE_PRICE = Decimal("5.00")
+INPUT_IMAGE_PRICE = Decimal("0.00")
+OUTPUT_IMAGE_PRICE = Decimal("1.20")
 GST_RATE = Decimal("0.18")
 CENT = Decimal("0.01")
 

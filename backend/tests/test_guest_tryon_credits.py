@@ -10,20 +10,20 @@ from app.services.privacy import validate_registration_photo_consents
 
 
 class TryOnCreditPricingTests(unittest.TestCase):
-    def test_quote_calculates_subtotal_and_gst_without_unit_prices(self):
+    def test_quote_charges_flat_output_price_and_does_not_bill_source_images(self):
         quote = tryon_credit_quote(2, 3)
-        self.assertEqual(quote["subtotal"], "17.60")
+        self.assertEqual(quote["subtotal"], "3.60")
         self.assertEqual(quote["gst_rate"], "18%")
-        self.assertEqual(quote["gst_amount"], "3.17")
-        self.assertEqual(quote["total_amount"], "20.77")
+        self.assertEqual(quote["gst_amount"], "0.65")
+        self.assertEqual(quote["total_amount"], "4.25")
         self.assertNotIn("input_unit_price", quote)
         self.assertNotIn("output_unit_price", quote)
 
     def test_quote_rounds_money_to_two_places(self):
         quote = tryon_credit_quote(1, 1)
-        self.assertEqual(quote["subtotal"], "6.30")
-        self.assertEqual(quote["gst_amount"], "1.13")
-        self.assertEqual(quote["total_amount"], "7.43")
+        self.assertEqual(quote["subtotal"], "1.20")
+        self.assertEqual(quote["gst_amount"], "0.22")
+        self.assertEqual(quote["total_amount"], "1.42")
 
     def test_quote_rejects_zero_and_excessive_counts(self):
         with self.assertRaises(HTTPException) as context:
@@ -112,7 +112,7 @@ class CapturedPaymentTests(unittest.TestCase):
         return SimpleNamespace(
             id="purchase-1",
             gateway_order_id="order_123",
-            total_amount=Decimal("20.77"),
+            total_amount=Decimal("4.25"),
             currency="INR",
             input_images=2,
             output_images=3,
@@ -128,7 +128,7 @@ class CapturedPaymentTests(unittest.TestCase):
         )
 
     def payment(self, **changes):
-        value = {"id":"pay_123","order_id":"order_123","amount":2077,"currency":"INR","status":"captured"}
+        value = {"id":"pay_123","order_id":"order_123","amount":425,"currency":"INR","status":"captured"}
         value.update(changes)
         return value
 

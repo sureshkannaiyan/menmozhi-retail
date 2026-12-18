@@ -722,8 +722,8 @@ def current_image_pricing(db:Session):
     value=row.value if row else {}
     return {
         "model":str(value.get("model") or settings.OPENAI_IMAGE_MODEL),
-        "input_image_price":Decimal(str(value.get("input_image_price","1.30"))),
-        "output_image_price":Decimal(str(value.get("output_image_price","5.00"))),
+        "input_image_price":Decimal("0.00"),
+        "output_image_price":Decimal("1.20"),
         "gst_rate":Decimal(str(value.get("gst_rate","0.18"))),
     }
 
