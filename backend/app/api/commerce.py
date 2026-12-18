@@ -289,9 +289,9 @@ def effective_product_tenant_id(db, product):
  if db is not None:
   owner_ids={value for value in (product.retailer_id, product.created_by) if value}
   if owner_ids:
-   owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id.in_(owner_ids)).order_by(Tenant.created_at.asc()))
-   if owner_tenant:
-    return owner_tenant
+   owner_tenants=set(db.scalars(select(Tenant.id).where(Tenant.owner_user_id.in_(owner_ids))).all())
+   if len(owner_tenants)==1:
+    return next(iter(owner_tenants))
  return None
 
 
