@@ -7,7 +7,7 @@ const money=(value,currency='INR')=>new Intl.NumberFormat('en-IN',{style:'curren
 
 export default function MarketplaceDashboard(){
  const [data,setData]=useState({products:[],services:[],counts:{products:0,services:0}});
- const [loading,setLoading]=useState(true),[error,setError]=useState(''),[action,setAction]=useState(''),[notice,setNotice]=useState('');
+ const [loading,setLoading]=useState(true),[toastTimer,setToastTimer]=useState(null),[error,setError]=useState(''),[action,setAction]=useState(''),[notice,setNotice]=useState('');
  useEffect(()=>{
   let active=true;
   api.get('/marketplace/home-feed',{params:{listing_type:'all',page:1,page_size:8}})
@@ -17,13 +17,13 @@ export default function MarketplaceDashboard(){
   return()=>{active=false};
  },[]);
  const products=data.products||[],services=data.services||[];
- async function purchase(item,buyNow=false){if(action)return;setAction(item.id);setNotice('');try{await api.post('/commerce/cart/items',{product_id:item.id,quantity:1,tenant_slug:item.store.slug});if(buyNow){window.location.href='/checkout?tenant='+encodeURIComponent(item.store.slug)}else{setNotice(`${item.name} added to your cart.`)}}catch(error){setNotice(error.response?.data?.detail||'Unable to add this product to your cart.')}finally{setAction('')}}
+ async function purchase(item,buyNow=false){if(action)return;setAction(item.id);setNotice('');try{await api.post('/commerce/cart/items',{product_id:item.id,quantity:1,tenant_slug:item.store.slug});if(buyNow){window.location.href='/checkout?tenant='+encodeURIComponent(item.store.slug)}else{setNotice(`${item.name} added to cart.`);if(toastTimer)clearTimeout(toastTimer);setToastTimer(setTimeout(()=>setNotice(''),2600))}}catch(error){setNotice(error.response?.data?.detail||'Unable to add this product to your cart.')}finally{setAction('')}}
  return <section className="panel-card mb-4 mm-dashboard-marketplace">
   <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
    <div><span className="eyebrow">MENMOZHI MARKETPLACE</span><h4 className="mb-1">Discover products & services</h4><p className="text-muted mb-0">Explore products and services from participating retailers.</p></div>
    <a className="btn btn-outline-primary btn-sm" href="/shop">Explore marketplace <ArrowRight size={15}/></a>
   </div>
-  {error&&<div className="alert alert-warning py-2">{error}</div>}{notice&&<div className="alert alert-info py-2">{notice}</div>}
+  {error&&<div className="alert alert-warning py-2">{error}</div>}{notice&&<div className="mm-cart-added-toast" role="status" aria-live="polite"><ShoppingCart size={17}/><span>{notice}</span></div>}
   {loading?<div className="text-muted py-3"><RefreshCw size={16} className="spin me-2"/>Loading marketplace listings…</div>:<>
    <div className="d-flex align-items-center justify-content-between mb-2"><h5 className="mb-0"><ShoppingBag size={17} className="me-2"/>Latest products</h5><small className="text-muted">{data.counts?.products||0} available</small></div>
    <div className="row g-3 mb-4">
