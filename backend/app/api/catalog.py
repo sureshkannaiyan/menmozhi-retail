@@ -8,7 +8,7 @@ from sqlalchemy import select, or_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
-from app.models import User, Branch, UserBranchAccess, AuditLog, Tenant
+from app.models import User, Branch, UserBranchAccess, AuditLog, Tenant, RetailerSubscription
 from app.models.catalog import Category, Product, ProductVariant, ProductImage, ProductApproval, Inventory, StockMovement
 from app.schemas.catalog import CategoryIn, ProductIn, ProductCreateIn, VariantIn, ImageIn, StockAdjustmentIn, ApprovalIn
 from app.api.deps import current_user, has_permission, allowed_branch_ids
@@ -21,6 +21,23 @@ router=APIRouter()
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
         raise HTTPException(403, f'Missing permission: {permission}')
+
+def require_product_subscription(db, tenant):
+    """Retailers need an active plan unless Super Admin granted a product exemption."""
+    if tenant is None:
+        return
+    if tenant.products_subscription_exempt:
+        return
+    active = db.scalar(select(RetailerSubscription.id).where(
+        RetailerSubscription.tenant_id == tenant.id,
+        RetailerSubscription.status == "active",
+    ).limit(1))
+    if not active:
+        raise HTTPException(
+            403,
+            "An active retailer subscription is required to add products. Please subscribe or contact Menmozhi Super Admin."
+        )
+
 
 def require_retailer_tryon_activation(user, db, tenant_id=None):
     if user.role.code == "super_admin":
@@ -320,6 +337,8 @@ def create_product(data:ProductIn,request:Request,retailer_email:str|None=None,u
         if not owner or not tenant: raise HTTPException(404,"No retailer tenant was found for that email address.")
         if tenant.status!="active" or not tenant.account_enabled or tenant.deleted_at: raise HTTPException(409,"This retailer account is not active.")
     tenant_id=tenant.id if tenant else None
+    if user.role.code != "super_admin":
+        require_product_subscription(db, tenant)
     validate_unique_sku(db,sku,tenant_id=tenant_id)
     validate_unique_barcode(db,barcode,tenant_id=tenant_id)
     if data.category_id:
