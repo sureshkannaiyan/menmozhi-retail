@@ -520,7 +520,7 @@ def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,ca
         "city":profile.get("city") or "","state":profile.get("state") or "",
         "pincode":profile.get("pincode") or profile.get("postal_code") or "",
         "country":profile.get("country") or "India"},
-        "items":[service_out(x,db) for x in rows]}
+        "items":[{k:v for k,v in service_out(x,db).items() if k!="contact_phone"} for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
 def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
@@ -528,6 +528,7 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")
     result = service_out(row, db)
+    result.pop("contact_phone", None)
     profile = tenant_setting(db, tenant.id, "business_profile", {})
     branding = tenant_setting(db, tenant.id, "business_branding", {})
     profile = profile if isinstance(profile, dict) else {}
