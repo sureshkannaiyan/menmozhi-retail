@@ -12,14 +12,19 @@ def crm_staff(user:User=Depends(current_user),db:Session=Depends(get_db)):
     if user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"crm.manage"):
         return user
     raise HTTPException(403,"CRM access requires the crm.manage permission")
-def lead_out(x): return {"id":x.id,"customer_id":x.customer_id,"name":x.name,"email":x.email,"phone":x.phone,"source":x.source,"stage":x.stage,"assigned_to":x.assigned_to,"notes":x.notes,"next_followup_at":x.next_followup_at,"created_at":x.created_at}
+def lead_out(x,db=None):
+    assignee=db.get(User,x.assigned_to) if db and x.assigned_to else None
+    return {"id":x.id,"customer_id":x.customer_id,"name":x.name,"email":x.email,"phone":x.phone,
+            "source":x.source,"stage":x.stage,"assigned_to":x.assigned_to,
+            "assigned_to_name":assignee.full_name if assignee else None,
+            "notes":x.notes,"next_followup_at":x.next_followup_at,"created_at":x.created_at}
 @router.get("/leads")
 def leads(q:str|None=None,stage:str|None=None,limit:int=50,offset:int=0,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  stmt=select(CRMLead)
  if q: stmt=stmt.where(or_(CRMLead.name.ilike(f"%{q}%"),CRMLead.email.ilike(f"%{q}%"),CRMLead.phone.ilike(f"%{q}%")))
  if stage: stmt=stmt.where(CRMLead.stage==stage)
  total=db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
- return {"items":[lead_out(x) for x in db.scalars(stmt.order_by(CRMLead.created_at.desc()).offset(offset).limit(min(limit,100))).all()],"total":total}
+ return {"items":[lead_out(x,db) for x in db.scalars(stmt.order_by(CRMLead.created_at.desc()).offset(offset).limit(min(limit,100))).all()],"total":total}
 @router.post("/leads")
 def create_lead(payload:dict,user:User=Depends(crm_staff),db:Session=Depends(get_db)):
  name=str(payload.get("name","")).strip()
