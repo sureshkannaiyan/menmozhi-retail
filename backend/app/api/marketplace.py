@@ -1,13 +1,13 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo
-import re, uuid, secrets, hashlib, hmac
+import re, uuid, secrets, hashlib, hmac, requests
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Header
 from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import User, Tenant, Category, CommerceActivityEvent
+from app.models import User, Tenant, Category, Product, CommerceActivityEvent
 from app.models.services import ServiceListing, ServiceBooking
 from app.models.service_reviews import ServiceReview
 from app.api.deps import current_user, optional_current_user, has_permission
@@ -15,6 +15,7 @@ from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_
 from app.core.storage import PRODUCT_UPLOADS
 from app.services.service_booking_notifications import notify_service_booking
 from app.services.listing_analytics import record_listing_view
+from app.services.payment_accounts import menmozhi_credentials
 
 router=APIRouter(prefix="/marketplace",tags=["marketplace"])
 
@@ -570,3 +571,229 @@ def provider_listing_analytics(
         "start_date": start.isoformat() if start else None,
         "end_date": end.isoformat() if end else None,
     }
+
+
+@router.post("/listing-contact-consent")
+def listing_contact_consent(
+    payload: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """A customer explicitly opts in to sharing their saved phone with this retailer."""
+    if user.role.code != "customer":
+        raise HTTPException(403, "Only customer accounts can share contact details with a provider.")
+    if not user.phone:
+        raise HTTPException(400, "Add a contact number to your customer profile before sharing it.")
+    kind = str(payload.get("listing_type") or "").strip().lower()
+    listing_id = str(payload.get("listing_id") or "").strip()
+    tenant_id = str(payload.get("tenant_id") or "").strip()
+    if kind not in ("product", "service") or not listing_id or not tenant_id:
+        raise HTTPException(400, "A valid product or service listing is required.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.status != "active" or not tenant.account_enabled or tenant.deleted_at:
+        raise HTTPException(404, "Retailer listing is not available.")
+    if kind == "product":
+        listing = db.get(Product, listing_id)
+        if not listing or listing.status != "approved" or not listing.is_published or listing.is_archived:
+            raise HTTPException(404, "Product listing is not available.")
+        owner_ids = {listing.tenant_id, listing.retailer_id, listing.created_by}
+        tenant_owner = db.scalar(select(Tenant.owner_user_id).where(Tenant.id == tenant.id))
+        if listing.tenant_id != tenant.id and not (tenant_owner and tenant_owner in owner_ids):
+            raise HTTPException(404, "Product does not belong to this retailer.")
+        name = listing.name
+        product_id = listing.id
+    else:
+        listing = db.get(ServiceListing, listing_id)
+        if not listing or listing.tenant_id != tenant.id or listing.status != "published":
+            raise HTTPException(404, "Service listing is not available.")
+        name = listing.name
+        product_id = None
+    existing = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.event_type == "contact_consent",
+    )).all()
+    if not any((event.extra_data or {}).get("listing_type") == kind
+               and (event.extra_data or {}).get("listing_id") == listing_id for event in existing):
+        db.add(CommerceActivityEvent(
+            user_id=user.id, tenant_id=tenant.id, product_id=product_id,
+            event_type="contact_consent", product_name=name[:220],
+            extra_data={"listing_type": kind, "listing_id": listing_id, "consented": True},
+        ))
+        db.commit()
+    return {"consented": True, "message": "Your contact number may be shared with this retailer after their paid unlock."}
+
+
+@router.post("/provider/contact-reveal/order")
+def create_contact_reveal_order(
+    payload: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role.code == "super_admin" or not can_manage(db, user):
+        raise HTTPException(403, "Only a retailer service provider can unlock customer contacts.")
+    tenant = tenant_for_user(db, user)
+    viewer_id = str(payload.get("viewer_user_id") or "").strip()
+    viewer = db.get(User, viewer_id)
+    if not viewer or viewer.role.code != "customer" or not viewer.is_active or not viewer.phone:
+        raise HTTPException(404, "Customer contact is not available.")
+    consent_events = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == viewer.id,
+        CommerceActivityEvent.event_type == "contact_consent",
+    )).all()
+    if not consent_events:
+        raise HTTPException(403, "This customer has not consented to share their contact number.")
+    viewed_events = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == viewer.id,
+        CommerceActivityEvent.event_type == "listing_viewed",
+    )).all()
+    if not viewed_events:
+        raise HTTPException(404, "No eligible customer visit was found for this retailer.")
+    existing_reveals = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.event_type == "contact_revealed",
+    )).all()
+    if any((event.extra_data or {}).get("viewer_user_id") == viewer.id for event in existing_reveals):
+        return {"already_unlocked": True, "viewer_user_id": viewer.id}
+    creds = menmozhi_credentials(db)
+    if not creds.get("key_id") or not creds.get("key_secret"):
+        raise HTTPException(503, "Super Admin must configure the platform Razorpay credentials.")
+    if creds.get("mode") == "live" and __import__("app.core.config", fromlist=["settings"]).settings.APP_ENV.lower() != "production":
+        raise HTTPException(503, "Live contact unlock payments require APP_ENV=production.")
+    purchase_id = str(uuid.uuid4())
+    try:
+        response = requests.post(
+            f"{creds['api_base_url']}/v1/orders",
+            auth=(creds["key_id"], creds["key_secret"]),
+            json={"amount": 900, "currency": "INR", "receipt": "CONTACT-" + purchase_id[:20],
+                  "notes": {"purpose": "listing_contact_reveal", "purchase_id": purchase_id,
+                            "tenant_id": tenant.id, "provider_user_id": user.id, "viewer_user_id": viewer.id}},
+            timeout=20,
+        )
+        response.raise_for_status()
+        gateway_order = response.json()
+    except Exception:
+        raise HTTPException(502, "Unable to create the ₹9 contact-unlock payment. No contact details were revealed.")
+    event = CommerceActivityEvent(
+        user_id=user.id, tenant_id=tenant.id, event_type="contact_reveal_order",
+        product_name=(viewer.full_name or "Customer")[:220], unit_price=Decimal("9.00"),
+        currency="INR",
+        extra_data={"purchase_id": purchase_id, "viewer_user_id": viewer.id,
+                    "gateway_order_id": gateway_order["id"], "status": "created"},
+    )
+    db.add(event)
+    db.commit()
+    return {"purchase_event_id": event.id, "already_unlocked": False,
+            "razorpay": {"key_id": creds["key_id"], "order_id": gateway_order["id"],
+                         "amount": gateway_order["amount"], "currency": gateway_order["currency"],
+                         "mode": creds.get("mode", "live")}}
+
+
+@router.post("/provider/contact-reveal/verify")
+def verify_contact_reveal_order(
+    payload: dict,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role.code == "super_admin" or not can_manage(db, user):
+        raise HTTPException(403, "Only a retailer service provider can unlock customer contacts.")
+    tenant = tenant_for_user(db, user)
+    event = db.scalar(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.id == str(payload.get("purchase_event_id") or ""),
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.event_type == "contact_reveal_order",
+    ).with_for_update())
+    if not event:
+        raise HTTPException(404, "Contact-unlock payment was not found.")
+    details = dict(event.extra_data or {})
+    viewer_id = str(details.get("viewer_user_id") or "")
+    if details.get("status") == "captured":
+        return {"verified": True, "already_unlocked": True, "viewer_user_id": viewer_id}
+    payment_id = str(payload.get("razorpay_payment_id") or "")
+    signature = str(payload.get("razorpay_signature") or "")
+    if not payment_id or not signature:
+        raise HTTPException(400, "Razorpay payment details are incomplete.")
+    creds = menmozhi_credentials(db)
+    expected = hmac.new(creds["key_secret"].encode(),
+                        f"{details.get('gateway_order_id')}|{payment_id}".encode(),
+                        hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected, signature):
+        raise HTTPException(400, "Razorpay signature verification failed.")
+    try:
+        response = requests.get(
+            f"{creds['api_base_url']}/v1/payments/{payment_id}",
+            auth=(creds["key_id"], creds["key_secret"]), timeout=15,
+        )
+        response.raise_for_status()
+        payment = response.json()
+    except Exception:
+        raise HTTPException(502, "Unable to confirm Razorpay payment. Contact details remain locked.")
+    if (payment.get("status") != "captured"
+            or str(payment.get("order_id")) != str(details.get("gateway_order_id"))
+            or int(payment.get("amount") or 0) != 900
+            or str(payment.get("currency") or "").upper() != "INR"):
+        raise HTTPException(409, "The ₹9 contact-unlock payment has not been captured.")
+    used = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.event_type == "contact_revealed",
+    )).all()
+    if any((row.extra_data or {}).get("payment_id") == payment_id for row in used):
+        raise HTTPException(409, "This Razorpay payment has already been applied.")
+    viewer = db.get(User, viewer_id)
+    if not viewer or viewer.role.code != "customer" or not viewer.phone:
+        raise HTTPException(404, "Customer contact is no longer available.")
+    consent_events = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == viewer.id,
+        CommerceActivityEvent.event_type == "contact_consent",
+    )).all()
+    if not consent_events:
+        raise HTTPException(403, "Customer contact-sharing consent is no longer available.")
+    details["status"] = "captured"
+    details["payment_id"] = payment_id
+    details["captured_at"] = datetime.now(timezone.utc).isoformat()
+    event.extra_data = details
+    db.add(CommerceActivityEvent(
+        user_id=user.id, tenant_id=tenant.id, event_type="contact_revealed",
+        product_name=(viewer.full_name or "Customer")[:220], unit_price=Decimal("9.00"),
+        currency="INR",
+        extra_data={"viewer_user_id": viewer.id, "payment_id": payment_id,
+                    "purchase_event_id": event.id},
+    ))
+    db.commit()
+    return {"verified": True, "already_unlocked": False, "viewer_user_id": viewer.id}
+
+
+@router.get("/provider/contact-reveals")
+def provider_contact_reveals(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role.code == "super_admin" or not can_manage(db, user):
+        raise HTTPException(403, "Only a retailer service provider can view unlocked customer contacts.")
+    tenant = tenant_for_user(db, user)
+    events = db.scalars(select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.user_id == user.id,
+        CommerceActivityEvent.event_type == "contact_revealed",
+    ).order_by(CommerceActivityEvent.created_at.desc())).all()
+    contacts = []
+    for event in events:
+        viewer_id = str((event.extra_data or {}).get("viewer_user_id") or "")
+        viewer = db.get(User, viewer_id)
+        if not viewer or viewer.role.code != "customer" or not viewer.phone:
+            continue
+        consent_events = db.scalars(select(CommerceActivityEvent).where(
+            CommerceActivityEvent.tenant_id == tenant.id,
+            CommerceActivityEvent.user_id == viewer.id,
+            CommerceActivityEvent.event_type == "contact_consent",
+        )).all()
+        if not consent_events:
+            continue
+        contacts.append({"user_id": viewer.id, "name": viewer.full_name,
+                         "email": viewer.email, "phone": viewer.phone,
+                         "unlocked_at": event.created_at})
+    return {"items": contacts, "total": len(contacts)}
