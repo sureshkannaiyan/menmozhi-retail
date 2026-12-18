@@ -189,8 +189,10 @@ def storefront_admin_tenants(
         owner = db.get(User, tenant.owner_user_id)
         vto = tenant_setting(db, tenant.id, "virtual_tryon", {})
         branding = tenant_setting(db, tenant.id, "business_branding", {})
+        business_profile = tenant_setting(db, tenant.id, "business_profile", {})
         items.append({
             "id": tenant.id, "slug": tenant.slug, "name": tenant.display_name,
+            "business_profile": business_profile if isinstance(business_profile, dict) else {},
             "display_name": tenant.display_name, "custom_domain": tenant.custom_domain,
             "status": tenant.status, "account_enabled": bool(tenant.account_enabled),
             "marketplace_visible": tenant.marketplace_visible,
@@ -198,7 +200,7 @@ def storefront_admin_tenants(
             "marketplace_subscription_exempt": tenant.marketplace_subscription_exempt,
             "products_subscription_exempt": tenant.products_subscription_exempt,
             "virtual_tryon_enabled": bool(vto.get("enabled", False)),
-            "branches": [{"name": b.name, "phone": b.phone, "address": b.address,
+            "branches": [{"id": b.id, "name": b.name, "phone": b.phone, "address": b.address,
                           "city": b.city, "state": b.state, "pincode": b.pincode}
                          for b in db.scalars(select(Branch).where(Branch.tenant_id == tenant.id, Branch.is_active.is_(True))).all()],
             "deleted_at": tenant.deleted_at.isoformat() if tenant.deleted_at else None,
