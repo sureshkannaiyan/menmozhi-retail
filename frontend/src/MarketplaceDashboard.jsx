@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {api} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
-import {ArrowRight,Briefcase,RefreshCw,ShoppingBag,Store,ShoppingCart,Zap} from 'lucide-react';
+import {ArrowRight,Briefcase,RefreshCw,ShoppingBag,Store,ShoppingCart,Sparkles,Zap} from 'lucide-react';
 
 const money=(value,currency='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency,maximumFractionDigits:0}).format(Number(value||0));
 
@@ -29,7 +29,7 @@ export default function MarketplaceDashboard(){
    <div className="row g-3 mb-4">
     {products.map(item=><div className="col-6 col-md-4 col-xl-3" key={item.id}><article className="h-100 d-flex flex-column border rounded-4 overflow-hidden shadow-sm mm-retailer-product-tile">
      <a href={'/shop/'+encodeURIComponent(item.store.slug)+'?product_id='+encodeURIComponent(item.id)} className="mm-dashboard-product-image">{item.image_url?<img src={productImageUrl(item.image_url)} alt={item.name} style={{width:'100%',height:'100%',objectFit:'contain',objectPosition:'center'}}/>:<Store size={30} className="text-muted"/>}</a>
-     <div className="mm-dashboard-product-info"><b className="mm-dashboard-product-name">{item.name}</b><strong className="mm-dashboard-product-price">{money(item.price,item.currency)}</strong><small className={item.in_stock?"mm-dashboard-stock-ok":"mm-dashboard-stock-no"}>{item.in_stock?`Available · ${item.available_stock} in stock`:"Currently unavailable"}</small><a className="mm-dashboard-card-cta" href={'/shop/'+encodeURIComponent(item.store.slug)+'?product_id='+encodeURIComponent(item.id)}>View details <ArrowRight size={14}/></a><div className="mm-dashboard-purchase-actions"><button type="button" disabled={!item.in_stock||action===item.id} onClick={()=>purchase(item,false)}><ShoppingCart size={14}/> Add to cart</button><button type="button" disabled={!item.in_stock||action===item.id} onClick={()=>purchase(item,true)}><Zap size={14}/> Buy now</button></div></div>
+     <div className="mm-dashboard-product-info"><b className="mm-dashboard-product-name">{item.name}</b><strong className="mm-dashboard-product-price">{money(item.price,item.currency)}</strong><small className={item.in_stock?"mm-dashboard-stock-ok":"mm-dashboard-stock-no"}>{item.in_stock?`Available · ${item.available_stock} in stock`:"Currently unavailable"}</small><a className="mm-dashboard-card-cta" href={'/shop/'+encodeURIComponent(item.store.slug)+'?product_id='+encodeURIComponent(item.id)}>View details <ArrowRight size={14}/></a><div className="mm-dashboard-purchase-actions"><button type="button" disabled={!item.in_stock||action===item.id} onClick={()=>purchase(item,false)}><ShoppingCart size={14}/> Add to cart</button><button type="button" disabled={!item.in_stock||action===item.id} onClick={()=>purchase(item,true)}><Zap size={14}/> Buy now</button>{item.tryon_available&&<button type="button" disabled={!item.in_stock} onClick={()=>{window.location.href='/try-on?product_id='+encodeURIComponent(item.id)+'&tenant='+encodeURIComponent(item.store.slug)}}><Sparkles size={14}/> Try On</button>}</div></div>
     </article></div>)}
     {!products.length&&<div className="col-12"><p className="text-muted mb-0">No products are currently available.</p></div>}
    </div>
