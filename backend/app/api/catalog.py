@@ -18,6 +18,17 @@ from app.services.vto_eligibility import vto_category_allowed
 
 router=APIRouter()
 
+def validate_product_delivery_fee(attributes):
+    attributes = dict(attributes or {})
+    try:
+        fee = Decimal(str(attributes.get('delivery_fee', 0) or 0))
+    except Exception:
+        raise HTTPException(400, 'Product delivery fee must be a valid amount.')
+    if not fee.is_finite() or fee < 0 or fee > Decimal('10000000'):
+        raise HTTPException(400, 'Product delivery fee must be between ₹0 and ₹1,00,00,000.')
+    attributes['delivery_fee'] = str(fee.quantize(Decimal('0.01')))
+    return attributes
+
 def require(user, db, permission):
     if user.role.code not in ('admin','super_admin') and not has_permission(db,user,permission):
         raise HTTPException(403, f'Missing permission: {permission}')
@@ -356,6 +367,7 @@ def create_product(data:ProductIn,request:Request,retailer_email:str|None=None,u
             branch=db.get(Branch,data.branch_id)
             if not branch or branch.tenant_id!=tenant.id: raise HTTPException(400,'Opening stock branch must belong to the selected retailer.')
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['attributes'] = validate_product_delivery_fee(values.get('attributes'))
     if data.category_id:
         selected_category=db.get(Category,data.category_id)
         if not selected_category or selected_category.listing_type != 'products':
@@ -427,6 +439,7 @@ def update_product(product_id:str,data:ProductCreateIn,request:Request,user:User
         check_branch_access(db,user,data.branch_id)
     before={'sku':p.sku,'name':p.name,'selling_price':str(p.selling_price),'status':p.status}
     values=data.model_dump(exclude={'initial_stock','branch_id'})
+    values['attributes'] = validate_product_delivery_fee(values.get('attributes'))
     values['sku']=sku; values['barcode']=barcode
     for k,v in values.items(): setattr(p,k,v)
     if data.initial_stock>0:
