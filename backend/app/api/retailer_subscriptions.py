@@ -208,6 +208,9 @@ def start_subscription(data: dict, request: Request,
                                     "replacement_plan": code},
                         ip_address=request.client.host if request.client else None))
         db.flush()
+        # Persist the gateway cancellation before creating the replacement. If the
+        # replacement creation fails, the old record must not appear billable locally.
+        db.commit()
     quote = _quote(plan, period)
     owner = db.get(User, tenant.owner_user_id)
     if not owner:
