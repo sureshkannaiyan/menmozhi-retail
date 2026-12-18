@@ -570,7 +570,6 @@ def provider_listing_analytics(
     consented_ids = {event.user_id for event in consent_rows}
     reveal_rows = db.scalars(select(CommerceActivityEvent).where(
         CommerceActivityEvent.tenant_id == tenant.id,
-        CommerceActivityEvent.user_id == user.id,
         CommerceActivityEvent.event_type == "contact_revealed",
     )).all()
     revealed_ids = {(event.extra_data or {}).get("viewer_user_id") for event in reveal_rows}
@@ -695,7 +694,6 @@ def create_contact_reveal_order(
         raise HTTPException(404, "No eligible customer visit was found for this retailer.")
     existing_reveals = db.scalars(select(CommerceActivityEvent).where(
         CommerceActivityEvent.tenant_id == tenant.id,
-        CommerceActivityEvent.user_id == user.id,
         CommerceActivityEvent.event_type == "contact_revealed",
     )).all()
     if any((event.extra_data or {}).get("viewer_user_id") == viewer.id for event in existing_reveals):
@@ -819,7 +817,6 @@ def provider_contact_reveals(
     tenant = tenant_for_user(db, user)
     events = db.scalars(select(CommerceActivityEvent).where(
         CommerceActivityEvent.tenant_id == tenant.id,
-        CommerceActivityEvent.user_id == user.id,
         CommerceActivityEvent.event_type == "contact_revealed",
     ).order_by(CommerceActivityEvent.created_at.desc())).all()
     contacts = []
