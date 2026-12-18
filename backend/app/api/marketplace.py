@@ -7,13 +7,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 from app.core.database import get_db
-from app.models import User, Tenant, Category
+from app.models import User, Tenant, Category, CommerceActivityEvent
 from app.models.services import ServiceListing, ServiceBooking
 from app.models.service_reviews import ServiceReview
 from app.api.deps import current_user, optional_current_user, has_permission
 from app.services.tenancy import tenant_for_user, resolve_public_tenant, tenant_setting, save_tenant_setting
 from app.core.storage import PRODUCT_UPLOADS
 from app.services.service_booking_notifications import notify_service_booking
+from app.services.listing_analytics import record_listing_view
 
 router=APIRouter(prefix="/marketplace",tags=["marketplace"])
 
@@ -361,6 +362,7 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
     tenant=resolve_public_tenant(db,tenant_slug,request.headers.get("host"))
     row=db.scalar(select(ServiceListing).where(ServiceListing.tenant_id==tenant.id,ServiceListing.slug==service_slug,ServiceListing.status=="published"))
     if not row: raise HTTPException(404,"Service not found.")
+    record_listing_view(db, request, user, tenant, "service", row.id, row.name, currency=row.currency or "INR")
     result = service_out(row, db)
     profile = tenant_setting(db, tenant.id, "business_profile", {})
     branding = tenant_setting(db, tenant.id, "business_branding", {})
@@ -502,3 +504,69 @@ def share_listing(listing_type:str,listing_id:str,request:Request,db:Session=Dep
     host=tenant.custom_domain or request.headers.get("host","").split(":")[0]
     scheme="http" if host.startswith(("localhost","127.0.0.1")) else "https"
     return {"title":title,"url":f"{scheme}://{host}{path}","path":path}
+
+
+@router.get("/provider/listing-analytics")
+def provider_listing_analytics(
+    start_date: str | None = None,
+    end_date: str | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """Tenant-scoped product/service listing visitors. Super Admin is never a provider viewer."""
+    if user.role.code == "super_admin" or not can_manage(db, user):
+        raise HTTPException(403, "Listing analytics are available to retailer service providers only.")
+    tenant = tenant_for_user(db, user)
+    start = None
+    end = None
+    try:
+        start = datetime.fromisoformat(start_date).date() if start_date else None
+        end = datetime.fromisoformat(end_date).date() if end_date else None
+    except ValueError:
+        raise HTTPException(400, "Analytics dates must use YYYY-MM-DD.")
+    if start and end and start > end:
+        raise HTTPException(400, "Start date must not be after end date.")
+    query = select(CommerceActivityEvent).where(
+        CommerceActivityEvent.tenant_id == tenant.id,
+        CommerceActivityEvent.event_type == "listing_viewed",
+    )
+    if start:
+        query = query.where(func.date(CommerceActivityEvent.created_at) >= start)
+    if end:
+        query = query.where(func.date(CommerceActivityEvent.created_at) <= end)
+    events = db.scalars(query.order_by(CommerceActivityEvent.created_at.desc())).all()
+    grouped = {}
+    unique_visitors = set()
+    for event in events:
+        extra = event.extra_data or {}
+        kind = extra.get("listing_type")
+        listing_id = str(extra.get("listing_id") or "")
+        visitor_hash = str(extra.get("visitor_hash") or event.user_id or event.id)
+        if kind not in ("product", "service") or not listing_id:
+            continue
+        key = (kind, listing_id)
+        item = grouped.setdefault(key, {
+            "listing_type": kind,
+            "listing_id": listing_id,
+            "listing_name": event.product_name,
+            "views": 0,
+            "_visitors": set(),
+        })
+        item["views"] += 1
+        item["_visitors"].add(visitor_hash)
+        unique_visitors.add(visitor_hash)
+    listings = []
+    for item in grouped.values():
+        item["unique_visitors"] = len(item.pop("_visitors"))
+        listings.append(item)
+    listings.sort(key=lambda item: (item["unique_visitors"], item["views"]), reverse=True)
+    return {
+        "tenant": {"id": tenant.id, "name": tenant.display_name, "slug": tenant.slug},
+        "total_views": sum(item["views"] for item in listings),
+        "unique_visitors": len(unique_visitors),
+        "product_listings": sum(1 for item in listings if item["listing_type"] == "product"),
+        "service_listings": sum(1 for item in listings if item["listing_type"] == "service"),
+        "listings": listings,
+        "start_date": start.isoformat() if start else None,
+        "end_date": end.isoformat() if end else None,
+    }
