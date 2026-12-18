@@ -82,7 +82,22 @@ def _quote(plan, period):
 def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = _plans(db)
     db.commit()
-    return {"items": [_plan_out(p) for p in rows if p.is_active]}
+    items = [_plan_out(p) for p in rows if p.is_active]
+    if user.role.code == "admin":
+        tenant = tenant_for_user(db, user)
+        pricing_row = db.scalar(select(TenantSetting).where(
+            TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+        overrides = pricing_row.value if pricing_row and isinstance(pricing_row.value, dict) else {}
+        for item in items:
+            for period in ("monthly", "yearly"):
+                key = f"{item['code']}_{period}_price"
+                if key in overrides:
+                    item[f"{period}_price"] = overrides[key]
+                    if period == "yearly":
+                        item["yearly_discount_percent"] = "0"
+            if "gst_rate" in overrides:
+                item["gst_rate"] = overrides["gst_rate"]
+    return {"items": items}
 
 
 @router.get("/admin/plans")
