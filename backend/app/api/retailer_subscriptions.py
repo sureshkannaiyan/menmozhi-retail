@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import current_user
 from app.core.database import get_db
 from app.models import (
-    AuditLog, Tenant, User, BusinessSetting, RetailerSubscriptionPlan, RetailerSubscription,
+    AuditLog, Tenant, TenantSetting, User, BusinessSetting, RetailerSubscriptionPlan, RetailerSubscription,
     RetailerSubscriptionInvoice, WebhookEvent,
 )
 from app.services.payment_accounts import menmozhi_credentials
@@ -136,6 +136,58 @@ def update_plan(code: str, data: dict, request: Request,
     return _plan_out(plan)
 
 
+@router.get("/admin/tenants/{tenant_id}/pricing")
+def get_tenant_subscription_pricing(tenant_id: str, user: User = Depends(current_user),
+                                    db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.deleted_at:
+        raise HTTPException(404, "Retailer tenant not found.")
+    row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    return {"tenant_id": tenant.id, "overrides": row.value if row and isinstance(row.value, dict) else {}}
+
+
+@router.put("/admin/tenants/{tenant_id}/pricing")
+def update_tenant_subscription_pricing(tenant_id: str, data: dict, request: Request,
+                                       user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role.code != "super_admin":
+        raise HTTPException(403, "Super Admin access required.")
+    tenant = db.get(Tenant, tenant_id)
+    if not tenant or tenant.deleted_at:
+        raise HTTPException(404, "Retailer tenant not found.")
+    allowed = {"silver_monthly_price", "silver_yearly_price", "gold_monthly_price",
+               "gold_yearly_price", "gst_rate"}
+    if set(data) - allowed:
+        raise HTTPException(400, "Unsupported retailer pricing field.")
+    clean = {}
+    try:
+        for key, value in data.items():
+            if value in (None, ""):
+                continue
+            amount = Decimal(str(value))
+            maximum = Decimal("100") if key == "gst_rate" else Decimal("10000000")
+            if not amount.is_finite() or amount < 0 or amount > maximum:
+                raise ValueError()
+            clean[key] = str(_money(amount))
+    except (ValueError, ArithmeticError):
+        raise HTTPException(400, "Enter valid non-negative retailer-specific prices and GST.")
+    row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    before = row.value if row and isinstance(row.value, dict) else {}
+    if row is None:
+        row = TenantSetting(tenant_id=tenant.id, key="retailer_subscription_pricing", value={})
+        db.add(row)
+    row.value = clean
+    db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.retailer_pricing_updated",
+                    resource_type="tenant", resource_id=tenant.id,
+                    before_data=before, after_data=clean,
+                    ip_address=request.client.host if request.client else None))
+    db.commit()
+    return {"tenant_id": tenant.id, "overrides": clean}
+
+
 @router.get("/current")
 def current_subscription(tenant_slug: str | None = None,
                          user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -212,6 +264,18 @@ def start_subscription(data: dict, request: Request,
         # replacement creation fails, the old record must not appear billable locally.
         db.commit()
     quote = _quote(plan, period)
+    pricing_row = db.scalar(select(TenantSetting).where(
+        TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
+    overrides = pricing_row.value if pricing_row and isinstance(pricing_row.value, dict) else {}
+    price_key = f"{code}_{period}_price"
+    if price_key in overrides or "gst_rate" in overrides:
+        base = _money(overrides.get(price_key, quote["base"]))
+        discount = quote["discount"] if price_key not in overrides else Decimal("0")
+        taxable = base - discount
+        gst_rate = Decimal(str(overrides.get("gst_rate", quote["gst_rate"])))
+        gst = _money(taxable * gst_rate / Decimal("100"))
+        quote = {"base": base, "discount": discount, "gst_rate": gst_rate,
+                 "gst": gst, "total": taxable + gst}
     owner = db.get(User, tenant.owner_user_id)
     if not owner:
         raise HTTPException(409, "Retailer owner account was not found.")
