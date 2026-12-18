@@ -112,7 +112,7 @@ class CapturedPaymentTests(unittest.TestCase):
         return SimpleNamespace(
             id="purchase-1",
             gateway_order_id="order_123",
-            total_amount=Decimal("20.77"),
+            total_amount=Decimal("4.25"),
             currency="INR",
             input_images=2,
             output_images=3,
