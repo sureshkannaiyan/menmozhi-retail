@@ -83,7 +83,7 @@ function AuthenticatedCheckout(){
   setLoadFailed(failures.length>0);
   setError(failures.length?'Checkout could not load all required data. '+failures.join(' · '):'');
  }
- useEffect(()=>{(async()=>{try{await load();let saved=[];try{saved=JSON.parse(localStorage.getItem(cartStorageKey)||'[]')}catch{}if(Array.isArray(saved)&&saved.length){await syncGuestCart();await load();}}catch(e){setError(e.response?.data?.detail||e.message||'Unable to load checkout')}})()},[tenantSlug,cartStorageKey]);
+ useEffect(()=>{(async()=>{try{await load();let saved=[];try{saved=JSON.parse(localStorage.getItem(cartStorageKey)||'[]')}catch{}if(Array.isArray(saved)&&saved.length){await syncGuestCart();}}catch(e){setError(e.response?.data?.detail||e.message||'Unable to load checkout')}})()},[tenantSlug,cartStorageKey]);
  const codAvailable=codEnabled&&cart.items.length>0&&cart.items.every(x=>x.cod_enabled!==false);
  useEffect(()=>{if(method==='cod'&&!codAvailable)setMethod('razorpay')},[method,codAvailable]);
  async function addAddress(e){e.preventDefault();setError('');try{const {data}=await api.post('/commerce/addresses',form);await load();setAddress(data.id);setAdding(false)}catch(e){setError(e.response?.data?.detail||'Unable to save address')}}
