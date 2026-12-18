@@ -122,6 +122,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
     stock = tracked_variant_stock + (base_stock if unmanaged_variant_exists or not variants else 0)
     return {
         "id": p.id,
+        "tenant_id": tenant_id,
         "sku": p.sku,
         "name": p.name,
         "category_id": p.category_id,
