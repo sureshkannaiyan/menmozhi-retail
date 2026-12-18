@@ -155,7 +155,7 @@ export default function Storefront({tenantSlug=null}){
   const targetY=toTop?0:productListScrollRef.current;
   window.requestAnimationFrame(()=>window.scrollTo({top:targetY,left:0,behavior:toTop?'smooth':'auto'}));
  }
- async async function allowProviderContact(){
+ async function allowProviderContact(){
   if(!token||currentUser?.role!=='customer'){setNotice('Sign in with a customer account to manage contact-sharing permission.');return}
   if(!selected?.tenant_id){setNotice('Store details are still loading. Please try again.');return}
   setContactConsentBusy(true);
