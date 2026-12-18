@@ -505,7 +505,22 @@ def public_services(request:Request,tenant_slug:str|None=None,q:str|None=None,ca
     if category_id: query=query.where(ServiceListing.category_id==category_id)
     if q: query=query.where(ServiceListing.name.ilike(f"%{q.strip()}%"))
     rows=db.scalars(query.order_by(ServiceListing.created_at.desc())).all()
-    return {"tenant":{"slug":tenant.slug,"name":tenant.display_name},"items":[service_out(x,db) for x in rows]}
+    profile=tenant_setting(db,tenant.id,"business_profile",{}) or {}
+    branding=tenant_setting(db,tenant.id,"business_branding",{}) or {}
+    profile=profile if isinstance(profile,dict) else {}
+    branding=branding if isinstance(branding,dict) else {}
+    return {"tenant":{"slug":tenant.slug,"name":profile.get("display_name") or tenant.display_name,
+        "legal_name":profile.get("legal_name") or "","tagline":profile.get("tagline") or "",
+        "description":profile.get("description") or profile.get("about") or "",
+        "email_masked":_mask_email(str(profile.get("email") or "")),
+        "phone_masked":_mask_phone(str(profile.get("phone") or "")),
+        "website":profile.get("website") or "","logo_url":branding.get("logo_url"),
+        "cover_image_url":branding.get("cover_image_url") or profile.get("cover_image_url"),
+        "address":profile.get("address") or profile.get("address_line1") or "",
+        "city":profile.get("city") or "","state":profile.get("state") or "",
+        "pincode":profile.get("pincode") or profile.get("postal_code") or "",
+        "country":profile.get("country") or "India"},
+        "items":[service_out(x,db) for x in rows]}
 
 @router.get("/storefront/services/{service_slug}")
 def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,user:User|None=Depends(optional_current_user),db:Session=Depends(get_db)):
