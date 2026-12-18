@@ -4,7 +4,7 @@ import {RefreshCw,FileSpreadsheet,Clock3,Info,CheckCircle2,Download,Eye} from 'l
 import Pagination from './Pagination';
 
 const FULFILMENT_STATUSES=[
- 'processing','packed','ready_for_pickup','shipped','in_transit',
+ 'confirmed','processing','packed','ready_for_pickup','shipped','in_transit',
  'delivered','collected','cancelled','returned'
 ];
 const label=value=>String(value||'').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
