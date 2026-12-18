@@ -7,7 +7,7 @@ import secrets
 from io import BytesIO
 from zipfile import ZipFile, ZIP_DEFLATED
 from xml.sax.saxutils import escape
-import hashlib, hmac, json, re, requests
+import hashlib, hmac, json, re, requests, logging
 from fastapi import APIRouter, Depends, HTTPException, Header, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import select, func, or_, and_, exists
@@ -29,6 +29,7 @@ from app.models import (User, Role, Tenant, TenantSetting, Product, ProductVaria
  RetailOrder, RetailOrderItem, OrderInventoryReservation, RetailPayment, RetailRefund, RetailInvoice, BusinessSetting, Branch, ProductImage, UserPrivacyConsent, CommerceActivityEvent, RetailOrderStatusEvent, CustomerIssue, CustomerIssueMessage, UserBranchAccess)
 
 router=APIRouter(prefix='/commerce',tags=['e-commerce'])
+logger=logging.getLogger(__name__)
 
 def commerce_settings_access(user:User=Depends(current_user),db:Session=Depends(get_db)):
  if user.role.code in ('admin','super_admin') or has_permission(db,user,'storefront.manage'):
@@ -285,10 +286,12 @@ def effective_product_tenant_id(db, product):
   return None
  if product.tenant_id:
   return product.tenant_id
- if db is not None and product.retailer_id:
-  owner_tenant=db.scalar(select(Tenant.id).where(Tenant.owner_user_id==product.retailer_id))
-  if owner_tenant:
-   return owner_tenant
+ if db is not None:
+  owner_ids={value for value in (product.retailer_id, product.created_by) if value}
+  if owner_ids:
+   owner_tenants=set(db.scalars(select(Tenant.id).where(Tenant.owner_user_id.in_(owner_ids))).all())
+   if len(owner_tenants)==1:
+    return next(iter(owner_tenants))
  return None
 
 
@@ -355,7 +358,16 @@ def commerce_config(tenant_slug:str|None=None,db:Session=Depends(get_db)):
   shipping_fee=money(cfg.get('shipping_fee',settings.DEFAULT_SHIPPING_FEE))
  except Exception:
   shipping_fee=money(settings.DEFAULT_SHIPPING_FEE)
- return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':settings.PAYMENT_MODE,'simulation_enabled':settings.PAYMENT_MODE=='simulation' and settings.APP_ENV.lower()!='production','business':profile_data,'branding':brand_data}
+ configured_mode=(settings.PAYMENT_MODE or 'simulation').strip().lower()
+ if configured_mode in ('live','razorpay_live'):
+  payment_mode='razorpay_live'
+ elif configured_mode in ('test','razorpay_test'):
+  payment_mode='razorpay_test'
+ elif configured_mode=='simulation' and settings.APP_ENV.lower()=='production':
+  payment_mode='unavailable'
+ else:
+  payment_mode='simulation'
+ return {'tenant':{'id':tenant.id,'slug':tenant.slug,'name':tenant.display_name} if tenant else None,'cod_enabled':bool(cfg.get('cod_enabled',settings.COD_ENABLED)),'shipping_fee':str(shipping_fee),'currency':profile_data.get('currency','INR'),'payment_mode':payment_mode,'simulation_enabled':payment_mode=='simulation','business':profile_data,'branding':brand_data}
 
 def validate_customer_registration_fields(data):
  from app.core.security import validate_customer_password
@@ -688,10 +700,23 @@ def checkout(data:dict,user:User|None=Depends(optional_current_user),db:Session=
    db.commit(); db.refresh(order)
    result=order_dict(order,db); result['guest_access_token']=guest_token; result['guest_tracking_url']=('/guest/order/'+order.id) if guest_token else None; result['payment']={'mode':'simulation','simulation_id':gateway_id,'amount':int(total*100),'currency':'INR','message':'Simulation only. No money will be collected.'}; return result
   creds=creds or menmozhi_credentials(db)
-  if not creds['webhook_secret']: raise HTTPException(503,'Configure the retailer Razorpay webhook secret before enabling gateway payments')
+  if not creds['webhook_secret']: raise HTTPException(503,'Configure the platform Razorpay webhook secret in the backend .env before enabling gateway payments')
   try:
-   resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20); resp.raise_for_status(); gateway=resp.json()
-  except Exception: db.rollback(); raise HTTPException(502,'Unable to create payment order with gateway')
+   resp=requests.post(f"{creds['api_base_url']}/v1/orders",auth=(creds['key_id'],creds['key_secret']),json={'amount':int(total*100),'currency':'INR','receipt':order.order_number,'notes':{'order_id':order.id,'retailer_id':seller_id or ''}},timeout=20)
+   resp.raise_for_status()
+   gateway=resp.json()
+   if not gateway.get('id') or not gateway.get('amount') or not gateway.get('currency'):
+    raise ValueError('Gateway response is missing required order fields')
+  except requests.RequestException as exc:
+   db.rollback()
+   response=getattr(exc,'response',None)
+   status=getattr(response,'status_code',None)
+   logger.exception("Razorpay order creation failed order_id=%s gateway_status=%s",order.id,status)
+   raise HTTPException(502, f"Razorpay could not create the payment order (gateway status: {status or 'connection error'}). Please retry or contact the store.") from exc
+  except (ValueError, KeyError) as exc:
+   db.rollback()
+   logger.exception("Invalid Razorpay order response order_id=%s",order.id)
+   raise HTTPException(502,"Razorpay returned an invalid payment order response. Please retry.") from exc
   pay=RetailPayment(order_id=order.id,gateway='razorpay',gateway_order_id=gateway['id'],amount=total,currency='INR',status='created'); db.add(pay)
   if user:
       for ci in cart: db.delete(ci)
