@@ -486,13 +486,24 @@ def public_service(service_slug:str,request:Request,tenant_slug:str|None=None,us
         "tenant_slug": tenant.slug, "display_name": profile.get("display_name") or tenant.display_name,
         "legal_name": profile.get("legal_name") or "", "tagline": profile.get("tagline") or "",
         "description": profile.get("description") or profile.get("about") or "",
-        "email": profile.get("email") or "", "phone": profile.get("phone") or row.contact_phone or "",
+        "email_masked": _mask_email(str(profile.get("email") or "")),
+        "phone_masked": _mask_phone(str(profile.get("phone") or row.contact_phone or "")),
         "website": profile.get("website") or "", "logo_url": branding.get("logo_url"),
         "cover_image_url": branding.get("cover_image_url") or profile.get("cover_image_url"),
         "address": profile.get("address") or profile.get("address_line1") or "",
         "city": profile.get("city") or "", "state": profile.get("state") or "",
         "pincode": profile.get("pincode") or profile.get("postal_code") or "",
+        "country": profile.get("country") or "India",
+        "business_hours": profile.get("business_hours") or profile.get("working_hours") or {},
+        "business_type": profile.get("business_type") or "",
+        "products_offered": [],
+        "services_offered": [],
     }
+    from app.models.catalog import Product
+    product_names=db.scalars(select(Product.name).where(Product.tenant_id==tenant.id,Product.is_archived.is_(False),Product.is_published.is_(True),Product.status=="approved").order_by(Product.name).limit(12)).all()
+    service_names=db.scalars(select(ServiceListing.name).where(ServiceListing.tenant_id==tenant.id,ServiceListing.status=="published").order_by(ServiceListing.name).limit(20)).all()
+    result["provider"]["products_offered"]=product_names
+    result["provider"]["services_offered"]=service_names
     return result
 
 @router.post("/storefront/services/{service_id}/book")
