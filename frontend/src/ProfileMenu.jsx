@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {api,useAuth} from './store/auth';
-import {UserRound,Settings,LogOut,KeyRound,MapPin,ChevronDown,X,ShieldCheck,Save} from 'lucide-react';
+import {UserRound,Settings,LogOut,KeyRound,MapPin,ChevronDown,X,ShieldCheck,Save,ShoppingBag,Package,CalendarDays,Activity} from 'lucide-react';
 
 const roleLabel=role=>({super_admin:'Super Admin',admin:'Retailer',end_user:'Staff',customer:'Customer'})[role]||String(role||'User').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 
@@ -62,10 +62,11 @@ export default function ProfileMenu({canManageSettings}){
    <header className="profile-popover-head">
     <div className="profile-identity">
      <div className="profile-large-avatar">{(user?.full_name||'U').trim().charAt(0).toUpperCase()}</div>
-     <div className="profile-identity-copy"><b>{user?.full_name||'Account'}</b><span>{user?.email}</span><small><ShieldCheck size={12}/>{roleLabel(user?.role)}</small></div>
+     <div className="profile-identity-copy"><b>{user?.full_name||'Account'}</b><span>{user?.email}</span></div>
     </div>
     <button className="profile-close" onClick={()=>setOpen(false)} aria-label="Close profile"><X size={17}/></button>
    </header>
+   {user?.role==='customer'&&<nav className="profile-marketplace-links" aria-label="Marketplace shortcuts"><a href="/#discover"><ShoppingBag size={16}/> Explore products</a><a href="/my-orders"><Package size={16}/> My orders</a><a href="/my-bookings"><CalendarDays size={16}/> Service bookings</a><a href="/my-activity"><Activity size={16}/> Your activity</a></nav>}
    <nav className="profile-tabs" aria-label="Profile sections">
     <button type="button" className={tab==='profile'?'active':''} onClick={()=>{setTab('profile');setErr('');setMsg('')}}><UserRound size={15}/> Account</button>
     <button type="button" className={tab==='address'?'active':''} onClick={()=>{setTab('address');setErr('');setMsg('')}}><MapPin size={15}/> Address</button>
