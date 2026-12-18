@@ -426,6 +426,7 @@ export default function KioskExperience({tenantSlug=null}){
  return <main className="kiosk-shell mm-kiosk-v2" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
   <div className="kiosk-corner-actions" aria-label="Kiosk quick actions">
    {!token&&<button type="button" title="New visitor" aria-label="Start new visitor" onClick={startNewVisitor}><RefreshCw size={15}/></button>}
+   <button type="button" title="Back to product list" aria-label="Back to product list" onClick={()=>{stopCamera();window.location.href=tenantSlug?'/shop/'+encodeURIComponent(tenantSlug):'/shop'}}><ArrowLeft size={17}/></button>
    <button type="button" title="Camera settings" aria-label="Camera settings" onClick={()=>setSettingsOpen(true)}><Settings size={16}/></button>
    <button type="button" title="Go to home page" aria-label="Go to home page" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={17}/></button>
   </div>
@@ -435,7 +436,7 @@ export default function KioskExperience({tenantSlug=null}){
     <div className="kiosk-rail-label"><span>SELECT A PRODUCT</span><b>{products.length}</b></div>
     <div className="kiosk-product-list">
      {products.map(p=><button type="button" key={p.id} aria-label={`Select ${p.name}`} title={p.name} className={selected?.id===p.id&&source==='catalogue'?'selected':''} onClick={()=>selectProduct(p)}>
-      <span className="kiosk-product-thumb">{p.images?.[0]?.image_url?<img src={photo(p.images[0].image_url)} alt={p.name}/>:<ImageIcon size={20}/>}</span>
+      <span className="kiosk-product-thumb">{p.images?.[0]?.image_url?<img src={photo(p.images[0].image_url)} alt={p.name} loading="lazy" decoding="async"/>:<ImageIcon size={20}/>}</span><span className="kiosk-product-name"><b>{p.name}</b><small>{money(p.selling_price,config.currency||'INR')}</small></span>
       
       {selected?.id===p.id&&source==='catalogue'&&<span className="kiosk-selected-check"><Check size={13}/></span>}
      </button>)}
