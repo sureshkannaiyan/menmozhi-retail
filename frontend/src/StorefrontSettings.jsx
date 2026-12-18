@@ -16,7 +16,7 @@ export default function StorefrontSettings(){
  const [virtualTryOn,setVirtualTryOn]=useState({enabled:false,retailer_enabled:false,available:false});
  const [virtualTryOnBusy,setVirtualTryOnBusy]=useState(false);
  const [serviceOffer,setServiceOffer]=useState({enabled:false,discount_percentage:'10',starts_at:'',ends_at:''});
- const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
+ const [sellerProfile,setSellerProfile]=useState({legal_name:'',gst_registered:false,gstin:'',state:'',country:'India',bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:'',bank_account_type:'',bank_account_masked:null,bank_details_configured:false,bank_verified:false});
  const [sellerBusy,setSellerBusy]=useState(false);
  const [listingSubscription,setListingSubscription]=useState(null);
  const [sellerLedger,setSellerLedger]=useState({items:[],payable_total:'0.00'});
@@ -115,9 +115,9 @@ export default function StorefrontSettings(){
  async function saveSellerProfile(){
   setSellerBusy(true);setMessage('');
   try{
-   const payload={legal_name:sellerProfile.legal_name,gst_registered:!!sellerProfile.gst_registered,gstin:sellerProfile.gstin,state:sellerProfile.state,country:sellerProfile.country};
+   const payload={legal_name:sellerProfile.legal_name,gst_registered:!!sellerProfile.gst_registered,gstin:sellerProfile.gstin,state:sellerProfile.state,country:sellerProfile.country,bank_account_type:sellerProfile.bank_account_type||null};
    if(sellerProfile.bank_account_number||sellerProfile.bank_ifsc||sellerProfile.bank_name||sellerProfile.bank_account_holder){
-    Object.assign(payload,{bank_account_holder:sellerProfile.bank_account_holder,bank_account_number:sellerProfile.bank_account_number,bank_ifsc:sellerProfile.bank_ifsc,bank_name:sellerProfile.bank_name});
+    Object.assign(payload,{bank_account_holder:sellerProfile.bank_account_holder,bank_account_number:sellerProfile.bank_account_number,bank_ifsc:sellerProfile.bank_ifsc,bank_name:sellerProfile.bank_name,bank_account_type:sellerProfile.bank_account_type});
    }
    const {data}=await api.put('/marketplace/seller-profile',payload,{params:tenantParams});
    setSellerProfile(v=>({...v,...data,bank_account_holder:'',bank_account_number:'',bank_ifsc:'',bank_name:''}));
@@ -185,7 +185,7 @@ export default function StorefrontSettings(){
       <small className="text-muted">Status: {listingSubscription?.subscription?.status||'Not subscribed'}{listingSubscription?.subscription?.next_charge_at?' · Next charge: '+new Date(listingSubscription.subscription.next_charge_at).toLocaleDateString():''}</small></div>
      <div className="d-flex gap-2">
       {(!listingSubscription?.subscription||!['active','authenticated','created','pending'].includes(listingSubscription.subscription.status))&&<button type="button" className="btn btn-primary" disabled={subscriptionBusy} onClick={startListingSubscription}>{subscriptionBusy?'Please wait…':'Subscribe annually'}</button>}
-      {isSuperAdmin&&listingSubscription?.subscription&&['active','authenticated','created','pending'].includes(listingSubscription.subscription.status)&&<button type="button" className="btn btn-outline-danger" disabled={subscriptionBusy} onClick={cancelListingSubscription}>Cancel auto-renewal</button>}
+      
      </div>
     </div>
    </div>
@@ -211,6 +211,7 @@ export default function StorefrontSettings(){
     <div className="row g-3">
      <div className="col-md-6"><label className="small fw-semibold">Account holder name</label><input className="form-control" value={sellerProfile.bank_account_holder||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_holder:e.target.value}))}/></div>
      <div className="col-md-6"><label className="small fw-semibold">Bank name</label><input className="form-control" value={sellerProfile.bank_name||''} onChange={e=>setSellerProfile(v=>({...v,bank_name:e.target.value}))}/></div>
+     <div className="col-md-6"><label className="small fw-semibold">Account type</label><select className="form-select" value={sellerProfile.bank_account_type||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_type:e.target.value}))}><option value="">Choose account type</option><option value="savings">Savings Account</option><option value="current">Current Account</option></select><small className="text-muted">Current accounts require GST registration and a valid GSTIN.</small></div>
      <div className="col-md-6"><label className="small fw-semibold">Account number</label><input className="form-control" inputMode="numeric" autoComplete="off" value={sellerProfile.bank_account_number||''} onChange={e=>setSellerProfile(v=>({...v,bank_account_number:e.target.value}))} placeholder="Enter to add or replace"/></div>
      <div className="col-md-6"><label className="small fw-semibold">IFSC</label><input className="form-control text-uppercase" maxLength="11" value={sellerProfile.bank_ifsc||''} onChange={e=>setSellerProfile(v=>({...v,bank_ifsc:e.target.value.toUpperCase()}))} placeholder="e.g. HDFC0001234"/></div>
     </div>
@@ -230,6 +231,7 @@ export default function StorefrontSettings(){
      <div className="col-md-4"><label className="small fw-semibold">Starts at (optional)</label><input className="form-control" type="datetime-local" value={serviceOffer.starts_at||''} onChange={e=>setServiceOffer(v=>({...v,starts_at:e.target.value}))}/></div>
      <div className="col-md-4"><label className="small fw-semibold">Ends at (optional)</label><input className="form-control" type="datetime-local" value={serviceOffer.ends_at||''} onChange={e=>setServiceOffer(v=>({...v,ends_at:e.target.value}))}/></div>
     </div>
+    <div className="d-flex justify-content-end mt-3"><button className="btn btn-primary" type="button" onClick={async()=>{setBusy(true);setMessage('');try{const payload={...serviceOffer,starts_at:serviceOffer.starts_at?new Date(serviceOffer.starts_at).toISOString():null,ends_at:serviceOffer.ends_at?new Date(serviceOffer.ends_at).toISOString():null};const {data}=await api.put('/marketplace/services/offer-defaults',payload,{params:tenantParams});setServiceOffer(v=>({...v,...data,starts_at:data.starts_at?new Date(data.starts_at).toISOString().slice(0,16):'',ends_at:data.ends_at?new Date(data.ends_at).toISOString().slice(0,16):''}));setMessage('Service offer percentage and duration saved successfully.')}catch(e){setMessage(e.response?.data?.detail||'Unable to save service offer.')}finally{setBusy(false)}}} disabled={busy}>{busy?'Saving…':'Submit service offer'}</button></div>
    </div>
    <div className="panel-card mb-3">
     <h5>Checkout & delivery</h5>
