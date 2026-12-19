@@ -243,7 +243,7 @@ def marketplace_home_feed(
                     location["state"])).lower()
                 if category_filter and category_filter not in cat_name.lower():
                     continue
-                if term and term not in haystack:
+                if search_terms and not any(term in haystack for term in search_terms):
                     continue
                 now = datetime.now(timezone.utc)
                 offer_start = service.offer_starts_at
