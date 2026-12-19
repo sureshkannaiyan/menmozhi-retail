@@ -2,7 +2,7 @@
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0041_subscription_quarterly_halfyearly"
+revision = "0041_sub_plan_terms"
 down_revision = "0040_merge_sub_heads"
 branch_labels = None
 depends_on = None
