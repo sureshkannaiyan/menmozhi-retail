@@ -32,7 +32,7 @@ import CategoryWorkspace from './CategoryWorkspace';
 import VisitorsTrendWorkspace from './VisitorsTrendWorkspace';
 import KioskExperience from './KioskExperience';
 import Pagination from './Pagination';
-import {useEffect,useRef,useState} from 'react';
+import {Component,useEffect,useRef,useState} from 'react';
 import {LayoutDashboard,Store,GitBranch,Users,Activity,Settings,Package,Boxes,ShoppingBag,CreditCard,ChartNoAxesCombined,Star,Tags,CalendarDays,ChevronLeft,ChevronRight,LogOut,Bell,Search,Menu,ShieldCheck,Heart,ShoppingCart,MonitorPlay,Sparkles,Building2,Pencil,Info,Check,X,Images,Trash2,Share2,Download} from 'lucide-react';
 import {api,useAuth} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
@@ -42,6 +42,15 @@ function canAccessWorkspace(label,user,codes=[]){if(label==='Overview')return tr
 function roleDisplay(role){return ({super_admin:'Super Admin',admin:'Retailer',end_user:'Staff',staff:'Staff',manager:'Manager',customer:'Customer'})[role]||String(role||'').replaceAll('_',' ')}
 const APPAREL_SIZES=['XS','S','M','L','XL','2XL','3XL'];
 function supportsVirtualTryOn(){return true}
+class CheckoutRenderBoundary extends Component{
+ constructor(props){super(props);this.state={error:null}}
+ static getDerivedStateFromError(error){return {error}}
+ componentDidCatch(error,info){console.error('Checkout render failure',error,info)}
+ render(){
+  if(this.state.error)return <main className="container py-5" style={{maxWidth:760}}><div className="alert alert-danger"><h4>Checkout could not be displayed</h4><p className="mb-2">A page error interrupted checkout. Your cart has not been cleared.</p><small>{String(this.state.error?.message||'Unknown checkout error')}</small></div><div className="d-flex gap-2"><button className="btn btn-primary" onClick={()=>this.setState({error:null})}>Try again</button><button className="btn btn-outline-secondary" onClick={()=>window.history.back()}>Return to store</button></div></main>;
+  return this.props.children;
+ }
+}
 function Login(){
  const login=useAuth(s=>s.login),loading=useAuth(s=>s.loading);
  const checkoutReturn=sessionStorage.getItem('menmozhi_checkout_return')==='1';
@@ -72,7 +81,7 @@ if(window.location.pathname==='/my-issues')return <IssueTracker/>;
 if(window.location.pathname==='/try-on'&&(!token||!user)&&new URLSearchParams(window.location.search).get('mode')!=='kiosk')return <Login/>;
 if(window.location.pathname==='/try-on')return <VirtualTryOn tenantSlug={new URLSearchParams(window.location.search).get('tenant')||null}/>;
 if(window.location.pathname==='/'&&!token)return <TenantDirectory/>;
-if(window.location.pathname==='/checkout')return <Checkout/>;
+if(window.location.pathname==='/checkout')return <CheckoutRenderBoundary><Checkout/></CheckoutRenderBoundary>;
 if(!token||!user)return <Storefront/>;
 if(window.location.pathname==='/my-orders')return <CustomerOrders/>;
 if(window.location.pathname==='/storefront-settings'&&canAccessWorkspace('Settings',user,effectivePermissions))return <StorefrontSettings/>;
