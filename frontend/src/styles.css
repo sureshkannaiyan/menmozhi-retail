@@ -4448,3 +4448,31 @@ body { overflow-x: hidden; }
 }
 .product-card-actions .product-icon-action:disabled,
 .product-icon-action:disabled{opacity:.45;cursor:not-allowed}
+
+
+/* Signed-in customers go straight to discovery, not the public marketing hero. */
+.mm-marketplace-authenticated>.mm-header,
+.mm-marketplace-authenticated>.mm-hero,
+.mm-marketplace-authenticated>.mm-story-section,
+.mm-marketplace-authenticated>.mm-innovation,
+.mm-marketplace-authenticated>.mm-ecosystem-section,
+.mm-marketplace-authenticated>.mm-impact-section,
+.mm-marketplace-authenticated>.mm-benefits-section,
+.mm-marketplace-authenticated>.mm-business-band,
+.mm-marketplace-authenticated>.mm-footer{
+ display:none!important;
+}
+.mm-marketplace-authenticated .mm-category-strip{margin-top:0}
+.mm-marketplace-authenticated .mm-market-content{padding-top:28px}
+.mm-marketplace-authenticated .mm-results-top{position:relative}
+.mm-marketplace-authenticated .mm-load-more{
+ display:flex!important;
+ justify-content:center;
+ padding:24px 12px 40px;
+}
+.mm-marketplace-authenticated .mm-load-more button{
+ min-width:220px;
+ min-height:46px;
+ border-radius:12px;
+ font-weight:700;
+}
