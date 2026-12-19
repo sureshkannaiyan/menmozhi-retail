@@ -65,11 +65,14 @@ def inventory_branch_scope(branch_id=None, tenant_id=None, owner_user_id=None):
     return or_(Inventory.branch_id.is_(None), Inventory.branch_id.in_(active_branch_ids))
 
 
-def has_variant_inventory(db, product_id, variant_id):
-    tracked = exists(select(Inventory.id).where(
+def has_variant_inventory(db, product_id, variant_id, branch_scope=None):
+    filters = [
         Inventory.product_id == product_id,
         Inventory.variant_id == variant_id,
-    ))
+    ]
+    if branch_scope is not None:
+        filters.append(branch_scope)
+    tracked = exists(select(Inventory.id).where(*filters))
     return bool(db.scalar(select(tracked)))
 
 
@@ -102,7 +105,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
     unmanaged_variant_exists = False
     tracked_variant_stock = 0
     for v in variants:
-        variant_managed = has_variant_inventory(db, p.id, v.id)
+        variant_managed = has_variant_inventory(db, p.id, v.id, inventory_branch_scope(branch_id, tenant_id, (p.retailer_id or p.created_by)))
         vstock = available_stock(db, p.id, v.id, branch_id, tenant_id, (p.retailer_id or p.created_by)) if variant_managed else base_stock
         if variant_managed:
             tracked_variant_stock += vstock
