@@ -4514,3 +4514,76 @@ body { overflow-x: hidden; }
 .mm-dashboard-purchase-actions button:nth-child(2):hover:not(:disabled){background:#c65b0a!important;color:#fff!important}
 .mm-dashboard-purchase-actions button:nth-child(3){background:linear-gradient(110deg,#b88b36,#e0bd69)!important;border:1px solid #c49a49!important;color:#142c46!important}
 @media(max-width:600px){.mm-commerce-count{top:-5px;right:-5px;min-width:17px;height:17px;font-size:8px}}
+
+
+/* Virtual Try-On desktop refinements: compact product rail and clear purchase actions. */
+@media(min-width:761px) and (orientation:landscape){
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail{
+  width:112px!important;min-width:112px!important;max-width:112px!important;
+  padding:6px!important;gap:6px!important;align-self:stretch!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-strip{
+  display:flex!important;flex:1 1 auto!important;flex-direction:column!important;
+  align-items:stretch!important;gap:7px!important;min-height:0!important;
+  height:auto!important;overflow-y:auto!important;overflow-x:hidden!important;
+  padding:0!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-tile{
+  display:block!important;flex:0 0 92px!important;width:100%!important;
+  min-height:92px!important;height:92px!important;max-height:92px!important;
+  padding:4px!important;margin:0!important;overflow:hidden!important;
+  border-radius:9px!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-select{
+  display:grid!important;grid-template-columns:minmax(0,1fr)!important;
+  grid-template-rows:60px 12px 11px!important;gap:2px!important;
+  width:100%!important;height:100%!important;padding:0!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-tile-image{
+  width:100%!important;height:60px!important;min-height:60px!important;
+  display:grid!important;place-items:center!important;overflow:hidden!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-tile-image img{
+  width:100%!important;height:100%!important;object-fit:contain!important;object-position:center!important;
+ }
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-select>b,
+ .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-select>small{
+  display:block!important;max-width:100%!important;overflow:hidden!important;
+  text-overflow:ellipsis!important;white-space:nowrap!important;text-align:center!important;
+  font-size:8px!important;line-height:1.2!important;
+ }
+}
+.tryon-page.tryon-pro .tryon-product-rail .tryon-product-tile{align-content:start!important}
+.tryon-page.tryon-pro .tryon-product-rail .tryon-product-tile-image{background:#f2f7ff!important;border-radius:7px!important}
+.tryon-page.tryon-pro .tryon-generate-btn.tryon-submit-btn{
+ background:linear-gradient(110deg,#075be7 0%,#087fc4 100%)!important;
+ color:#fff!important;border:1px solid #0756cf!important;border-radius:13px!important;
+ box-shadow:0 9px 22px rgba(7,91,231,.24)!important;font-weight:850!important;
+}
+.tryon-page.tryon-pro .tryon-generate-btn.tryon-submit-btn:hover:not(:disabled){
+ background:linear-gradient(110deg,#064bbd 0%,#076ca8 100%)!important;
+ transform:translateY(-1px)!important;box-shadow:0 12px 26px rgba(7,91,231,.3)!important;
+}
+.tryon-page.tryon-pro .tryon-generate-btn.tryon-submit-btn:disabled{opacity:.55!important;box-shadow:none!important}
+.tryon-selected-product-card .tryon-selected-product-summary{
+ display:flex;align-items:center;gap:13px;padding:10px 0;
+}
+.tryon-selected-product-card .tryon-selected-product-summary img{
+ width:76px;height:76px;object-fit:contain;border:1px solid #e3ebf7;
+ border-radius:10px;background:#f7faff;
+}
+.tryon-selected-product-summary>div{display:grid;gap:5px}
+.tryon-selected-product-summary b{font-size:20px;color:#155bb5}
+.tryon-selected-product-summary small,.tryon-selected-product-notice{font-size:11px;color:#7186a2}
+.tryon-selected-product-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.tryon-selected-product-actions button{
+ min-height:42px;display:flex;align-items:center;justify-content:center;gap:7px;
+ border-radius:10px;font-size:12px;font-weight:850;cursor:pointer;
+}
+.tryon-selected-product-actions button:first-child{border:1px solid #a9c9f3;background:#eaf3ff;color:#1558b0}
+.tryon-selected-product-actions button:last-child{border:1px solid #0756cf;background:linear-gradient(110deg,#075be7,#087fc4);color:#fff}
+.tryon-selected-product-actions button:disabled{opacity:.45;cursor:not-allowed}
+.tryon-selected-product-notice{display:block;margin-top:8px}
+@media(max-width:760px),(orientation:portrait){
+ .tryon-selected-product-actions button{min-height:40px}
+}
