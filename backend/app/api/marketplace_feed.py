@@ -6,11 +6,16 @@ details remain on the retailer storefront.
 """
 from datetime import datetime, timezone
 from decimal import Decimal
+import json
+import re
+from functools import lru_cache
+from openai import OpenAI
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select, or_, and_, func
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.config import settings
 from app.models import Tenant, Category, Branch
 from app.models.catalog import Product, ProductImage, Inventory
 from app.models.services import ServiceListing
@@ -20,6 +25,32 @@ from app.services.tenancy import tenant_setting
 from app.services.vto_eligibility import vto_category_allowed
 
 router = APIRouter(prefix="/marketplace", tags=["marketplace-home"])
+
+@lru_cache(maxsize=256)
+def understand_marketplace_query(query: str):
+    fallback = {"terms": [x.lower() for x in re.findall(r"[a-z0-9]+", query) if len(x) > 1], "category": None, "brand": None}
+    if not settings.OPENAI_API_KEY or not query.strip():
+        return fallback
+    try:
+        client = OpenAI(api_key=settings.OPENAI_API_KEY, timeout=5.0, max_retries=0)
+        response = client.chat.completions.create(
+            model=settings.MARKETPLACE_SEARCH_MODEL, temperature=0,
+            response_format={"type": "json_object"},
+            messages=[
+                {"role": "system", "content": "Interpret a customer's product or service search for an Indian retail marketplace. Return JSON only with schema {terms: string[], category: string|null, brand: string|null}. Expand colloquial phrases into concise useful synonyms, preserve product names and intent, do not invent brands. At most 8 terms."},
+                {"role": "user", "content": query[:500]},
+            ],
+        )
+        parsed = json.loads(response.choices[0].message.content or "{}")
+        terms = parsed.get("terms")
+        if not isinstance(terms, list): return fallback
+        fallback["terms"] = [str(x).strip().lower() for x in terms[:8] if str(x).strip()]
+        fallback["category"] = str(parsed.get("category") or "").strip().lower() or None
+        fallback["brand"] = str(parsed.get("brand") or "").strip().lower() or None
+        return fallback
+    except Exception:
+        return fallback
+
 
 
 @router.get("/home-feed")
@@ -52,9 +83,10 @@ def marketplace_home_feed(
         raise HTTPException(400, "Minimum price cannot exceed maximum price.")
     if availability not in (None, "", "in_stock", "out_of_stock"):
         raise HTTPException(400, "Invalid availability filter.")
-    term = (q or "").strip().lower()
-    category_filter = (category or "").strip().lower()
-    brand_filter = (brand or "").strip().lower()
+    search_intent = understand_marketplace_query((q or "").strip()) if q else {"terms": [], "category": None, "brand": None}
+    search_terms = search_intent["terms"]
+    category_filter = (category or search_intent.get("category") or "").strip().lower()
+    brand_filter = (brand or search_intent.get("brand") or "").strip().lower()
 
     active_listing_types = (
         select(MarketplaceListingSubscription.tenant_id, MarketplaceListingSubscription.listing_type)
@@ -144,7 +176,7 @@ def marketplace_home_feed(
                     continue
                 if category_filter and category_filter not in cat_name.lower():
                     continue
-                if term and term not in haystack:
+                if search_terms and not any(term in haystack for term in search_terms):
                     continue
                 image_row = db.scalar(
                     select(ProductImage).where(ProductImage.product_id == product.id)
@@ -313,4 +345,5 @@ def marketplace_home_feed(
             for item in sorted(locations)
         ],
         "details_require_login": False,
+        "search": {"mode": "semantic" if settings.OPENAI_API_KEY and q else "keyword", "model": settings.MARKETPLACE_SEARCH_MODEL if settings.OPENAI_API_KEY and q else None},
     }
