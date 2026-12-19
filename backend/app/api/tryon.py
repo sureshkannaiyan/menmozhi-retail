@@ -560,7 +560,7 @@ def tryon_history(
         date_filters.append(func.date(TryOnJob.created_at)>=start)
     if end:
         date_filters.append(func.date(TryOnJob.created_at)<=end)
-    is_retail_admin=user.role.code in ("admin","super_admin","manager","staff") or has_permission(db,user,"orders.view")
+    is_retail_admin=user.role.code in ("admin","super_admin","manager","staff","end_user","retailer") or has_permission(db,user,"orders.view")
     filters=list(date_filters)
     if user.role.code=="super_admin":
         # Platform administrators can review all tenant histories.
