@@ -101,6 +101,14 @@ def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)
     return {"items": items}
 
 
+@router.get("/public-plans")
+def public_subscription_plans(db: Session = Depends(get_db)):
+    """Public read-only pricing for the marketplace landing page; never exposes tenant overrides or gateway credentials."""
+    rows = _plans(db)
+    db.commit()
+    return {"items": [_plan_out(p) for p in rows if p.is_active]}
+
+
 @router.get("/admin/plans")
 def admin_list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if user.role.code != "super_admin":
@@ -312,7 +320,7 @@ def start_subscription(data: dict, request: Request,
         sub_response = requests.post(
             f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": remote_plan["id"], "total_count": 120 if period in ("monthly", "quarterly", "half_yearly") else 10,
+            json={"plan_id": remote_plan["id"], "total_count": {"monthly": 120, "quarterly": 40, "half_yearly": 20, "yearly": 10}[period],
                   "customer_notify": 1,
                   "notes": {"tenant_id": tenant.id, "owner_user_id": owner.id,
                             "plan_code": code, "billing_period": period}},
@@ -626,6 +634,8 @@ async def retailer_subscription_webhook(request: Request, db: Session = Depends(
     status = str(sub_entity.get("status") or "").lower()
     if status:
         row.status = status
+    elif event_type == "payment.failed" and str(payment_entity.get("subscription_id") or "") == subscription_id:
+        row.status = "halted"
     if status == "active":
         row.activated_at = row.activated_at or datetime.now(timezone.utc)
         for key, attr in (("current_start", "current_start_at"), ("current_end", "current_end_at"), ("charge_at", "next_charge_at")):
