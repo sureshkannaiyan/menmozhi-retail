@@ -163,7 +163,7 @@ export default function Storefront({tenantSlug=null}){
   catch(e){setNotice(e.response?.data?.detail||'Unable to save contact-sharing permission.')}
   finally{setContactConsentBusy(false)}
  }
- function openProduct(p){
+ async function openProduct(p){
   if(!detailHistoryActiveRef.current&&!selected){
    productListScrollRef.current=window.scrollY;
    const currentState=window.history.state&&typeof window.history.state==='object'?window.history.state:{};
