@@ -426,7 +426,7 @@ export default function KioskExperience({tenantSlug=null}){
  return <main className="kiosk-shell mm-kiosk-v2" style={{'--kiosk-primary':branding.primary_color||'#075be7','--kiosk-accent':branding.accent_color||'#12d7ef'}}>
   <div className="kiosk-corner-actions" aria-label="Kiosk quick actions">
    {!token&&<button type="button" title="New visitor" aria-label="Start new visitor" onClick={startNewVisitor}><RefreshCw size={15}/></button>}
-   <button type="button" title="Back to product list" aria-label="Back to product list" onClick={()=>{stopCamera();window.location.href=tenantSlug?'/shop/'+encodeURIComponent(tenantSlug):'/shop'}}><ArrowLeft size={17}/></button>
+   <button type="button" title="Back to product list" aria-label="Back to product list" onClick={()=>{stopCamera();window.location.href=token?'/dashboard':tenantSlug?'/shop/'+encodeURIComponent(tenantSlug):'/shop'}}><ArrowLeft size={17}/></button>
    <button type="button" title="Camera settings" aria-label="Camera settings" onClick={()=>setSettingsOpen(true)}><Settings size={16}/></button>
    <button type="button" title="Go to home page" aria-label="Go to home page" onClick={()=>{stopCamera();window.location.href='/'}}><Home size={17}/></button>
   </div>
