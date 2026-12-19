@@ -18,6 +18,8 @@ class RetailerSubscriptionPlan(Base):
     code: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
     monthly_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    quarterly_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
+    half_yearly_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
     yearly_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=0)
     gst_rate: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=18)
     yearly_discount_percent: Mapped[float] = mapped_column(Numeric(5, 2), nullable=False, default=5)
