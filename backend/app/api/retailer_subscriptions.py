@@ -173,8 +173,7 @@ def update_tenant_subscription_pricing(tenant_id: str, data: dict, request: Requ
     tenant = db.get(Tenant, tenant_id)
     if not tenant or tenant.deleted_at:
         raise HTTPException(404, "Retailer tenant not found.")
-    allowed = {"silver_monthly_price", "silver_yearly_price", "gold_monthly_price",
-               "gold_yearly_price", "gst_rate"}
+    allowed = {f"{code}_{period}_price" for code in ("silver", "gold") for period in ("monthly", "quarterly", "half_yearly", "yearly")} | {"gst_rate"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported retailer pricing field.")
     clean = {}
