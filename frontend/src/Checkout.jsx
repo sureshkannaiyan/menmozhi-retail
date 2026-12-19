@@ -3,6 +3,23 @@ import {api,useAuth} from './store/auth';
 import {ArrowLeft,MapPin,PackageCheck,CreditCard,LoaderCircle} from 'lucide-react';
 const productImage=url=>url?(url.startsWith('http')?url:new URL(url,window.location.origin).toString()):'';
 
+let razorpayLoaderPromise=null;
+function ensureRazorpayLoaded(){
+ if(window.Razorpay)return Promise.resolve(true);
+ if(razorpayLoaderPromise)return razorpayLoaderPromise;
+ razorpayLoaderPromise=new Promise((resolve,reject)=>{
+  let script=document.querySelector('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+  const finish=()=>{if(window.Razorpay)resolve(true);else reject(new Error('Razorpay Checkout could not be loaded. Check your internet connection, browser extensions or content blocker, then retry.'))};
+  if(script&&script.dataset.loadFailed==='true'){script.remove();script=null}
+  if(!script){script=document.createElement('script');script.src='https://checkout.razorpay.com/v1/checkout.js';script.async=true;script.crossOrigin='anonymous';document.head.appendChild(script)}
+  if(window.Razorpay){resolve(true);return}
+  script.addEventListener('load',finish,{once:true});
+  script.addEventListener('error',()=>{script.dataset.loadFailed='true';reject(new Error('Unable to load Razorpay Checkout. Please allow checkout.razorpay.com and retry.'))},{once:true});
+  window.setTimeout(()=>{if(!window.Razorpay)reject(new Error('Razorpay Checkout loading timed out. Please retry.'))},15000);
+ }).catch(error=>{razorpayLoaderPromise=null;throw error});
+ return razorpayLoaderPromise;
+}
+
 
 function GuestCheckout({tenantSlug,cartStorageKey}){
  const [items,setItems]=useState([]),[form,setForm]=useState({recipient_name:'',phone:'',email:'',line1:'',line2:'',city:'',state:'',pincode:'',country:'India'}),[method,setMethod]=useState('razorpay'),[config,setConfig]=useState({payment_mode:'simulation',cod_enabled:false,shipping_fee:'0',business:{display_name:'Retail Store'}}),[notes,setNotes]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[order,setOrder]=useState(null),[guestToken,setGuestToken]=useState(''),[simulation,setSimulation]=useState(false);
@@ -31,7 +48,7 @@ function GuestCheckout({tenantSlug,cartStorageKey}){
    if(access)sessionStorage.setItem('menmozhi_guest_order:'+data.id,access);sessionStorage.removeItem('menmozhi_guest_checkout_idem');sessionStorage.removeItem('menmozhi_guest_checkout_token');
    if(method==='razorpay'&&config.payment_mode==='simulation'){setSimulation(true);setMessage('Test simulation only. No money will be collected.');return}
    if(method==='razorpay'){
-    if(!window.Razorpay)throw new Error('Payment checkout is unavailable. Refresh and try again.');
+    await ensureRazorpayLoaded();
     const checkout=new window.Razorpay({key:data.razorpay.key_id,amount:data.razorpay.amount,currency:data.razorpay.currency,name:config.business?.display_name||'Retail Store',description:'Order '+data.order_number,order_id:data.razorpay.order_id,handler:async response=>{try{const verified=await api.post('/commerce/guest/payments/verify',{order_id:data.id,guest_access_token:access,razorpay_payment_id:response.razorpay_payment_id,razorpay_signature:response.razorpay_signature});setOrder(verified.data.order);setMessage('Payment verified. Your order is confirmed.');localStorage.removeItem(cartStorageKey);window.location.assign('/')}catch(e){setError(e.response?.data?.detail||'Payment verification is pending. Keep your secure order access details.')}},modal:{ondismiss:()=>{api.post('/commerce/guest/payments/abandoned',{order_id:data.id,guest_access_token:access}).catch(()=>{});setMessage('Payment window closed. Your order remains pending payment.')}},theme:{color:'#2456a6'}});checkout.open();
    }else{localStorage.removeItem(cartStorageKey);setMessage('Order placed. Payment is due on delivery.')}
   }catch(e){setError(e.response?.data?.detail||e.message||'Unable to place order.')}finally{setBusy(false)}
@@ -123,7 +140,7 @@ function AuthenticatedCheckout(){
  }
  async function placeOrder(){setError('');if(buyerGstRequested){const gstin=buyerGstin.trim().toUpperCase();if(!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]Z[0-9A-Z]$/.test(gstin)) {setError('Enter a valid 15-character GSTIN or turn off GST invoice details.');return}if(!buyerGstName.trim()){setError('Enter the registered GST billing name.');return}}setBusy(true);try{if(!address)throw new Error('Please add or select a delivery address');if(!cart.items.length){await syncGuestCart();const refreshed=await api.get('/commerce/cart',{params:{tenant_slug:tenantSlug||undefined}});if(!refreshed.data.items?.length)throw new Error('Your cart is empty for this retailer store. Return to the store, add the product again and retry.');setCart(refreshed.data);}else localStorage.removeItem(cartStorageKey);const {data}=await api.post('/commerce/checkout',{tenant_slug:tenantSlug||undefined,address_id:address,payment_method:method,notes:notes.trim()||null,buyer_gst_requested:buyerGstRequested,buyer_gstin:buyerGstRequested?buyerGstin.trim().toUpperCase():null,buyer_gst_name:buyerGstRequested?buyerGstName.trim():null},{headers:{'Idempotency-Key':crypto.randomUUID()}});setOrder(data);if(method==='razorpay'&&paymentMode==='simulation'){setSimulationPending(true);setNotice('Simulation mode: no money will be collected. Choose a simulated outcome below.');return}
  if(method==='razorpay'){
-  if(!window.Razorpay)throw new Error('Razorpay Checkout is not loaded. Refresh and try again.');
+  await ensureRazorpayLoaded();
   const checkout=new window.Razorpay({key:data.razorpay.key_id,amount:data.razorpay.amount,currency:data.razorpay.currency,name:storeName,description:`Order ${data.order_number}`,order_id:data.razorpay.order_id,handler:async response=>{try{const verified=await api.post('/commerce/payments/verify',{order_id:data.id,razorpay_payment_id:response.razorpay_payment_id,razorpay_signature:response.razorpay_signature});setOrder(verified.data.order);setNotice('Payment verified. Your order is confirmed.');window.location.assign('/')}catch(e){setError(e.response?.data?.detail||'Payment verification is pending. Please check your orders.')}},modal:{ondismiss:()=>{api.post('/commerce/payments/abandoned',{order_id:data.id}).catch(()=>{});setNotice('Payment window closed. Your order remains pending payment.')}},theme:{color:'#2456a6'}});checkout.open();
  }else{setNotice('Order placed successfully. Payment is due on delivery.');await load()}
  }catch(e){setError(e.response?.data?.detail||e.message||'Unable to place order')}finally{setBusy(false)}}

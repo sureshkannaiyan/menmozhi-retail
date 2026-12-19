@@ -22,15 +22,15 @@ const today=new Date().toISOString().slice(0,10);
 const thirtyDaysAgo=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
 const money=value=>value==null?'—':new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(Number(value||0));
 
-export default function CommerceHistoryWorkspace(){
- const [tab,setTab]=useState('activity');
+export default function CommerceHistoryWorkspace({tryonOnly=false}){
+ const [tab,setTab]=useState(tryonOnly?'tryon':'activity');
  const [rows,setRows]=useState([]);
  const [summary,setSummary]=useState({});
  const [page,setPage]=useState(1);
  const [total,setTotal]=useState(0);
  const [query,setQuery]=useState('');
  const [eventType,setEventType]=useState('');
- const [startDate,setStartDate]=useState(thirtyDaysAgo);
+ const [startDate,setStartDate]=useState(tryonOnly?'':thirtyDaysAgo);
  const [endDate,setEndDate]=useState(today);
  const [loading,setLoading]=useState(false);
  const [error,setError]=useState('');
@@ -74,13 +74,13 @@ export default function CommerceHistoryWorkspace(){
   <div className="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-3">
    <div>
     <span className="eyebrow">CUSTOMER JOURNEYS</span>
-    <h5 className="mb-1">Customer leads & conversion tracker</h5>
-    <p className="text-muted mb-0 small">Track product interest, Virtual Try-On, wishlist, checkout, COD and payment outcomes with customer contact details.</p>
+    <h5 className="mb-1">{tryonOnly?'My Virtual Try-On history':'Customer leads & conversion tracker'}</h5>
+    <p className="text-muted mb-0 small">{tryonOnly?'Review your previous Virtual Try-On generations and their results.':'Track product interest, Virtual Try-On, wishlist, checkout, COD and payment outcomes with customer contact details.'}</p>
    </div>
    <button className="btn btn-outline-primary btn-sm" onClick={()=>load(page)} disabled={loading}><RefreshCw size={14}/> Refresh</button>
   </div>
   <div className="d-flex flex-wrap gap-2 mb-3">
-   <button className={'btn btn-sm '+(tab==='activity'?'btn-primary':'btn-outline-primary')} onClick={()=>{setTab('activity');setPage(1)}}><Activity size={14}/> Customer activity</button>
+   {!tryonOnly&&<button className={'btn btn-sm '+(tab==='activity'?'btn-primary':'btn-outline-primary')} onClick={()=>{setTab('activity');setPage(1)}}><Activity size={14}/> Customer activity</button>}
    <button className={'btn btn-sm '+(tab==='tryon'?'btn-primary':'btn-outline-primary')} onClick={()=>{setTab('tryon');setPage(1)}}><Camera size={14}/> Try-On generation history</button>
   </div>
   <div className="row g-2 align-items-end mb-3">
