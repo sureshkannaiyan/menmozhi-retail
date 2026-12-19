@@ -1028,3 +1028,5 @@
  .product-card-actions .product-icon-action svg{width:17px;height:17px}
  .product-card-details{margin:10px 0 7px}
 }
+
+.product-card-actions.without-tryon{grid-template-columns:repeat(2,minmax(0,1fr))}
