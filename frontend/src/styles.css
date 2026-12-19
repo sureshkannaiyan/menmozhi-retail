@@ -4357,3 +4357,67 @@ body { overflow-x: hidden; }
  .mm-kiosk-v2 .kiosk-capture-actions .kiosk-tryon-action{min-height:50px!important;padding:11px 14px!important;font-size:15px!important}
  .mm-kiosk-v2 .kiosk-back-live-icon{width:42px!important;height:42px!important;top:9px!important;right:9px!important}
 }
+
+
+/* Kiosk catalogue rail: use the full tile for the product image instead of
+   leaving unused vertical space below a small thumbnail. */
+.mm-kiosk-v2 .kiosk-product-list>button{
+ display:grid!important;
+ grid-template-columns:minmax(0,1fr)!important;
+ grid-template-rows:76px 22px!important;
+ align-items:stretch!important;
+ gap:3px!important;
+ min-height:106px!important;
+ height:106px!important;
+ padding:5px!important;
+ overflow:hidden!important;
+}
+.mm-kiosk-v2 .kiosk-product-thumb{
+ display:grid!important;
+ grid-column:1!important;
+ grid-row:1!important;
+ place-items:center!important;
+ width:100%!important;
+ height:76px!important;
+ min-height:76px!important;
+ overflow:hidden!important;
+ border-radius:8px!important;
+ background:linear-gradient(145deg,#f7faff,#eaf2fc)!important;
+}
+.mm-kiosk-v2 .kiosk-product-thumb>img{
+ display:block!important;
+ width:100%!important;
+ height:100%!important;
+ max-width:100%!important;
+ max-height:100%!important;
+ object-fit:contain!important;
+ object-position:center!important;
+}
+.mm-kiosk-v2 .kiosk-product-name{
+ display:flex!important;
+ grid-column:1!important;
+ grid-row:2!important;
+ min-width:0!important;
+ align-items:center!important;
+ justify-content:center!important;
+ overflow:hidden!important;
+}
+.mm-kiosk-v2 .kiosk-product-name b{
+ display:-webkit-box!important;
+ overflow:hidden!important;
+ -webkit-box-orient:vertical!important;
+ -webkit-line-clamp:1!important;
+ text-align:center!important;
+ font-size:8px!important;
+ line-height:1.2!important;
+}
+@media(max-width:760px),(orientation:portrait){
+ .mm-kiosk-v2 .kiosk-product-list>button{
+  flex:0 0 104px!important;
+  grid-template-columns:minmax(0,1fr)!important;
+  grid-template-rows:76px 22px!important;
+  min-height:106px!important;
+  height:106px!important;
+ }
+ .mm-kiosk-v2 .kiosk-product-thumb{height:76px!important;min-height:76px!important}
+}
