@@ -411,7 +411,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
     name:'Menmozhi Technologies',description:'Virtual Try-On image credits',order_id:data.razorpay.order_id,
     handler:async response=>{
      try{
-      await api.post('/tryon/credits/verify',{purchase_id:data.purchase_id,razorpay_payment_id:response.razorpay_payment_id,razorpay_signature:response.razorpay_signature});
+      await api.post('/tryon/credits/verify',{purchase_id:data.purchase_id,razorpay_order_id:response.razorpay_order_id||data.razorpay.order_id,razorpay_payment_id:response.razorpay_payment_id,razorpay_signature:response.razorpay_signature});
       const [usageResponse]=await Promise.all([api.get('/tryon/me/usage'),api.get('/tryon/credits/me')]);
       setUsage(usageResponse.data);setTopupQuote(null);setTopupOpen(false);
       setProductNotice('Payment verified. Your image credits are ready to use.');setError('');

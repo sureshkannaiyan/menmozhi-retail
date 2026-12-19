@@ -801,6 +801,7 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
         raise HTTPException(404,"Try-On credit purchase not found")
     payment_id=str(payload.get("razorpay_payment_id") or "")
     signature=str(payload.get("razorpay_signature") or "")
+    client_order_id=str(payload.get("razorpay_order_id") or "")
     if purchase.status=="captured":
         if purchase.gateway_payment_id==payment_id:
             wallet=_ai_wallet(db,user.id)
@@ -810,6 +811,8 @@ def verify_tryon_credit_order(payload:dict,user:User=Depends(tryon_actor),db:Ses
         raise HTTPException(409,"This Try-On credit order is no longer payable")
     if not payment_id or not signature:
         raise HTTPException(400,"Razorpay payment details are incomplete")
+    if client_order_id and not hmac.compare_digest(client_order_id,purchase.gateway_order_id):
+        raise HTTPException(409,"Razorpay returned an order reference that does not match this credit purchase. Please contact support before retrying payment.")
     creds=menmozhi_credentials(db)
     expected=hmac.new(
         creds["key_secret"].encode(),

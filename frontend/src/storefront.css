@@ -1034,3 +1034,22 @@
 
 /* Public retailer-store service listings */
 .shop-services-section{margin:48px 0 24px;padding-top:30px;border-top:1px solid #e8edf3}.shop-services-all{display:inline-flex;align-items:center;gap:8px;border:1px solid #cbd8e7;border-radius:999px;padding:10px 16px;color:#153b60;text-decoration:none;font-weight:650}.shop-services-all svg{transform:rotate(180deg)}.shop-services-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:18px}.shop-service-card{overflow:hidden;border:1px solid #e4eaf1;border-radius:16px;background:#fff;box-shadow:0 8px 24px rgba(20,48,75,.06)}.shop-service-card>img{display:block;width:100%;height:160px;object-fit:cover;background:#f4f6f8}.shop-service-card-body{padding:16px}.shop-service-card-body>small{color:#8a6b25;font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}.shop-service-card-body h3{margin:7px 0;font-size:18px;color:#173653}.shop-service-card-body p{min-height:42px;margin:0 0 12px;color:#687789;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.shop-service-price{margin-bottom:14px;color:#203e5c;font-size:13px;font-weight:700}.shop-service-card-body>a{display:inline-flex;align-items:center;gap:8px;color:#15518a;font-size:13px;font-weight:750;text-decoration:none}.shop-service-card-body>a:hover{text-decoration:underline}@media(max-width:600px){.shop-services-section{margin-top:32px;padding-top:22px}.shop-services-grid{grid-template-columns:1fr 1fr;gap:10px}.shop-service-card>img{height:110px}.shop-service-card-body{padding:11px}.shop-service-card-body h3{font-size:15px}.shop-service-card-body p{font-size:12px;min-height:36px}.shop-services-all{font-size:12px;padding:8px 10px}}
+
+
+/* Kiosk product rail: compact, content-sized catalogue cards on touch devices. */
+.kiosk-shell .kiosk-product-list{display:flex;flex-direction:column;align-items:stretch;gap:8px;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 5px 8px;}
+.kiosk-shell .kiosk-product-list>button{position:relative;display:grid;grid-template-columns:76px minmax(0,1fr);align-items:center;gap:9px;width:100%;min-height:84px;height:auto;max-height:104px;padding:7px 34px 7px 7px;flex:0 0 auto;text-align:left;}
+.kiosk-shell .kiosk-product-thumb{display:block;width:76px;height:68px;min-width:76px;overflow:hidden;border-radius:8px;}
+.kiosk-shell .kiosk-product-thumb img{display:block;width:100%;height:100%;object-fit:contain;}
+.kiosk-shell .kiosk-product-name{display:flex;min-width:0;flex-direction:column;gap:4px;overflow:hidden;}
+.kiosk-shell .kiosk-product-name b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;line-height:1.25;}
+.kiosk-shell .kiosk-product-name small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.kiosk-shell .kiosk-product-quick-actions{right:4px!important;top:50%!important;transform:translateY(-50%);}
+@media(max-width:900px),(orientation:portrait){
+ .kiosk-shell.mm-kiosk-v2 .kiosk-capture-controls{display:flex!important;flex-direction:column;align-items:stretch;gap:7px!important;width:min(100%,420px)!important;max-width:420px!important;margin:8px auto 0;padding:8px!important;}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-mode-actions{display:flex!important;justify-content:center;gap:8px!important;}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-mode-pill{display:inline-flex!important;align-items:center;justify-content:center;flex:1;min-height:38px!important;}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-capture-actions{display:flex!important;justify-content:center;align-items:center;gap:8px!important;}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-capture-icon-only{display:grid!important;width:42px!important;min-width:42px!important;height:40px!important;min-height:40px!important;}
+ .kiosk-shell.mm-kiosk-v2 .kiosk-tryon-action{display:inline-flex!important;align-items:center;justify-content:center;min-height:40px!important;height:auto!important;padding:8px 14px!important;border:1px solid rgba(255,255,255,.65)!important;border-radius:10px!important;background:linear-gradient(110deg,#087fc4,#164ee8)!important;color:#fff!important;text-shadow:none!important;font-size:13px!important;}
+}
