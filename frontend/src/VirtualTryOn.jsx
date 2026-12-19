@@ -547,6 +547,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    </div>
    <div className="tryon-pro-card tryon-single-capture-card">
     <div className="tryon-single-capture-status">{captureCountdown>0?`Capturing in ${captureCountdown}…`:photos.front?'Photo captured. Starting your fitting…':'Position yourself in the camera frame.'}</div>
+    <button type="button" className="tryon-measurements-action" onClick={()=>{if(currentUser?.role==='customer'){setBodyDraft(bodyMeasurements||{});setBodyEditOnly(!!bodyMeasurements);setBodyPromptOpen(true)}else{setError('Body measurements can be managed from a customer account profile.')}}} title="Body measurements" aria-label="Body measurements"><Ruler size={17}/><span>Body Measurements</span></button>
     <button type="button" className="tryon-generate-btn tryon-submit-btn" onClick={()=>startCaptureCountdown()} disabled={busy||generationBusy||!allowed||!consentLoaded||!usage||captureCountdown>0}>
      {busy||generationBusy?<><RefreshCw className="spin"/> Creating your look…</>:captureCountdown>0?`Capture in ${captureCountdown}`:<><Sparkles size={19}/> Try On</>}
     </button>

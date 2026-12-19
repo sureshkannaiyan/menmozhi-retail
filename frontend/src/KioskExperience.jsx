@@ -4,7 +4,7 @@ import {api,useAuth} from './store/auth';
 import {
  ArrowLeft,Camera,Check,Home,Info,MonitorPlay,RefreshCw,
  RotateCcw,ShoppingBag,X,LogIn,Settings,Image as ImageIcon,Sparkles,Heart,
- Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal,Zap
+ Download,Share2,History,ShieldCheck,CreditCard,Layers,CheckCircle2,SlidersHorizontal,Expand,SwitchCamera,MoveDiagonal,Zap,Ruler
 } from 'lucide-react';
 import './storefront.css';
 import {productImageUrl} from './utils/productMedia';
@@ -478,6 +478,7 @@ export default function KioskExperience({tenantSlug=null}){
      {outputMode==='four'&&<><div className="kiosk-view-guide" role="status"><b>Step {VIEW_ORDER.indexOf(currentView)+1} of 4 · {VIEW_LABEL[currentView]} view</b><span>{({front:'Face the camera directly. Stand upright and keep your upper body clearly visible.',back:'Turn around so your back faces the camera. Keep the same distance from the camera.',left:'Turn your left side toward the camera. Keep your shoulders and side profile visible.',right:'Turn your right side toward the camera. Keep your shoulders and side profile visible.'})[currentView]}</span><small>{completedViews.length} of 4 views captured. Capture each angle in sequence; the next angle will be selected automatically.</small></div><div className="kiosk-view-steps">{VIEW_ORDER.map((view,index)=><button type="button" key={view} className={captureTarget===view?'active':photos[view]?'done':''} disabled={index>completedViews.length&&!photos[view]} onClick={()=>setCaptureTarget(view)}><span>{photos[view]?<Check size={12}/>:index+1}</span>{VIEW_LABEL[view]}</button>)}</div></>}
      <div className="kiosk-capture-actions">
       <button type="button" className="kiosk-capture-photo kiosk-capture-icon-only" title={photos[currentView]?'Retake captured view':`Capture ${VIEW_LABEL[currentView]} view`} aria-label={photos[currentView]?'Retake captured view':`Capture ${VIEW_LABEL[currentView]} view`} onClick={()=>captureView(currentView)} disabled={!stream||!consent?.ai_photo_processing||isGenerating||tryonBusy}><Camera size={24}/></button>
+      <button type="button" className="kiosk-body-measurements-action" onClick={()=>setNotice('Body measurements are managed from the customer account profile.')} title="Body measurements" aria-label="Body measurements"><Ruler size={15}/><span>Body Measurements</span></button>
       <button type="button" className="kiosk-tryon-action" onClick={submitTryOn} disabled={!consent?.ai_photo_processing||!sessionReady||missingViews.length>0||tryonBusy||isGenerating||!stream}><Sparkles size={18}/><b>{tryonBusy?'Preparing…':isGenerating?'Generating…':'Try On'}</b><span>→</span></button>
      </div>
      {outputMode==='single'&&<small className="kiosk-capture-hint">{photos.front?'Front photo captured. Retake or press TryOn Now.':'Capture one front-facing photo before starting Try-On.'}</small>}
