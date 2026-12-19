@@ -1,14 +1,14 @@
 import {useEffect,useState} from 'react';
 import {api} from './store/auth';
 import {productImageUrl} from './utils/productMedia';
-import {ArrowRight,Briefcase,RefreshCw,ShoppingBag,Store,ShoppingCart,Sparkles,Zap,Filter} from 'lucide-react';
+import {ArrowRight,Briefcase,RefreshCw,ShoppingBag,Store,ShoppingCart,Sparkles,Zap,Filter,Search} from 'lucide-react';
 
 const money=(value,currency='INR')=>new Intl.NumberFormat('en-IN',{style:'currency',currency,maximumFractionDigits:0}).format(Number(value||0));
 
 export default function MarketplaceDashboard(){
  const [data,setData]=useState({products:[],services:[],counts:{products:0,services:0},categories:{products:[],services:[]},locations:[],pagination:{}});
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[action,setAction]=useState(''),[notice,setNotice]=useState('');
- const [query,setQuery]=useState(''),[type,setType]=useState('all'),[category,setCategory]=useState(''),[city,setCity]=useState(''),[availability,setAvailability]=useState(''),[minPrice,setMinPrice]=useState(''),[maxPrice,setMaxPrice]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(8);
+ const [query,setQuery]=useState(''),[searchText,setSearchText]=useState(''),[type,setType]=useState('all'),[category,setCategory]=useState(''),[city,setCity]=useState(''),[availability,setAvailability]=useState(''),[minPrice,setMinPrice]=useState(''),[maxPrice,setMaxPrice]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(24);
  useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),2000);return()=>clearTimeout(t)},[notice]);
  useEffect(()=>{
   let active=true;setLoading(true);setError('');
@@ -38,7 +38,7 @@ export default function MarketplaceDashboard(){
    <a className="btn btn-outline-primary btn-sm" href="/shop">Explore marketplace <ArrowRight size={15}/></a>
   </div>
   <div className="row g-2 align-items-end mb-3 mm-customer-marketplace-filters">
-   <div className="col-12 col-md-4"><label className="form-label small fw-semibold">Search</label><input className="form-control" value={query} onChange={e=>changeFilter(setQuery,e.target.value)} placeholder="Search by name, need, style, brand or service"/></div>
+   <div className="col-12 col-md-4"><label className="form-label small fw-semibold">Search</label><div className="input-group"><input className="form-control" value={searchText} onChange={e=>setSearchText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();changeFilter(setQuery,searchText)}}} placeholder="Search by name, need, style, brand or service"/><button className="btn btn-primary" type="button" aria-label="Search marketplace" title="Search" onClick={()=>changeFilter(setQuery,searchText)}><Search size={17}/></button></div></div>
    <div className="col-6 col-md-2"><label className="form-label small fw-semibold">Listing type</label><select className="form-select" value={type} onChange={e=>changeFilter(setType,e.target.value)}><option value="all">All listings</option><option value="products">Products</option><option value="services">Services</option></select></div>
    <div className="col-6 col-md-2"><label className="form-label small fw-semibold">Category</label><select className="form-select" value={category} onChange={e=>changeFilter(setCategory,e.target.value)}><option value="">All categories</option>{categories.map(x=><option key={x} value={x}>{x}</option>)}</select></div>
    <div className="col-6 col-md-2"><label className="form-label small fw-semibold">City</label><select className="form-select" value={city} onChange={e=>changeFilter(setCity,e.target.value)}><option value="">All cities</option>{[...new Set(locations.map(x=>x.city).filter(Boolean))].sort().map(x=><option key={x} value={x}>{x}</option>)}</select></div>
