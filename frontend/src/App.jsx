@@ -151,7 +151,7 @@ return <div className={`app-shell ${user.role==='customer'?'customer-shell':''} 
 {active==='Commerce History'&&canAccessWorkspace('Commerce History',user,effectivePermissions)&&<CommerceHistoryWorkspace/>}
 {active==='Try-On History'&&canAccessWorkspace('Try-On History',user,effectivePermissions)&&<CommerceHistoryWorkspace tryonOnly/>}
 {active==='Issues Tracker'&&canAccessWorkspace('Issues Tracker',user,effectivePermissions)&&<IssueTracker admin/>}
-{active==='Billing'&&canAccessWorkspace('Billing',user,effectivePermissions)&&<BillingWorkspace/>} 
+{active==='Billing'&&canAccessWorkspace('Billing',user,effectivePermissions)&&<><BillingWorkspace/>{user.role==='super_admin'&&<RetailerSubscriptions notify={setNotice}/>}</>} 
 {!['Overview','Tenant Management','Business Profile','Branches','Users & Roles','Audit Logs','Products','Categories','Inventory','Orders','Commerce History','Try-On History','Issues Tracker','Billing','CRM','Reports','Visitors Trend','AI Credits','Settings','Reviews'].includes(active)&&<div className="panel-card"><h4>{active}</h4><p className="text-muted mb-0">This section is not available for the current account or route.</p></div>}
 </div></main></div>}
 
