@@ -46,7 +46,7 @@ def _plans(db):
     rows = db.scalars(select(RetailerSubscriptionPlan).order_by(RetailerSubscriptionPlan.code)).all()
     if not rows:
         rows = [
-            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=0, yearly_price=0,
+            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=0, quarterly_price=0, half_yearly_price=0, yearly_price=0,
                                      gst_rate=18, yearly_discount_percent=5, is_active=False),
             RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=0, yearly_price=0,
                                      gst_rate=18, yearly_discount_percent=5, is_active=False),
@@ -59,17 +59,18 @@ def _plans(db):
 def _plan_out(plan):
     return {
         "id": plan.id, "code": plan.code, "name": plan.name,
-        "monthly_price": str(plan.monthly_price), "yearly_price": str(plan.yearly_price),
+        "monthly_price": str(plan.monthly_price), "quarterly_price": str(plan.quarterly_price),
+        "half_yearly_price": str(plan.half_yearly_price), "yearly_price": str(plan.yearly_price),
         "gst_rate": str(plan.gst_rate), "yearly_discount_percent": str(plan.yearly_discount_percent),
         "is_active": bool(plan.is_active),
     }
 
 
 def _quote(plan, period):
-    if period not in ("monthly", "yearly"):
-        raise HTTPException(400, "billing_period must be monthly or yearly.")
-    base = _money(plan.monthly_price if period == "monthly" else plan.yearly_price)
-    discount_rate = Decimal("0") if period == "monthly" else Decimal(str(plan.yearly_discount_percent))
+    if period not in ("monthly", "quarterly", "half_yearly", "yearly"):
+        raise HTTPException(400, "Choose monthly, quarterly, half_yearly or yearly billing.")
+    base = _money(getattr(plan, period + "_price"))
+    discount_rate = Decimal(str(plan.yearly_discount_percent)) if period == "yearly" else Decimal("0")
     discount = _money(base * discount_rate / Decimal("100"))
     taxable = base - discount
     gst_rate = Decimal(str(plan.gst_rate))
@@ -89,7 +90,7 @@ def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)
             TenantSetting.tenant_id == tenant.id, TenantSetting.key == "retailer_subscription_pricing"))
         overrides = pricing_row.value if pricing_row and isinstance(pricing_row.value, dict) else {}
         for item in items:
-            for period in ("monthly", "yearly"):
+            for period in ("monthly", "quarterly", "half_yearly", "yearly"):
                 key = f"{item['code']}_{period}_price"
                 if key in overrides:
                     item[f"{period}_price"] = overrides[key]
@@ -117,12 +118,12 @@ def update_plan(code: str, data: dict, request: Request,
     code = code.strip().lower()
     if code not in ("silver", "gold"):
         raise HTTPException(404, "Plan not found.")
-    allowed = {"name", "monthly_price", "yearly_price", "gst_rate", "yearly_discount_percent", "is_active"}
+    allowed = {"name", "monthly_price", "quarterly_price", "half_yearly_price", "yearly_price", "gst_rate", "yearly_discount_percent", "is_active"}
     if set(data) - allowed:
         raise HTTPException(400, "Unsupported plan field.")
     plan = next((p for p in _plans(db) if p.code == code), None)
     try:
-        for field in ("monthly_price", "yearly_price", "gst_rate", "yearly_discount_percent"):
+        for field in ("monthly_price", "quarterly_price", "half_yearly_price", "yearly_price", "gst_rate", "yearly_discount_percent"):
             if field in data:
                 value = Decimal(str(data[field]))
                 if not value.is_finite() or value < 0 or value > (100 if field in ("gst_rate", "yearly_discount_percent") else 10000000):
@@ -139,8 +140,8 @@ def update_plan(code: str, data: dict, request: Request,
             plan.is_active = data["is_active"]
     except (ValueError, ArithmeticError):
         raise HTTPException(400, "Enter valid non-negative prices, GST and discount values.")
-    if plan.is_active and (_money(plan.monthly_price) <= 0 or _money(plan.yearly_price) <= 0):
-        raise HTTPException(400, "Set positive monthly and yearly prices before activating this plan.")
+    if plan.is_active and any(_money(getattr(plan, f"{period}_price")) <= 0 for period in ("monthly", "quarterly", "half_yearly", "yearly")):
+        raise HTTPException(400, "Set positive prices for all four billing periods before activating this plan.")
     plan.updated_by = user.id
     db.add(AuditLog(actor_user_id=user.id, action="retailer_subscription.plan_updated",
                     resource_type="retailer_subscription_plan", resource_id=plan.id,
@@ -294,8 +295,8 @@ def start_subscription(data: dict, request: Request,
     owner = db.get(User, tenant.owner_user_id)
     if not owner:
         raise HTTPException(409, "Retailer owner account was not found.")
-    interval = 1
-    razor_period = "monthly" if period == "monthly" else "yearly"
+    interval = {"monthly": 1, "quarterly": 3, "half_yearly": 6, "yearly": 1}[period]
+    razor_period = "yearly" if period == "yearly" else "monthly"
     try:
         plan_response = requests.post(
             f"{gateway['api_base_url']}/v1/plans",
@@ -312,7 +313,7 @@ def start_subscription(data: dict, request: Request,
         sub_response = requests.post(
             f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": remote_plan["id"], "total_count": 120 if period == "monthly" else 10,
+            json={"plan_id": remote_plan["id"], "total_count": 120 if period in ("monthly", "quarterly", "half_yearly") else 10,
                   "customer_notify": 1,
                   "notes": {"tenant_id": tenant.id, "owner_user_id": owner.id,
                             "plan_code": code, "billing_period": period}},
