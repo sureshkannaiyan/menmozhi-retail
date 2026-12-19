@@ -4502,3 +4502,15 @@ body { overflow-x: hidden; }
 @media(max-width:600px){
  .tryon-page.tryon-pro .tryon-inline-camera-stage>.tryon-product-rail .tryon-product-tile{flex-basis:68px!important;height:68px!important;min-height:68px!important}
 }
+
+
+/* Customer dashboard commerce shortcuts and distinct purchase actions. */
+.mm-commerce-shortcut{position:relative!important}
+.mm-commerce-count{position:absolute;top:-6px;right:-7px;min-width:18px;height:18px;padding:0 5px;display:grid;place-items:center;border:2px solid #fff;border-radius:999px;background:#1558b0;color:#fff;font-size:9px;font-weight:900;line-height:1}
+.mm-commerce-count.wishlist{background:#d94b70}
+.mm-dashboard-purchase-actions button:first-child{background:#e8f1ff!important;border:1px solid #9fc2f5!important;color:#1558b0!important}
+.mm-dashboard-purchase-actions button:first-child:hover:not(:disabled){background:#1558b0!important;color:#fff!important}
+.mm-dashboard-purchase-actions button:nth-child(2){background:#fff0df!important;border:1px solid #f4bd83!important;color:#a84b08!important}
+.mm-dashboard-purchase-actions button:nth-child(2):hover:not(:disabled){background:#c65b0a!important;color:#fff!important}
+.mm-dashboard-purchase-actions button:nth-child(3){background:linear-gradient(110deg,#b88b36,#e0bd69)!important;border:1px solid #c49a49!important;color:#142c46!important}
+@media(max-width:600px){.mm-commerce-count{top:-5px;right:-5px;min-width:17px;height:17px;font-size:8px}}

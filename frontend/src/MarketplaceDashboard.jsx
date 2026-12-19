@@ -25,7 +25,7 @@ export default function MarketplaceDashboard(){
  const hasMore=type==='products'?!!data.pagination?.products_has_more:type==='services'?!!data.pagination?.services_has_more:!!(data.pagination?.products_has_more||data.pagination?.services_has_more);
  async function purchase(item,buyNow=false){
   if(action)return;setAction(item.id);setNotice('');
-  try{await api.post('/commerce/cart/items',{product_id:item.id,quantity:1,tenant_slug:item.store.slug});
+  try{await api.post('/commerce/cart/items',{product_id:item.id,quantity:1,tenant_slug:item.store.slug});window.dispatchEvent(new Event('menmozhi:commerce-updated'));
    if(buyNow){window.location.assign('/checkout?tenant='+encodeURIComponent(item.store.slug));return}
    setNotice(item.name+' added to cart.');
   }catch(error){setNotice(error.response?.data?.detail||'Unable to add this product to your cart.')}
