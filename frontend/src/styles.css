@@ -4086,8 +4086,7 @@ body { overflow-x: hidden; }
 .tryon-pro .tryon-generation-stage,
 .mm-kiosk-v2 .kiosk-generation-stage{background:transparent!important}
 .tryon-pro .tryon-generation-source-image{
-  filter:none!important;brightness:1!important;
-  opacity:1!important;background:transparent!important;
+  filter:none!important;opacity:1!important;background:transparent!important;
 }
 .tryon-pro .tryon-generation-stage>video,
 .mm-kiosk-v2 .kiosk-generation-stage>video{
