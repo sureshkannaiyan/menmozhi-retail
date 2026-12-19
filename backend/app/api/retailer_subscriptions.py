@@ -320,7 +320,7 @@ def start_subscription(data: dict, request: Request,
         sub_response = requests.post(
             f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": remote_plan["id"], "total_count": {"monthly": 120, "quarterly": 40, "half_yearly": 20, "yearly": 10}[period],
+            json={"plan_id": remote_plan["id"], "total_count": {"monthly": 60, "quarterly": 20, "half_yearly": 10, "yearly": 5}[period],
                   "customer_notify": 1,
                   "notes": {"tenant_id": tenant.id, "owner_user_id": owner.id,
                             "plan_code": code, "billing_period": period}},
