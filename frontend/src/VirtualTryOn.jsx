@@ -23,7 +23,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const [activeTenantSlug,setActiveTenantSlug]=useState(initialTenantSlug||'');
  const [tryonTenantOptions,setTryonTenantOptions]=useState([]),[tenantOptionsLoading,setTenantOptionsLoading]=useState(false);
  const isSuperAdmin=currentUser?.role==='super_admin';
- const isRetailAdmin=['admin','super_admin','manager','staff','end_user'].includes(currentUser?.role);
+ const isRetailAdmin=['admin','super_admin','manager','staff','end_user','retailer'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
  const initialViewMode=new URLSearchParams(window.location.search).get('view_mode')==='four'?'four':'single';
@@ -109,13 +109,19 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
      const {data:guest}=await api.post('/tryon/guest/session');
      if(active)setGuestSession(guest);
     }
-    const [consentResponse,usageResponse]=await Promise.all([
-     api.get('/tryon/consent'),
-     api.get('/tryon/me/usage'),
-    ]);
-    if(!active)return;
-    setConsent(consentResponse.data);setUsage(usageResponse.data);
-    await loadHistory(1);
+    try{
+     const {data:consentData}=await api.get('/tryon/consent');
+     if(active)setConsent(consentData);
+    }catch(e){
+     if(active)setError(e.response?.data?.detail||'Unable to load photo-processing consent.');
+    }
+    try{
+     const {data:usageData}=await api.get('/tryon/me/usage');
+     if(active)setUsage(usageData);
+    }catch(e){
+     // Usage/credit widgets are optional; their failure must never block history.
+    }
+    if(active)await loadHistory(1);
    }catch(e){
     if(active)setError(e.response?.data?.detail||'Unable to start the Virtual Try-On session.');
    }finally{if(active)setConsentLoaded(true)}
