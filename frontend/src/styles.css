@@ -4421,3 +4421,30 @@ body { overflow-x: hidden; }
  }
  .mm-kiosk-v2 .kiosk-product-thumb{height:76px!important;min-height:76px!important}
 }
+
+
+/* Distinguish purchase actions at a glance throughout the storefront. */
+.product-card-actions .product-icon-action.cart,
+.product-icon-action.cart{
+ background:#e8f1ff!important;
+ color:#1558b0!important;
+ border:1px solid #9fc2f5!important;
+}
+.product-card-actions .product-icon-action.cart:hover,
+.product-icon-action.cart:hover{
+ background:#1558b0!important;
+ color:#fff!important;
+}
+.product-card-actions .product-icon-action.buy,
+.product-icon-action.buy{
+ background:#fff0df!important;
+ color:#b45309!important;
+ border:1px solid #f4bd83!important;
+}
+.product-card-actions .product-icon-action.buy:hover,
+.product-icon-action.buy:hover{
+ background:#c65b0a!important;
+ color:#fff!important;
+}
+.product-card-actions .product-icon-action:disabled,
+.product-icon-action:disabled{opacity:.45;cursor:not-allowed}
