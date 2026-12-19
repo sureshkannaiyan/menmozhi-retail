@@ -68,6 +68,7 @@ export default function Storefront({tenantSlug=null}){
  }
  useEffect(()=>{loadSequenceRef.current+=1;setPage(1);setProducts([]);setLoadingMore(false)},[query,category,sort,branch,stock,pageSize,tenantSlug]);
  useEffect(()=>{const t=setTimeout(load,250);return()=>clearTimeout(t)},[query,category,sort,branch,stock,page,pageSize,tenantSlug]);
+ useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),2000);return()=>clearTimeout(t)},[notice]);
  useEffect(()=>{
   const handleProductDetailPopState=()=>{
    if(!detailHistoryActiveRef.current)return;
