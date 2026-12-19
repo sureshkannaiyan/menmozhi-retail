@@ -171,7 +171,10 @@ def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferr
  else:
   valid_branch_ids=select(Branch.id).where(
    Branch.is_active.is_(True),
-   or_(Branch.tenant_id.is_(None),and_(Branch.tenant_id.is_(None),Branch.retailer_id==owner_id)) if owner_id else Branch.tenant_id.is_(None)
+   or_(
+    Branch.tenant_id==tenant_id if tenant_id else Branch.tenant_id.is_(None),
+    and_(Branch.tenant_id.is_(None),Branch.retailer_id==owner_id) if owner_id else False,
+   )
   )
  if preferred_branch_id:
   # Allow retailer-wide/unassigned stock as well as the selected branch.
