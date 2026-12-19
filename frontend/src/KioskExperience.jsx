@@ -278,7 +278,7 @@ export default function KioskExperience({tenantSlug=null}){
   setCaptureTarget('front');
  }
 
- function addToCart(product=selected,quantity=1){
+ async function addToCart(product=selected,quantity=1){
   const variant=product?.id===selected?.id?selectedVariant:null;
   if(!product||product.in_stock===false){setNotice('This product is currently out of stock.');return}
   if(product.variants?.length&&!variant){setNotice('Please choose a product option before adding it to cart.');setProductDetailsOpen(true);return}
@@ -290,14 +290,14 @@ export default function KioskExperience({tenantSlug=null}){
   const next=found?old.map(item=>item.key===key?{...item,quantity:Number(item.quantity||0)+quantity}:item):[...old,line];
   localStorage.setItem(kioskCartStorageKey,JSON.stringify(next));
   setCartCount(next.reduce((n,item)=>n+Number(item.quantity||0),0));
-  if(token)api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug}).catch(()=>setNotice('Added locally; sign in again to sync your cart.'));
+  if(token){try{await api.post('/commerce/cart/items',{product_id:product.id,variant_id:variant?.id||null,quantity,tenant_slug:tenantSlug})}catch(e){setNotice(e.response?.data?.detail||'Added locally. Your cart will sync at checkout.')}}
   setNotice(`${product.name} added to cart`);
  }
- function buyNow(){
+ async function buyNow(){
   if(!selected||!available)return;
   if(needsVariant){setProductDetailsOpen(true);setNotice('Choose a product option before buying.');return}
-  addToCart(selected,1);
-  window.setTimeout(()=>{window.location.href='/checkout?tenant='+encodeURIComponent(tenantSlug||'')},80);
+  await addToCart(selected,1);
+  window.location.assign('/checkout?tenant='+encodeURIComponent(tenantSlug||''));
  }
  function toggleWishlist(product=selected){
   if(!product)return;
