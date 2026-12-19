@@ -9,6 +9,7 @@ export default function MarketplaceDashboard(){
  const [data,setData]=useState({products:[],services:[],counts:{products:0,services:0},categories:{products:[],services:[]},locations:[],pagination:{}});
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[action,setAction]=useState(''),[notice,setNotice]=useState('');
  const [query,setQuery]=useState(''),[type,setType]=useState('all'),[category,setCategory]=useState(''),[city,setCity]=useState(''),[availability,setAvailability]=useState(''),[minPrice,setMinPrice]=useState(''),[maxPrice,setMaxPrice]=useState(''),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(8);
+ useEffect(()=>{if(!notice)return;const t=setTimeout(()=>setNotice(''),2000);return()=>clearTimeout(t)},[notice]);
  useEffect(()=>{
   let active=true;setLoading(true);setError('');
   const params={listing_type:type,page,page_size:pageSize,q:query.trim()||undefined,category:category||undefined,city:city||undefined,availability:availability||undefined,min_price:minPrice||undefined,max_price:maxPrice||undefined};
