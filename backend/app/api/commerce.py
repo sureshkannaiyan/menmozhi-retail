@@ -127,13 +127,11 @@ def record_commerce_activity(db,user,event_type,product,variant=None,quantity=1,
   currency=getattr(product,'currency','INR') or 'INR',extra_data=extra_data,
  ))
 
-def has_variant_inventory(db,product_id,variant_id):
- tracked=exists(
-  select(Inventory.id).where(
-   Inventory.product_id==product_id,
-   Inventory.variant_id==variant_id,
-  )
- )
+def has_variant_inventory(db,product_id,variant_id,branch_scope=None):
+ filters=[Inventory.product_id==product_id,Inventory.variant_id==variant_id]
+ if branch_scope is not None:
+  filters.append(branch_scope)
+ tracked=exists(select(Inventory.id).where(*filters))
  return bool(db.scalar(select(tracked)))
 
 def cod_is_available(commerce_settings,product):
@@ -142,22 +140,37 @@ def cod_is_available(commerce_settings,product):
  return retailer_enabled and bool(getattr(product,'cod_enabled',False))
 
 
+def product_inventory_branch_scope(db, product):
+ """Resolve active stock branches for current and legacy retailer products."""
+ tenant_id=effective_product_tenant_id(db,product)
+ owner_id=getattr(product,'retailer_id',None) or getattr(product,'created_by',None)
+ tenant_branch=Branch.tenant_id==tenant_id if tenant_id else Branch.tenant_id.is_(None)
+ legacy_branch=and_(Branch.tenant_id.is_(None),Branch.retailer_id==owner_id) if owner_id else False
+ return or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(
+  select(Branch.id).where(Branch.is_active.is_(True),or_(tenant_branch,legacy_branch))
+ ))
+
+
 def allocate_inventory_across_branches(db,product_id,variant_id,quantity,preferred_branch_id=None):
  """Allocate variant stock when variant tracking exists; otherwise use shared base stock."""
  effective_variant_id=variant_id
- if variant_id and not has_variant_inventory(db,product_id,variant_id):
+ if variant_id and not has_variant_inventory(db,product_id,variant_id,product_inventory_branch_scope(db,db.get(Product,product_id))):
   effective_variant_id=None
  product=db.get(Product,product_id)
- tenant_id=product.tenant_id if product else None
+ tenant_id=effective_product_tenant_id(db,product) if product else None
+ owner_id=(getattr(product,'retailer_id',None) or getattr(product,'created_by',None)) if product else None
  query=select(Inventory).where(
   Inventory.product_id==product_id,
   Inventory.variant_id==effective_variant_id,
   Inventory.quantity>Inventory.reserved_quantity,
  )
- if tenant_id:
-  valid_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id==tenant_id)
- else:
-  valid_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id.is_(None))
+ valid_branch_ids=select(Branch.id).where(
+  Branch.is_active.is_(True),
+  or_(
+   Branch.tenant_id==tenant_id if tenant_id else Branch.tenant_id.is_(None),
+   and_(Branch.tenant_id.is_(None),Branch.retailer_id==owner_id) if owner_id else False,
+  )
+ )
  if preferred_branch_id:
   # Allow retailer-wide/unassigned stock as well as the selected branch.
   query=query.where(or_(Inventory.branch_id.is_(None),Inventory.branch_id==preferred_branch_id))
@@ -331,13 +344,12 @@ def get_cart(db,user_id,tenant_id=None):
   if row.variant_id and (not v or not v.is_active):
    continue
   price=money(v.selling_price if v and v.selling_price is not None else (p.discount_price or p.selling_price))
-  variant_stock_managed=bool(row.variant_id) and has_variant_inventory(db,p.id,row.variant_id)
+  variant_stock_managed=bool(row.variant_id) and has_variant_inventory(db,p.id,row.variant_id,product_inventory_branch_scope(db,p))
   stock_variant_id=row.variant_id if variant_stock_managed else None
-  active_branch_ids=select(Branch.id).where(Branch.is_active.is_(True),Branch.tenant_id==p.tenant_id)
   stockq=select(func.coalesce(func.sum(Inventory.quantity-Inventory.reserved_quantity),0)).where(
    Inventory.product_id==p.id,
    Inventory.variant_id==stock_variant_id,
-   or_(Inventory.branch_id.is_(None),Inventory.branch_id.in_(active_branch_ids))
+   product_inventory_branch_scope(db,p)
   )
   stock=max(0,int(db.scalar(stockq) or 0))
   image=(v.image_url if v and v.image_url else db.scalar(select(ProductImage.image_url).where(ProductImage.product_id==p.id).order_by(ProductImage.is_primary.desc(),ProductImage.sort_order).limit(1)))

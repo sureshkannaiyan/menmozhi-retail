@@ -4,7 +4,7 @@ from pathlib import Path
 import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse
-from sqlalchemy import select, or_, func, exists
+from sqlalchemy import select, or_, and_, func, exists
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.config import settings
@@ -86,7 +86,13 @@ def require_product_owner(product,user,db=None,*,allow_shared_read=False):
     if db is None:
         raise HTTPException(404,"Product not found")
     tenant=tenant_for_user(db,user)
-    if not product.tenant_id or product.tenant_id != tenant.id:
+    # Older catalogue rows may predate tenant_id. Resolve them only when their
+    # retailer_id/created_by matches this tenant's owner.
+    if product.tenant_id:
+        owned = product.tenant_id == tenant.id
+    else:
+        owned = tenant.owner_user_id in {product.retailer_id, product.created_by}
+    if not owned:
         raise HTTPException(404,"Product not found")
 
 def initial_product_publication(user):
@@ -299,6 +305,13 @@ def set_stock_quantity(data:dict,request:Request,user:User=Depends(current_user)
     if not product or product.is_archived:
         raise HTTPException(404,'Product not found')
     require_product_owner(product,user,db)
+    if branch_id:
+        branch=db.get(Branch,branch_id)
+        tenant=tenant_for_user(db,user,required=False) if user.role.code!="super_admin" else db.get(Tenant,product.tenant_id) if product.tenant_id else None
+        if tenant and branch and branch.tenant_id!=tenant.id:
+            raise HTTPException(400,'Stock branch must belong to the product retailer.')
+        if not tenant and branch and product.tenant_id is None and product.retailer_id and branch.retailer_id!=product.retailer_id:
+            raise HTTPException(400,'Stock branch does not belong to this product retailer.')
     if variant_id:
         variant=db.get(ProductVariant,variant_id)
         if not variant or variant.product_id!=product.id:
@@ -570,7 +583,13 @@ def list_inventory(branch_id:str|None=None,q:str|None=None,page:int=1,page_size:
     scope=allowed_branch_ids(db,user);query=select(Inventory,Product).join(Product,Inventory.product_id==Product.id)
     if user.role.code != "super_admin":
         tenant=tenant_for_user(db,user)
-        query=query.where(Product.tenant_id==tenant.id)
+        query=query.where(or_(
+            Product.tenant_id==tenant.id,
+            and_(Product.tenant_id.is_(None),or_(
+                Product.retailer_id==tenant.owner_user_id,
+                Product.created_by==tenant.owner_user_id,
+            )),
+        ))
         if scope:
             query=query.where(or_(Inventory.branch_id.in_(scope),Inventory.branch_id.is_(None)))
     if branch_id:
