@@ -4587,3 +4587,45 @@ body { overflow-x: hidden; }
 @media(max-width:760px),(orientation:portrait){
  .tryon-selected-product-actions button{min-height:40px}
 }
+
+
+/* Ensure Try-On history is present and readable in every account and kiosk layout. */
+.tryon-page.tryon-pro .tryon-pro-side{
+ display:flex!important;flex-direction:column!important;gap:10px!important;
+ min-width:0!important;min-height:0!important;visibility:visible!important;opacity:1!important;
+}
+.tryon-page.tryon-pro .tryon-pro-side>.tryon-history-card{
+ display:flex!important;flex-direction:column!important;visibility:visible!important;
+ opacity:1!important;min-width:0!important;width:100%!important;
+}
+.tryon-page.tryon-pro .tryon-history-card .tryon-history-list{
+ display:grid!important;gap:8px!important;visibility:visible!important;
+}
+.tryon-page.tryon-pro .tryon-history-card .tryon-history-item{display:flex!important}
+.tryon-page.tryon-pro .tryon-history-card .tryon-history-pagination{display:flex!important}
+.tryon-kiosk-mode .tryon-pro-side{overflow-y:auto!important;overscroll-behavior:contain!important}
+.tryon-kiosk-mode .tryon-history-card{flex:1 1 240px!important;min-height:190px!important;max-height:none!important}
+.tryon-kiosk-mode .tryon-history-card .tryon-history-list{min-height:70px!important;max-height:none!important;overflow-y:auto!important}
+.tryon-measurements-action,.kiosk-body-measurements-action{
+ display:flex!important;align-items:center!important;justify-content:center!important;gap:7px!important;
+ width:max-content!important;max-width:100%!important;min-height:34px!important;
+ margin:0 auto 4px!important;padding:7px 13px!important;border:1px solid #b9d4f5!important;
+ border-radius:10px!important;background:#edf5ff!important;color:#155bb5!important;
+ font-size:11px!important;font-weight:850!important;cursor:pointer!important;
+}
+.tryon-measurements-action:hover,.kiosk-body-measurements-action:hover{
+ background:#dcecff!important;border-color:#78a9e8!important;
+}
+.tryon-pro-main .tryon-single-capture-card{display:flex!important;flex-direction:column!important;align-items:center!important}
+.tryon-kiosk-mode .tryon-measurements-action{flex:0 0 auto!important;min-height:30px!important;margin:0 auto 2px!important}
+.kiosk-capture-actions{display:flex!important;align-items:center!important;justify-content:center!important;gap:10px!important}
+.kiosk-body-measurements-action{min-height:38px!important;margin:0!important;background:rgba(255,255,255,.94)!important}
+@media(max-width:900px),(orientation:portrait){
+ .tryon-page.tryon-pro .tryon-pro-side{display:flex!important;overflow:visible!important}
+ .tryon-page.tryon-pro .tryon-history-card{min-height:190px!important;max-height:none!important}
+ .tryon-page.tryon-pro .tryon-history-card .tryon-history-list{max-height:360px!important;overflow-y:auto!important}
+}
+@media(max-width:600px){
+ .tryon-measurements-action,.kiosk-body-measurements-action{min-height:32px!important;padding:6px 10px!important;font-size:10px!important}
+ .kiosk-capture-actions{flex-wrap:wrap!important}
+}
