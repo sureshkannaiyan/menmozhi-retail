@@ -46,10 +46,10 @@ def _plans(db):
     rows = db.scalars(select(RetailerSubscriptionPlan).order_by(RetailerSubscriptionPlan.code)).all()
     if not rows:
         rows = [
-            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=0, quarterly_price=0, half_yearly_price=0, yearly_price=0,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
-            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=0, yearly_price=0,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
+            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=99, quarterly_price=269, half_yearly_price=499, yearly_price=899,
+                                     gst_rate=18, yearly_discount_percent=0, is_active=True),
+            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=99, quarterly_price=269, half_yearly_price=499, yearly_price=899,
+                                     gst_rate=18, yearly_discount_percent=0, is_active=True),
         ]
         db.add_all(rows)
         db.flush()
@@ -70,7 +70,7 @@ def _quote(plan, period):
     if period not in ("monthly", "quarterly", "half_yearly", "yearly"):
         raise HTTPException(400, "Choose monthly, quarterly, half_yearly or yearly billing.")
     base = _money(getattr(plan, period + "_price"))
-    discount_rate = Decimal(str(plan.yearly_discount_percent)) if period == "yearly" else Decimal("0")
+    discount_rate = Decimal("0")
     discount = _money(base * discount_rate / Decimal("100"))
     taxable = base - discount
     gst_rate = Decimal(str(plan.gst_rate))
@@ -99,6 +99,14 @@ def list_plans(user: User = Depends(current_user), db: Session = Depends(get_db)
             if "gst_rate" in overrides:
                 item["gst_rate"] = overrides["gst_rate"]
     return {"items": items}
+
+
+@router.get("/public-plans")
+def public_subscription_plans(db: Session = Depends(get_db)):
+    """Public read-only pricing for the marketplace landing page; never exposes tenant overrides or gateway credentials."""
+    rows = _plans(db)
+    db.commit()
+    return {"items": [_plan_out(p) for p in rows if p.is_active]}
 
 
 @router.get("/admin/plans")
@@ -312,7 +320,7 @@ def start_subscription(data: dict, request: Request,
         sub_response = requests.post(
             f"{gateway['api_base_url']}/v1/subscriptions",
             auth=(gateway["key_id"], gateway["key_secret"]),
-            json={"plan_id": remote_plan["id"], "total_count": 120 if period in ("monthly", "quarterly", "half_yearly") else 10,
+            json={"plan_id": remote_plan["id"], "total_count": {"monthly": 60, "quarterly": 20, "half_yearly": 10, "yearly": 5}[period],
                   "customer_notify": 1,
                   "notes": {"tenant_id": tenant.id, "owner_user_id": owner.id,
                             "plan_code": code, "billing_period": period}},
@@ -626,6 +634,8 @@ async def retailer_subscription_webhook(request: Request, db: Session = Depends(
     status = str(sub_entity.get("status") or "").lower()
     if status:
         row.status = status
+    elif event_type == "payment.failed" and str(payment_entity.get("subscription_id") or "") == subscription_id:
+        row.status = "halted"
     if status == "active":
         row.activated_at = row.activated_at or datetime.now(timezone.utc)
         for key, attr in (("current_start", "current_start_at"), ("current_end", "current_end_at"), ("charge_at", "next_charge_at")):
