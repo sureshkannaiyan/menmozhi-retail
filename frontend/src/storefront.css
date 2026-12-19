@@ -1004,3 +1004,29 @@
 .kiosk-shell.mm-kiosk-v2 .kiosk-tryon-action{min-height:44px!important;padding:8px 14px!important;border-radius:11px!important;font-size:14px!important;gap:8px!important}
 @media(max-width:1024px),(orientation:portrait){.kiosk-shell.mm-kiosk-v2 .kiosk-camera-column>.kiosk-capture-controls{width:auto!important;max-width:170px!important;left:auto!important;right:8px!important;bottom:8px!important;transform:none!important;padding:0!important;background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important}.kiosk-shell.mm-kiosk-v2 .kiosk-mode-actions{display:none!important}.kiosk-shell.mm-kiosk-v2 .kiosk-capture-actions{display:block!important}.kiosk-shell.mm-kiosk-v2 .kiosk-tryon-action{width:auto!important;min-width:0!important;min-height:34px!important;height:34px!important;padding:4px 10px!important;border:0!important;border-radius:8px!important;background:transparent!important;box-shadow:none!important;color:#fff!important;text-shadow:0 1px 4px rgba(0,0,0,.8)!important;font-size:12px!important;gap:5px!important}.kiosk-shell.mm-kiosk-v2 .kiosk-tryon-action svg{width:15px!important;height:15px!important}.kiosk-shell.mm-kiosk-v2 .kiosk-capture-icon-only{display:none!important}}
 @media(max-width:600px){.kiosk-product-quick-actions{right:1px!important;top:1px!important;gap:2px!important}.kiosk-product-quick-actions button{width:19px!important;height:19px!important}.kiosk-product-quick-actions button svg{width:11px!important;height:11px!important}.kiosk-shell.mm-kiosk-v2 .kiosk-camera-column>.kiosk-capture-controls{right:6px!important;bottom:7px!important}}
+
+
+/* Customer-controlled permission for provider contact unlock. */
+.detail-contact-consent{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin:12px 0;padding:11px 13px;border:1px solid #d8e7f8;border-radius:12px;background:#f6faff}
+.detail-contact-consent small{color:#71849d;font-size:10px;line-height:1.45}
+
+
+/* Compact, icon-only product actions: cart, buy now and try-on share one row. */
+.product-card-details{display:flex;justify-content:flex-end;margin:12px 0 8px}
+.product-details-link{display:inline-flex;align-items:center;gap:7px;padding:0;border:0;background:transparent;color:var(--shop-primary);font-size:12px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.product-details-link svg{transform:rotate(180deg)}
+.product-card-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:0}
+.product-card-actions .product-icon-action{display:grid;place-items:center;min-width:0;min-height:42px;padding:8px;border:1px solid #dce7f4;border-radius:11px;background:#f7faff;color:#164d83;box-shadow:none;transition:background .18s,border-color .18s,transform .18s}
+.product-card-actions .product-icon-action:hover:not(:disabled){background:#eaf3ff;border-color:#b8d2ef;transform:translateY(-1px)}
+.product-card-actions .product-icon-action.buy{background:#eef5ff;color:#0b4d91}
+.product-card-actions .product-icon-action.tryon{background:#fff8e8;color:#946515;border-color:#ead5a2}
+.product-card-actions .product-icon-action:disabled{opacity:.35;cursor:not-allowed}
+.product-card-actions .product-icon-action svg{width:18px;height:18px;stroke-width:2.1}
+@media(max-width:650px){
+ .product-card-actions{gap:6px}
+ .product-card-actions .product-icon-action{min-height:38px;border-radius:9px;padding:6px}
+ .product-card-actions .product-icon-action svg{width:17px;height:17px}
+ .product-card-details{margin:10px 0 7px}
+}
+
+.product-card-actions.without-tryon{grid-template-columns:repeat(2,minmax(0,1fr))}

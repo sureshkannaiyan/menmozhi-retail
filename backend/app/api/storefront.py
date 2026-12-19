@@ -17,6 +17,7 @@ from app.api.deps import current_user, optional_current_user, has_permission, al
 from app.core.config import settings
 from app.api.commerce import money
 from app.services.vto_eligibility import vto_category_allowed
+from app.services.listing_analytics import record_listing_view
 from app.models.services import ServiceListing
 from app.models.marketplace_finance import MarketplaceListingSubscription
 from app.services.tenancy import (
@@ -121,6 +122,7 @@ def product_payload(p, db, tenant_id, branch_id=None):
     stock = tracked_variant_stock + (base_stock if unmanaged_variant_exists or not variants else 0)
     return {
         "id": p.id,
+        "tenant_id": tenant_id,
         "sku": p.sku,
         "name": p.name,
         "category_id": p.category_id,
@@ -580,6 +582,12 @@ def storefront_product(
     ))
     if not product:
         raise HTTPException(404, "Product not found")
+    record_listing_view(
+        db, request, user, tenant, "product", product.id, product.name,
+        product_id=product.id,
+        unit_price=product.discount_price if product.discount_price is not None else product.selling_price,
+        currency=product.currency or "INR",
+    )
     return product_payload(product, db, tenant.id, branch_id)
 
 

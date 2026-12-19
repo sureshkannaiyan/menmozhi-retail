@@ -23,7 +23,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  const [activeTenantSlug,setActiveTenantSlug]=useState(initialTenantSlug||'');
  const [tryonTenantOptions,setTryonTenantOptions]=useState([]),[tenantOptionsLoading,setTenantOptionsLoading]=useState(false);
  const isSuperAdmin=currentUser?.role==='super_admin';
- const isRetailAdmin=['admin','super_admin','manager','staff','end_user'].includes(currentUser?.role);
+ const isRetailAdmin=['admin','super_admin','manager','staff','end_user','retailer'].includes(currentUser?.role);
  const kioskMode=new URLSearchParams(window.location.search).get('mode')==='kiosk';
  const guestMode=kioskMode&&!token;
  const initialViewMode=new URLSearchParams(window.location.search).get('view_mode')==='four'?'four':'single';
@@ -102,26 +102,33 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
  useEffect(()=>{
   let active=true;
   async function initialise(){
+   if(!guestMode&&(!token||!currentUser))return;
    setConsentLoaded(false);
    try{
     if(guestMode){
      const {data:guest}=await api.post('/tryon/guest/session');
      if(active)setGuestSession(guest);
     }
-    const [consentResponse,usageResponse]=await Promise.all([
-     api.get('/tryon/consent'),
-     api.get('/tryon/me/usage'),
-    ]);
-    if(!active)return;
-    setConsent(consentResponse.data);setUsage(usageResponse.data);
-    await loadHistory(1);
+    try{
+     const {data:consentData}=await api.get('/tryon/consent');
+     if(active)setConsent(consentData);
+    }catch(e){
+     if(active)setError(e.response?.data?.detail||'Unable to load photo-processing consent.');
+    }
+    try{
+     const {data:usageData}=await api.get('/tryon/me/usage');
+     if(active)setUsage(usageData);
+    }catch(e){
+     // Usage/credit widgets are optional; their failure must never block history.
+    }
+    if(active)await loadHistory(1);
    }catch(e){
     if(active)setError(e.response?.data?.detail||'Unable to start the Virtual Try-On session.');
    }finally{if(active)setConsentLoaded(true)}
   }
   initialise();
   return()=>{active=false};
- },[guestMode]);
+ },[guestMode,token,currentUser?.id]);
  async function loadHistory(nextPage=1,clearDates=false){
   setHistoryLoading(true);
   try{
@@ -129,7 +136,14 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    if(!clearDates&&historyFrom)params.start_date=historyFrom;
    if(!clearDates&&historyTo)params.end_date=historyTo;
    const {data}=await api.get('/tryon/history',{params});
-   setHistoryItems(data.items||[]);setHistoryPage(data.page||nextPage);setHistoryTotal(data.total||0);
+   const items=data.items||[];
+   setHistoryItems(items);setHistoryPage(data.page||nextPage);setHistoryTotal(data.total||0);
+   const thumbnails=await Promise.all(items.map(async item=>{
+    const first=Object.entries(item.result_urls||{})[0];
+    if(!first)return null;
+    try{const {data:blob}=await api.get(first[1],{responseType:'blob'});return [item.job_id,URL.createObjectURL(blob)]}catch{return null}
+   }));
+   setHistorySources(previous=>({...previous,...Object.fromEntries(thumbnails.filter(Boolean))}));
   }catch(e){
    if(e.response?.status!==404)setError(e.response?.data?.detail||'Unable to load try-on history.');
   }finally{setHistoryLoading(false)}
@@ -452,7 +466,11 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
   await openCamera(target);
  }
  function retryCurrent(){setJob(null);setPollTimedOut(false);setResultSources({});setError('')}
- function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('')}
+ async function openHistory(item){setJob(item);setJobStartedAt(item.created_at?new Date(item.created_at).getTime():Date.now());setPollTimedOut(false);setError('');setResultSources({});
+  const urls=Object.entries(item.result_urls||{});
+  if(!urls.length)return;
+  try{const entries=await Promise.all(urls.map(async([view,url])=>{const {data:blob}=await api.get(url,{responseType:'blob'});return [view,URL.createObjectURL(blob)]}));const sources=Object.fromEntries(entries);setResultSources(sources);setHistorySources(previous=>({...previous,[item.job_id]:sources.front||Object.values(sources)[0]}));}catch{setError('The saved Try-On preview could not be loaded. Please refresh history and try again.')}
+ }
  async function submit(e){e.preventDefault();setError('');
   if(currentUser?.role==='customer'&&!bodyMeasurementLoaded){setError('Checking your saved body measurements. Please try again in a moment.');return}
   if(currentUser?.role==='customer'&&!bodyMeasurements&&!bodyPromptDismissed){setBodyPromptOpen(true);return}
@@ -514,17 +532,17 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
      {generationBusy?<div className="tryon-generation-stage">
       {previewUrls[target]||previewUrls.front?<img className="tryon-generation-source-image" src={previewUrls[target]||previewUrls.front} alt="Captured photo being processed for virtual try-on"/>:stream&&camera&&<video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/>}
       <div className="tryon-generation-effects" aria-hidden="true">
-       <i className="tryon-gen-orbit orbit-a"/><i className="tryon-gen-orbit orbit-b"/><i className="tryon-gen-orbit orbit-c"/>
        <i className="tryon-gen-scan scan-a"/><i className="tryon-gen-scan scan-b"/>
-       <i className="tryon-gen-star star-a">✦</i><i className="tryon-gen-star star-b">✧</i><i className="tryon-gen-star star-c">✦</i><i className="tryon-gen-star star-d">✧</i><i className="tryon-gen-star star-e">✦</i><i className="tryon-gen-dot dot-a"/><i className="tryon-gen-dot dot-b"/><i className="tryon-gen-dot dot-c"/>
+       <i className="tryon-gen-scan scan-vertical-a"/><i className="tryon-gen-scan scan-vertical-b"/>
       </div>
-      <div className="tryon-generation-caption"><span className="tryon-generation-spinner"><Sparkles size={24}/></span><b>{job.status==='queued'?'Preparing your fitting room':'Creating your look'}</b><small>{job.provider_stage==='request_started'?'Applying the visible garment and refining fabric details':'Scanning the customer view and fitting the selected item'}</small><em>{job.provider_current_view?LABEL[job.provider_current_view]||job.provider_current_view:'Virtual Try-On in progress'}</em></div>
+      <div className="tryon-generation-caption" role="status" aria-live="polite"><span className="tryon-generation-spinner"><Sparkles size={15}/></span><b>{job.status==='queued'?'Preparing your fitting…':'Creating your look…'}</b><small>{job.provider_stage==='request_started'?'Refining garment and fabric details':'Scanning and fitting your selected item'}{job.provider_current_view?' · '+(LABEL[job.provider_current_view]||job.provider_current_view):''}</small><span className="tryon-generation-progress" aria-hidden="true"><i/></span></div>
      </div>:job?.status==='succeeded'?Object.keys(resultSources).length>0?<div className={Object.keys(resultSources).length===1?'tryon-stage-results single':'tryon-stage-results multi'}>{Object.entries(resultSources).map(([view,url])=><article key={view}><b>{LABEL[view]||view}</b><img src={url} alt={(LABEL[view]||view)+' virtual try-on result'}/><div><a href={url} download={'menmozhi-tryon-'+view+'.png'}><Download size={13}/> Download</a><button type="button" onClick={()=>shareResult(view,url)}><Share2 size={13}/> Share</button></div></article>)}</div>:<div className="tryon-stage-loading"><RefreshCw size={28} className="spin"/><b>Loading your fitting preview…</b></div>
      :job?.status==='failed'?<div className="tryon-stage-failed"><AlertCircle size={30}/><b>We couldn't complete this fitting</b><span>{job.error||'Please retry your fitting.'}</span><button type="button" onClick={retryCurrent}>Try again</button></div>
      :showCapturedPreview&&(previewUrls[target]||previewUrls.front)?<div className="tryon-captured-preview-wrap"><img className="tryon-captured-preview" src={previewUrls[target]||previewUrls.front} alt="Captured customer photo preview"/><span className="tryon-captured-badge"><CheckCircle2 size={14}/> Photo captured</span></div>
-     :stream&&camera?<div className="tryon-live-camera-wrap"><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="tryon-inline-live on"><i/> LIVE CAMERA</span>{source==='physical'&&<div className="tryon-physical-camera-tip"><b>In-store garment</b><span>Hold the garment close to the area where you would wear it. Keep your face and the complete item visible in the same frame.</span></div>}</div>
+     :stream&&camera?<div className="tryon-live-camera-wrap"><video ref={node=>{video.current=node;if(node&&stream){node.srcObject=stream;node.play?.().catch(()=>{})}}} autoPlay playsInline muted/><span className="tryon-inline-live on"><i/> LIVE CAMERA</span></div>
      :<div className="tryon-inline-camera-placeholder"><Camera size={31}/><b>Live camera preview</b><span>{source==='physical'?'Allow camera access in your browser, then stand in frame holding the garment where it would be worn.':'Allow camera access in your browser to start the live fitting preview.'}</span></div>}
     </div>
+    {source==='physical'&&<div className="tryon-physical-guidance" role="status"><span className="tryon-physical-guidance-icon"><Camera size={17}/></span><span><b>In-store garment capture</b><small>Hold the garment where you would wear it. Keep your face and the complete garment visible in the camera frame.</small></span></div>}
     <div className="tryon-inline-camera-actions"><span>{previewUrls[target]?'Captured photo ready':'Camera ready'} · Single photo</span></div>
    </div>
    <div className="tryon-pro-card tryon-single-capture-card">
@@ -545,7 +563,7 @@ export default function VirtualTryOn({tenantSlug:initialTenantSlug=null}){
    {['super_admin','customer'].includes(currentUser?.role)&&<div className="tryon-pro-card tryon-side-card"><span className="tryon-side-kicker">{usage?.is_unlimited_daily?'SUPER ADMIN ALLOWANCE':usage?.is_wallet_only?'ALLOCATED AI CREDITS':'YOUR DAILY ALLOWANCE'}</span><div className="tryon-allowance"><strong>{usage?.is_unlimited_daily?'∞':usage?.is_wallet_only?Number(usage?.available_views||0).toLocaleString('en-IN'):usage?.remaining??'—'}</strong><span>{usage?.is_unlimited_daily?'wallet-funded views':usage?.is_wallet_only?'available image views':'included images left today'}</span></div><div className="tryon-progress-track"><i style={{width:`${usage?.daily_limit?Math.min(100,(usage.used/usage.daily_limit)*100):0}%`}}/></div><small>{usage?.is_unlimited_daily?'Super Admin has no daily cap; every generated view uses one allocated AI credit.':usage?.is_wallet_only?'Retailer and staff accounts use allocated AI credits for every generated view. Customer accounts receive nine included views per day.':`${usage?.used??0} of ${usage?.daily_limit??9} daily included images used`}</small><div className="tryon-wallet-credit-line"><span>{usage?.is_wallet_only?'Available AI credits':'Additional allocated credits'}</span><b>{Number(usage?.ai_credits||0).toLocaleString('en-IN')}</b></div><div className="tryon-usage-summary"><div><span>Total Try-Ons</span><b>{Number(usage?.total_tryons||0).toLocaleString('en-IN')}</b></div><div><span>Successful outputs</span><b>{Number(usage?.total_output_images||0).toLocaleString('en-IN')}</b></div></div><button type="button" className="tryon-add-credits-btn" onClick={()=>openCreditTopup()}><CreditCard size={15}/> Add AI credits / Try-On now</button></div>}
    <div className="tryon-pro-card tryon-history-card"><div className="tryon-section-head compact"><span className="tryon-results-icon"><History size={18}/></span><div><h2>Generation history</h2><p>{guestMode?'Recent previews saved to this kiosk session':'Recent previews for this account'}</p></div>{isRetailAdmin&&<button type="button" className="tryon-history-refresh" onClick={()=>{setHistoryModalOpen(true);loadHistory(1)}} disabled={historyLoading} aria-label="Open full history" title="Open full history"><Expand size={15}/></button>}<button type="button" className="tryon-history-refresh" onClick={()=>loadHistory(1)} disabled={historyLoading} aria-label="Refresh history"><RefreshCw size={15}/></button></div>
     <div className="tryon-history-filters"><label>From<input type="date" value={historyFrom} max={historyTo||undefined} onChange={e=>setHistoryFrom(e.target.value)}/></label><label>To<input type="date" value={historyTo} min={historyFrom||undefined} onChange={e=>setHistoryTo(e.target.value)}/></label><button type="button" onClick={()=>loadHistory(1)} disabled={historyLoading}>Apply</button><button type="button" onClick={()=>{setHistoryFrom('');setHistoryTo('');loadHistory(1,true)}} disabled={historyLoading}>Clear</button></div>
-    <div className="tryon-history-list">{historyItems.map(item=><div className="tryon-history-item" key={item.job_id}><div className="tryon-history-thumb">{historySources[item.job_id]?<img src={historySources[item.job_id]} alt="Saved try-on preview"/>:<ImageIcon size={20}/>}</div><div className="tryon-history-meta"><b>{item.product_name||'Virtual Try-On'}</b>{isRetailAdmin&&<small className="tryon-history-shopper">{item.shopper_name||'Kiosk Guest'}{item.shopper_email?' · '+item.shopper_email:''}{item.shopper_phone?' · '+item.shopper_phone:''}</small>}<span>{item.input_image_count||item.selected_views?.length||1} input · {item.output_image_count||item.selected_views?.length||1} output</span><small>{item.created_at?new Date(item.created_at).toLocaleString('en-IN'):''}</small></div><div className="tryon-history-actions"><span className={`tryon-history-status status-${item.status}`}>{item.status}</span><button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>openHistory(item)}>View</button></div></div>)}
+    <div className="tryon-history-list">{historyItems.map(item=><div className="tryon-history-item" key={item.job_id}><div className="tryon-history-thumb">{historySources[item.job_id]?<img src={historySources[item.job_id]} alt="Saved try-on preview"/>:<ImageIcon size={20}/>}</div><div className="tryon-history-meta"><b>{item.product_name||'Virtual Try-On'}</b>{isRetailAdmin&&<small className="tryon-history-shopper">{item.shopper_name||'Kiosk Guest'}{item.shopper_email?' · '+item.shopper_email:''}{item.shopper_phone?' · '+item.shopper_phone:''}</small>}<span>{item.input_image_count||item.selected_views?.length||1} input · {item.output_image_count||item.selected_views?.length||1} output · {(item.selected_views||['front']).map(view=>LABEL[view]||view).join(', ')}</span><small>{item.created_at?new Date(item.created_at).toLocaleString('en-IN'):''}</small></div><div className="tryon-history-actions"><span className={`tryon-history-status status-${item.status}`}>{item.status}</span><button type="button" className="btn btn-sm btn-outline-primary" onClick={()=>openHistory(item)}>View</button></div></div>)}
      {!historyItems.length&&<div className="text-center text-muted py-4 small">{historyLoading?'Loading history…':'No fitting previews have been generated yet.'}</div>}
     </div>
     <div className="tryon-history-pagination"><span>{historyTotal?(`${(historyPage-1)*20+1}–${Math.min(historyPage*20,historyTotal)} of ${historyTotal}`):'No records'}</span><div><button type="button" disabled={historyPage<=1||historyLoading} onClick={()=>loadHistory(historyPage-1)}>Previous</button><button type="button" disabled={historyPage*20>=historyTotal||historyLoading} onClick={()=>loadHistory(historyPage+1)}>View more</button></div></div>
