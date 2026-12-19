@@ -46,10 +46,10 @@ def _plans(db):
     rows = db.scalars(select(RetailerSubscriptionPlan).order_by(RetailerSubscriptionPlan.code)).all()
     if not rows:
         rows = [
-            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=0, quarterly_price=0, half_yearly_price=0, yearly_price=0,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
-            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=0, yearly_price=0,
-                                     gst_rate=18, yearly_discount_percent=5, is_active=False),
+            RetailerSubscriptionPlan(code="silver", name="Silver", monthly_price=99, quarterly_price=269, half_yearly_price=499, yearly_price=899,
+                                     gst_rate=18, yearly_discount_percent=0, is_active=True),
+            RetailerSubscriptionPlan(code="gold", name="Gold", monthly_price=99, quarterly_price=269, half_yearly_price=499, yearly_price=899,
+                                     gst_rate=18, yearly_discount_percent=0, is_active=True),
         ]
         db.add_all(rows)
         db.flush()
@@ -70,7 +70,7 @@ def _quote(plan, period):
     if period not in ("monthly", "quarterly", "half_yearly", "yearly"):
         raise HTTPException(400, "Choose monthly, quarterly, half_yearly or yearly billing.")
     base = _money(getattr(plan, period + "_price"))
-    discount_rate = Decimal(str(plan.yearly_discount_percent)) if period == "yearly" else Decimal("0")
+    discount_rate = Decimal("0")
     discount = _money(base * discount_rate / Decimal("100"))
     taxable = base - discount
     gst_rate = Decimal(str(plan.gst_rate))
