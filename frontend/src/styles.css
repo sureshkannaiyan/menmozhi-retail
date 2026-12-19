@@ -4166,3 +4166,20 @@ body { overflow-x: hidden; }
  .tryon-pro .tryon-generation-caption>small,.mm-kiosk-v2 .kiosk-generation-caption>span{display:none!important}
  .tryon-pro .tryon-generation-progress,.mm-kiosk-v2 .kiosk-generation-progress{flex-basis:36px!important;width:36px!important}
 }
+
+
+/* Virtual Try-On history is a primary workspace section, not a narrow sidebar widget. */
+.tryon-pro .tryon-pro-grid{grid-template-columns:minmax(0,1.45fr) minmax(270px,.72fr);grid-auto-flow:row}
+.tryon-pro .tryon-pro-main{grid-column:1;grid-row:1 / span 2;min-width:0}
+.tryon-pro .tryon-pro-side{display:contents}
+.tryon-pro .tryon-pro-side>.tryon-output-card{grid-column:2;grid-row:1;min-width:0}
+.tryon-pro .tryon-pro-side>.tryon-side-card{grid-column:2;grid-row:2;min-width:0}
+.tryon-pro .tryon-pro-side>.tryon-history-card{grid-column:1 / -1;grid-row:3;width:100%;min-width:0;margin-top:4px}
+.tryon-pro .tryon-history-card .tryon-history-list{grid-template-columns:repeat(auto-fill,minmax(min(100%,330px),1fr));align-items:stretch}
+.tryon-pro .tryon-history-card .tryon-history-item{height:100%;min-width:0}
+@media(max-width:850px){
+ .tryon-pro .tryon-pro-grid{grid-template-columns:minmax(0,1fr)}
+ .tryon-pro .tryon-pro-main,.tryon-pro .tryon-pro-side>.tryon-output-card,.tryon-pro .tryon-pro-side>.tryon-side-card,.tryon-pro .tryon-pro-side>.tryon-history-card{grid-column:1;grid-row:auto}
+ .tryon-pro .tryon-pro-main{grid-row:auto}
+ .tryon-pro .tryon-pro-side>.tryon-history-card{margin-top:0}
+}
