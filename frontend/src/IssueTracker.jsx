@@ -44,7 +44,7 @@ export default function IssueTracker({admin=false}){
  }
  return <section className="panel-card mm-issue-workspace">
   <div className="d-flex align-items-start justify-content-between flex-wrap gap-3 mb-3">
-   <div><span className="eyebrow">CUSTOMER SUPPORT</span><h5 className="mb-1">{admin?'Issues tracker':'My support requests'}</h5><p className="text-muted small mb-0">{admin?'Review customer and retailer issues, manage priority and respond.':'Raise an issue, follow replies and track resolution.'}</p></div>
+   <div className="d-flex align-items-start gap-2"><a href="/dashboard" className="btn btn-outline-primary btn-sm d-inline-flex align-items-center justify-content-center" aria-label="Back to dashboard" title="Back to dashboard"><ArrowLeft size={17}/></a><div><span className="eyebrow">CUSTOMER SUPPORT</span><h5 className="mb-1">{admin?'Issues tracker':'My support requests'}</h5><p className="text-muted small mb-0">{admin?'Review customer and retailer issues, manage priority and respond.':'Raise an issue, follow replies and track resolution.'}</p></div></div>
    <div className="d-flex gap-2"><button className="btn btn-outline-primary btn-sm" onClick={load} disabled={loading}><RefreshCw size={14}/> Refresh</button>{!admin&&<button className="btn btn-primary btn-sm" onClick={()=>setShowCreate(!showCreate)}><Plus size={14}/> New issue</button>}</div>
   </div>
   {error&&<div className="alert alert-danger py-2 d-flex align-items-center justify-content-between gap-2" role="alert"><span>{error}</span><button type="button" className="btn-close flex-shrink-0" aria-label="Dismiss error" onClick={()=>setError('')}/></div>}
